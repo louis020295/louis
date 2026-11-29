@@ -6,6 +6,7 @@ import {
   detectTimeframeBias,
   findConfirmedSwingPoints,
 } from '../engine/SmcRuleEngine.ts';
+import { breakevenPrice } from '../engine/TradePlan.ts';
 import {
   DataProvenance,
   ExchangeId,
@@ -990,8 +991,12 @@ export class PositionSentinelService {
       const candidates: Array<{ price: number; label: string }> = [];
       if (breakEvenReady && pos.entryPrice > pos.invalidationPrice) {
         candidates.push({
-          price: Number((pos.entryPrice * 1.0005).toPrecision(6)),
-          label: '已達 +1R，可移動至保本防守位',
+          price: breakevenPrice({
+            side: 'LONG',
+            entryPrice: pos.entryPrice,
+            entryOrderType: 'MARKET',
+          }).price,
+          label: '已達 +1R，可移動至成本保本防守位',
         });
       }
       if (
@@ -1013,8 +1018,12 @@ export class PositionSentinelService {
       const candidates: Array<{ price: number; label: string }> = [];
       if (breakEvenReady && pos.entryPrice < pos.invalidationPrice) {
         candidates.push({
-          price: Number((pos.entryPrice * 0.9995).toPrecision(6)),
-          label: '已達 +1R，可移動至保本防守位',
+          price: breakevenPrice({
+            side: 'SHORT',
+            entryPrice: pos.entryPrice,
+            entryOrderType: 'MARKET',
+          }).price,
+          label: '已達 +1R，可移動至成本保本防守位',
         });
       }
       if (

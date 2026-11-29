@@ -434,7 +434,9 @@ export class BacktestService {
     );
 
     const paperEntriesCreated = params.writeToPaperLedger
-      ? this.backtestDb.recordBacktestTradesToPaperLedger(savedReport)
+      ? this.backtestDb.recordBacktestTradesToPaperLedger(savedReport, {
+          explicitlyEnabled: true,
+        })
       : [];
 
     return {

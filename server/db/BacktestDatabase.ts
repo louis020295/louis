@@ -255,8 +255,10 @@ export class BacktestDatabase {
   }
 
   public recordBacktestTradesToPaperLedger(
-    report: BacktestResult
+    report: BacktestResult,
+    options?: { explicitlyEnabled?: boolean }
   ): PaperLedgerEntry[] {
+    if (options?.explicitlyEnabled !== true) return [];
     if (
       report.status !== 'COMPLETED' ||
       !report.lookaheadFree ||

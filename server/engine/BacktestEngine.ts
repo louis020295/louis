@@ -34,9 +34,12 @@ import {
   SMC_RULE_VERSION,
 } from './SmcRuleEngine.ts';
 import {
-  calculateTradeTradingCosts,
   normalizeTradingCostConfig,
 } from './TradingCostModel.ts';
+import {
+  evaluateSharedTradePlanForBacktest,
+} from './TradePlan.ts';
+import type { TradePlan } from '../../src/types/market.ts';
 import {
   DEFAULT_AGGREGATION_WINDOWS,
   evaluateHistoricalVolumeAnomaly,
@@ -477,94 +480,95 @@ export class BacktestEngine {
     const shadow1CostDrags: number[] = [];
     const shadow2CostDrags: number[] = [];
     const tfDurationMs = getTimeframeDurationMs(timeframe);
+    let planRejectedCount = 0;
+    const planRejectedByReason: Record<string, number> = {};
+    let expiredUnfilledCount = 0;
+    let cancelledBeforeFillCount = 0;
 
-    const simulateBarTradeRMultiple = (
-      barIndex: number,
-      dir: 'LONG' | 'SHORT',
-      atrVal: number,
+    const notePlanRejection = (plan: TradePlan | null | undefined) => {
+      planRejectedCount++;
+      const reasons = plan?.rejectReasons?.length ? plan.rejectReasons : ['NO_SETUP'];
+      for (const reason of reasons) {
+        planRejectedByReason[reason] = (planRejectedByReason[reason] ?? 0) + 1;
+      }
+    };
+
+    const simulatePlanTrade = (
+      plan: TradePlan | null | undefined,
       pointInTimeFundingRate: number | null
     ): {
       rMultiple: number;
       netRMultiple: number;
       totalCostR: number;
       exitIdx: number;
-    } | null => {
-      const nextEntryBar = confirmedKlines[barIndex + 1];
-      if (!nextEntryBar || !atrVal || atrVal <= 0) return null;
-      const refEntry = nextEntryBar.open;
-      const riskDist = atrVal * 1.5;
-      const rewardDist = atrVal * 2.5;
-      const invPrice =
-        dir === 'LONG'
-          ? Number((refEntry - riskDist).toPrecision(6))
-          : Number((refEntry + riskDist).toPrecision(6));
-      const tgtPrice =
-        dir === 'LONG'
-          ? Number((refEntry + rewardDist).toPrecision(6))
-          : Number((refEntry - rewardDist).toPrecision(6));
-      const holdLimit = Math.min(endIdx, barIndex + 15);
-      let finalExitIdx = barIndex + 1;
-      let finalExitPrice = nextEntryBar.close;
-      let finalExitTime = nextEntryBar.closeTime;
-      let finalR = 0;
-      let exitIsLimitFill = false;
-      for (let fIdx = barIndex + 1; fIdx <= holdLimit; fIdx++) {
-        const b = confirmedKlines[fIdx];
-        finalExitIdx = fIdx;
-        finalExitTime = b.closeTime;
-        if (dir === 'LONG') {
-          if (b.low <= invPrice) {
-            finalExitPrice = invPrice;
-            finalR = -1.0;
-            break;
-          }
-          if (b.high >= tgtPrice) {
-            finalExitPrice = tgtPrice;
-            finalR = Number((rewardDist / riskDist).toFixed(2));
-            exitIsLimitFill = true;
-            break;
-          }
-        } else {
-          if (b.high >= invPrice) {
-            finalExitPrice = invPrice;
-            finalR = -1.0;
-            break;
-          }
-          if (b.low <= tgtPrice) {
-            finalExitPrice = tgtPrice;
-            finalR = Number((rewardDist / riskDist).toFixed(2));
-            exitIsLimitFill = true;
-            break;
-          }
-        }
-        if (fIdx === holdLimit) {
-          finalExitPrice = b.close;
-          const diff =
-            dir === 'LONG' ? b.close - refEntry : refEntry - b.close;
-          finalR = Number((diff / riskDist).toFixed(2));
-        }
+      entryPrice: number;
+      stopPrice: number;
+      targetPrice: number;
+      exitPrice: number;
+      outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT';
+      holdingBars: number;
+      entryBarTime: number;
+      exitBarTime: number;
+      feeCostR: number;
+      slippageCostR: number;
+      fundingCostR: number;
+      fundingRateUsed: number;
+      fundingIntervalHoursUsed: number;
+      fundingIntervalFallback: boolean;
+      mfeR: number;
+      maeR: number;
+    } | { kind: 'unfilled'; status: string } | null => {
+      if (!plan || plan.status !== 'VALID') return null;
+      const priced = pointInTimeFundingRate == null
+        ? plan
+        : { ...plan, fundingRate: pointInTimeFundingRate };
+      const outcome = evaluateSharedTradePlanForBacktest(priced, confirmedKlines);
+      if (
+        !outcome.filled ||
+        outcome.fillBarIdx == null ||
+        outcome.exitBarIdx == null ||
+        outcome.status === 'OPEN' ||
+        outcome.status === 'EXPIRED_UNFILLED' ||
+        outcome.status === 'CANCELLED_STOP_TOUCHED' ||
+        outcome.status === 'CANCELLED_TARGET_MISSED'
+      ) {
+        return { kind: 'unfilled', status: outcome.status };
       }
-      const costs = calculateTradeTradingCosts({
-        direction: dir,
-        entryPrice: refEntry,
-        invalidationPrice: invPrice,
-        exitPrice: finalExitPrice,
-        entryTimeMs: nextEntryBar.openTime,
-        exitTimeMs: finalExitTime,
-        entryOrderType: resolvedCostConfig.entryOrderType ?? 'MARKET',
-        exitIsLimitFill,
-        fundingRatePer8h: pointInTimeFundingRate,
-        fundingIntervalHours: input.fundingIntervalHours,
-        fundingIntervalFallback: input.fundingIntervalFallback,
-        symbol,
-        costConfig: resolvedCostConfig,
-      });
-      const netRMultiple = Number((finalR - costs.totalCostR).toFixed(2));
+      const future = confirmedKlines.filter(
+        (bar) => bar.openTime > priced.createdAtBarCloseMs
+      );
+      const fillBar = future[outcome.fillBarIdx];
+      const exitBar = future[outcome.exitBarIdx];
+      if (!fillBar || !exitBar) return { kind: 'unfilled', status: outcome.status };
+      const exitIdx = confirmedKlines.findIndex((bar) => bar.openTime === exitBar.openTime);
+      const outcomeLabel: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' =
+        outcome.status === 'CLOSED_WIN'
+          ? 'WIN'
+          : outcome.status === 'CLOSED_LOSS'
+            ? 'LOSS'
+            : 'TIMEOUT_FLAT';
       return {
-        rMultiple: finalR,
-        netRMultiple,
-        totalCostR: costs.totalCostR,
-        exitIdx: finalExitIdx,
+        rMultiple: outcome.grossR,
+        netRMultiple: outcome.netR,
+        totalCostR: outcome.costs?.totalCostR ?? 0,
+        exitIdx: exitIdx >= 0 ? exitIdx : outcome.exitBarIdx,
+        entryPrice: priced.entry.price,
+        stopPrice: priced.stop.price,
+        targetPrice: priced.targets[0]?.price ?? priced.entry.price,
+        exitPrice: outcome.exitPrice ?? exitBar.close,
+        outcome: outcomeLabel,
+        holdingBars: outcome.exitBarIdx - outcome.fillBarIdx + 1,
+        entryBarTime: fillBar.openTime,
+        exitBarTime: exitBar.closeTime,
+        feeCostR: outcome.costs?.feeCostR ?? 0,
+        slippageCostR: outcome.costs?.slippageCostR ?? 0,
+        fundingCostR: outcome.costs?.fundingCostR ?? 0,
+        fundingRateUsed: outcome.costs?.fundingRateUsed ?? priced.fundingRate,
+        fundingIntervalHoursUsed:
+          outcome.costs?.fundingIntervalHoursUsed ?? priced.fundingIntervalHours,
+        fundingIntervalFallback: outcome.costs?.fundingIntervalFallback ?? false,
+        mfeR: outcome.mfeR,
+        maeR: outcome.maeR,
       };
     };
 
@@ -738,6 +742,7 @@ export class BacktestEngine {
             : {}),
         },
         openInterest: pointInTimeOi,
+        fundingRate: pointInTimeFunding,
         historicalVolume: volAnomaly,
         isLowLiquidity: stepCandidate?.isLowLiquidity ?? false,
         extremeFunding: stepCandidate?.extremeFunding ?? false,
@@ -913,20 +918,24 @@ export class BacktestEngine {
         isShadow1Signal ||
         (eligibleForShadowBase && barNearMissStatus === 'NEAR_MISS_TWO_GATES');
 
+      const planForDirection = (dir: 'LONG' | 'SHORT' | 'NEUTRAL' | string) =>
+        dir === 'LONG'
+          ? stepAnalysis.tradePlans?.long ?? null
+          : dir === 'SHORT'
+            ? stepAnalysis.tradePlans?.short ?? null
+            : null;
+
       if (isShadow1Signal) {
         shadow1CandidateCount++;
-        if (i > shadow1ActiveUntilIndex && stepAnalysis.atr14) {
-          const sim1 = simulateBarTradeRMultiple(
-            i,
-            isTradeSignal
-              ? smcState === 'LONG CANDIDATE'
-                ? 'LONG'
-                : 'SHORT'
-              : barIntendedDir,
-            stepAnalysis.atr14,
-            pointInTimeFunding
-          );
-          if (sim1) {
+        const shadowDir = isTradeSignal
+          ? smcState === 'LONG CANDIDATE'
+            ? 'LONG'
+            : 'SHORT'
+          : barIntendedDir;
+        const shadowPlan = planForDirection(shadowDir);
+        if (i > shadow1ActiveUntilIndex && shadowPlan?.status === 'VALID') {
+          const sim1 = simulatePlanTrade(shadowPlan, pointInTimeFunding);
+          if (sim1 && !('kind' in sim1)) {
             shadow1ActiveUntilIndex = sim1.exitIdx;
             shadow1RMultiples.push(sim1.rMultiple);
             shadow1NetRMultiples.push(sim1.netRMultiple);
@@ -937,18 +946,15 @@ export class BacktestEngine {
 
       if (isShadow2Signal) {
         shadow2CandidateCount++;
-        if (i > shadow2ActiveUntilIndex && stepAnalysis.atr14) {
-          const sim2 = simulateBarTradeRMultiple(
-            i,
-            isTradeSignal
-              ? smcState === 'LONG CANDIDATE'
-                ? 'LONG'
-                : 'SHORT'
-              : barIntendedDir,
-            stepAnalysis.atr14,
-            pointInTimeFunding
-          );
-          if (sim2) {
+        const shadowDir = isTradeSignal
+          ? smcState === 'LONG CANDIDATE'
+            ? 'LONG'
+            : 'SHORT'
+          : barIntendedDir;
+        const shadowPlan = planForDirection(shadowDir);
+        if (i > shadow2ActiveUntilIndex && shadowPlan?.status === 'VALID') {
+          const sim2 = simulatePlanTrade(shadowPlan, pointInTimeFunding);
+          if (sim2 && !('kind' in sim2)) {
             shadow2ActiveUntilIndex = sim2.exitIdx;
             shadow2RMultiples.push(sim2.rMultiple);
             shadow2NetRMultiples.push(sim2.netRMultiple);
@@ -972,113 +978,37 @@ export class BacktestEngine {
         continue;
       }
 
-      const atr = stepAnalysis.atr14;
-      if (!atr || atr <= 0) {
-        decisionEvidence.blockReason = 'ATR_UNAVAILABLE: ATR14 無效';
+      const direction = smcState === 'LONG CANDIDATE' ? 'LONG' : 'SHORT';
+      const tradePlan = planForDirection(direction);
+      if (!tradePlan || tradePlan.status !== 'VALID') {
+        notePlanRejection(tradePlan);
+        decisionEvidence.blockReason = `PLAN_REJECTED: ${tradePlan?.rejectReasons.join(', ') || 'NO_SETUP'}`;
         decisionEvidence.blockedReason = decisionEvidence.blockReason;
         blockedCount++;
         continue;
       }
 
-      const direction = smcState === 'LONG CANDIDATE' ? 'LONG' : 'SHORT';
-
-      // Next bar open is the realistic non-lookahead paper reference point
-      const entryBar = confirmedKlines[i + 1];
-      if (!entryBar) {
-        expiredCount++;
+      const simulated = simulatePlanTrade(tradePlan, pointInTimeFunding);
+      if (!simulated || 'kind' in simulated) {
+        const unfilledStatus = simulated && 'kind' in simulated ? simulated.status : 'OPEN';
+        if (unfilledStatus === 'EXPIRED_UNFILLED') expiredUnfilledCount++;
+        else if (String(unfilledStatus).startsWith('CANCELLED')) cancelledBeforeFillCount++;
+        decisionEvidence.blockReason = `PLAN_${unfilledStatus}: 限價計畫未成交`;
+        decisionEvidence.blockedReason = decisionEvidence.blockReason;
+        blockedCount++;
         continue;
       }
 
-      const referenceEntryPrice = entryBar.open;
-      const riskDistance = atr * 1.5;
-      const rewardDistance = atr * 2.5; // 1.67R structural benchmark for historical evaluation
-
-      const structuralInvalidationPrice =
-        direction === 'LONG'
-          ? Number((referenceEntryPrice - riskDistance).toPrecision(6))
-          : Number((referenceEntryPrice + riskDistance).toPrecision(6));
-
-      const structuralTargetPrice =
-        direction === 'LONG'
-          ? Number((referenceEntryPrice + rewardDistance).toPrecision(6))
-          : Number((referenceEntryPrice - rewardDistance).toPrecision(6));
-
-      let exitBarTime = entryBar.closeTime;
-      let exitPrice = entryBar.close;
-      let rMultiple = 0;
-      let outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' = 'TIMEOUT_FLAT';
-      let holdingBars = 1;
-      let exitIsLimitFill = false;
-
-      const maxHoldEnd = Math.min(endIdx, i + 15);
-      for (let f = i + 1; f <= maxHoldEnd; f++) {
-        const bar = confirmedKlines[f];
-        exitBarTime = bar.closeTime;
-        activeUntilIndex = f;
-        holdingBars = f - i;
-
-        if (direction === 'LONG') {
-          if (bar.low <= structuralInvalidationPrice) {
-            exitPrice = structuralInvalidationPrice;
-            rMultiple = -1.0;
-            outcome = 'LOSS';
-            break;
-          }
-          if (bar.high >= structuralTargetPrice) {
-            exitPrice = structuralTargetPrice;
-            rMultiple = Number((rewardDistance / riskDistance).toFixed(2));
-            outcome = 'WIN';
-            exitIsLimitFill = true;
-            break;
-          }
-        } else {
-          if (bar.high >= structuralInvalidationPrice) {
-            exitPrice = structuralInvalidationPrice;
-            rMultiple = -1.0;
-            outcome = 'LOSS';
-            break;
-          }
-          if (bar.low <= structuralTargetPrice) {
-            exitPrice = structuralTargetPrice;
-            rMultiple = Number((rewardDistance / riskDistance).toFixed(2));
-            outcome = 'WIN';
-            exitIsLimitFill = true;
-            break;
-          }
-        }
-
-        if (f === maxHoldEnd) {
-          exitPrice = bar.close;
-          const rawDiff =
-            direction === 'LONG'
-              ? exitPrice - referenceEntryPrice
-              : referenceEntryPrice - exitPrice;
-          rMultiple = Number((rawDiff / riskDistance).toFixed(2));
-          outcome =
-            rMultiple > 0.15
-              ? 'WIN'
-              : rMultiple < -0.15
-                ? 'LOSS'
-                : 'TIMEOUT_FLAT';
-        }
-      }
-
-      const tradeCosts = calculateTradeTradingCosts({
-        direction,
-        entryPrice: referenceEntryPrice,
-        invalidationPrice: structuralInvalidationPrice,
-        exitPrice,
-        entryTimeMs: entryBar.openTime,
-        exitTimeMs: exitBarTime,
-        entryOrderType: resolvedCostConfig.entryOrderType ?? 'MARKET',
-        exitIsLimitFill,
-        fundingRatePer8h: pointInTimeFunding,
-        fundingIntervalHours: input.fundingIntervalHours,
-        fundingIntervalFallback: input.fundingIntervalFallback,
-        symbol,
-        costConfig: resolvedCostConfig,
-      });
-      const netRMultiple = Number((rMultiple - tradeCosts.totalCostR).toFixed(2));
+      const referenceEntryPrice = simulated.entryPrice;
+      const structuralInvalidationPrice = simulated.stopPrice;
+      const structuralTargetPrice = simulated.targetPrice;
+      const exitBarTime = simulated.exitBarTime;
+      const exitPrice = simulated.exitPrice;
+      const rMultiple = simulated.rMultiple;
+      const outcome = simulated.outcome;
+      const holdingBars = simulated.holdingBars;
+      const netRMultiple = simulated.netRMultiple;
+      activeUntilIndex = simulated.exitIdx;
 
       if (outcome === 'TIMEOUT_FLAT') {
         expiredCount++;
@@ -1109,7 +1039,7 @@ export class BacktestEngine {
         signalId: `bt_sig_${symbol}_${timeframe}_${signalBar.openTime}`,
         signalBarOpenTime: signalBar.openTime,
         signalBarCloseTime: signalBar.closeTime,
-        entryBarTime: entryBar.openTime,
+        entryBarTime: simulated.entryBarTime,
         exitBarTime,
         holdingTimeMs,
         holdingBars,
@@ -1123,14 +1053,14 @@ export class BacktestEngine {
         exitPrice,
         rMultiple,
         grossRMultiple: rMultiple,
-        feeCostR: tradeCosts.feeCostR,
-        slippageCostR: tradeCosts.slippageCostR,
-        fundingCostR: tradeCosts.fundingCostR,
-        totalCostR: tradeCosts.totalCostR,
+        feeCostR: simulated.feeCostR,
+        slippageCostR: simulated.slippageCostR,
+        fundingCostR: simulated.fundingCostR,
+        totalCostR: simulated.totalCostR,
         netRMultiple,
-        fundingRateUsed: tradeCosts.fundingRateUsed,
-        fundingIntervalHoursUsed: tradeCosts.fundingIntervalHoursUsed,
-        fundingIntervalFallback: tradeCosts.fundingIntervalFallback,
+        fundingRateUsed: simulated.fundingRateUsed,
+        fundingIntervalHoursUsed: simulated.fundingIntervalHoursUsed,
+        fundingIntervalFallback: simulated.fundingIntervalFallback,
         outcome,
         evidencesSummary:
           `${scanTag} ${passedLabels || 'SMC 結構共振'} · ${volTag}`.trim(),
@@ -1576,6 +1506,21 @@ export class BacktestEngine {
       watchCount,
       pendingCount,
       highRiskCount,
+      planVersion: 'tp-v1',
+      planRejectedCount,
+      planRejectedByReason,
+      expiredUnfilledCount,
+      cancelledBeforeFillCount,
+      fillRate:
+        executedPaperCount + expiredUnfilledCount + cancelledBeforeFillCount > 0
+          ? Number(
+              (
+                (executedPaperCount /
+                  (executedPaperCount + expiredUnfilledCount + cancelledBeforeFillCount)) *
+                100
+              ).toFixed(1)
+            )
+          : null,
       trades,
       pointInTimeVolumeSnapshots,
       pointInTimeDecisions,

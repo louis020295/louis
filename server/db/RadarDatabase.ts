@@ -135,6 +135,7 @@ import {
   calculateTradeTradingCosts,
   normalizeTradingCostConfig,
 } from '../engine/TradingCostModel.ts';
+import { breakevenPrice } from '../engine/TradePlan.ts';
 import { DEFAULT_AGGREGATION_WINDOWS } from '../engine/VolumeAnomalyEngine.ts';
 import {
   buildSmcGateDiagnosticsSummary,
@@ -1663,6 +1664,16 @@ export class RadarDatabase {
     }
     if (!existingLedgerColNames.has('breakeven_armed')) {
       this.db.exec('ALTER TABLE paper_trading_ledger ADD COLUMN breakeven_armed INTEGER NOT NULL DEFAULT 0;');
+    }
+    const hadLedgerPlanVersion = existingLedgerColNames.has('plan_version');
+    if (!existingLedgerColNames.has('trade_plan_json')) {
+      this.db.exec('ALTER TABLE paper_trading_ledger ADD COLUMN trade_plan_json TEXT;');
+    }
+    if (!hadLedgerPlanVersion) {
+      this.db.exec('ALTER TABLE paper_trading_ledger ADD COLUMN plan_version TEXT;');
+      this.db.exec(
+        `UPDATE paper_trading_ledger SET plan_version = 'legacy-atr' WHERE plan_version IS NULL`
+      );
     }
 
     const resColumns = this.db
@@ -3594,6 +3605,8 @@ export class RadarDatabase {
     notes?: string;
     provenance: DataProvenance;
     costConfig?: Partial<TradingCostConfig>;
+    planVersion?: string | null;
+    tradePlanJson?: string | null;
   }): PaperLedgerEntry {
     const openedAt = new Date().toISOString();
     const resolvedTrack: PaperStrategyTrack =
@@ -3671,6 +3684,13 @@ export class RadarDatabase {
     );
 
     const id = Number(info.lastInsertRowid);
+    if (input.planVersion || input.tradePlanJson) {
+      this.db
+        .prepare(
+          `UPDATE paper_trading_ledger SET plan_version = ?, trade_plan_json = ? WHERE id = ?`
+        )
+        .run(input.planVersion ?? 'tp-v1', input.tradePlanJson ?? null, id);
+    }
     this.checkpointWalPassiveSafely();
     this.savePaperLedgerCheckpointToDisk();
     return this.getPaperLedgerEntryById(id)!;
@@ -3843,19 +3863,34 @@ export class RadarDatabase {
         Number.isFinite(trailingStopPrice)
           ? trailingStopPrice
           : entry.invalidationPrice;
-      const initialRisk = Math.max(
-        Math.abs(entry.entryPrice - entry.invalidationPrice),
-        1e-8
-      );
+      const entryTimeMs = Date.parse(filledAt || entry.openedAt) || nowMs;
+
+      const classifyStopExit = (): PaperLedgerEntry['status'] => {
+        if (!breakevenArmed) return 'CLOSED_LOSS';
+        const netPreview = calculateTradeTradingCosts({
+          direction: entry.side,
+          entryPrice: entry.entryPrice,
+          invalidationPrice: entry.invalidationPrice,
+          exitPrice: latestPrice,
+          entryTimeMs,
+          exitTimeMs: nowMs,
+          symbol: entry.symbol,
+          entryOrderType:
+            entry.costConfig?.entryOrderType ??
+            (entry.strategyTrack === 'SMC_PULLBACK_LIMIT' ? 'LIMIT' : 'MARKET'),
+          exitIsLimitFill: false,
+          costConfig: entry.costConfig,
+        });
+        if (netPreview.netRMultiple > 0) return 'CLOSED_WIN';
+        if (Math.abs(netPreview.netRMultiple) < 0.05) return 'CLOSED_BREAKEVEN';
+        return 'CLOSED_LOSS';
+      };
 
       if (entry.side === 'LONG') {
         if (latestPrice <= activeStopPrice) {
-          const rawGrossR = (latestPrice - entry.entryPrice) / initialRisk;
-          if (breakevenArmed && rawGrossR >= 0.05) {
-            nextStatus = 'CLOSED_WIN';
+          nextStatus = classifyStopExit();
+          if (nextStatus === 'CLOSED_WIN' || nextStatus === 'CLOSED_BREAKEVEN') {
             nextNotes = '[PAPER ONLY] +1R 移動保本止盈觸發';
-          } else {
-            nextStatus = 'CLOSED_LOSS';
           }
           exitPrice = latestPrice;
           closedAt = nowIso;
@@ -3866,12 +3901,9 @@ export class RadarDatabase {
         }
       } else {
         if (latestPrice >= activeStopPrice) {
-          const rawGrossR = (entry.entryPrice - latestPrice) / initialRisk;
-          if (breakevenArmed && rawGrossR >= 0.05) {
-            nextStatus = 'CLOSED_WIN';
+          nextStatus = classifyStopExit();
+          if (nextStatus === 'CLOSED_WIN' || nextStatus === 'CLOSED_BREAKEVEN') {
             nextNotes = '[PAPER ONLY] +1R 移動保本止盈觸發';
-          } else {
-            nextStatus = 'CLOSED_LOSS';
           }
           exitPrice = latestPrice;
           closedAt = nowIso;
@@ -3882,7 +3914,11 @@ export class RadarDatabase {
         }
       }
 
-      const entryTimeMs = Date.parse(filledAt || entry.openedAt) || nowMs;
+      const targetFill =
+        nextStatus === 'CLOSED_WIN' &&
+        (entry.side === 'LONG'
+          ? latestPrice >= entry.targetPrice
+          : latestPrice <= entry.targetPrice);
       const costBreakdown = calculateTradeTradingCosts({
         direction: entry.side,
         entryPrice: entry.entryPrice,
@@ -3894,23 +3930,33 @@ export class RadarDatabase {
         entryOrderType:
           entry.costConfig?.entryOrderType ??
           (entry.strategyTrack === 'SMC_PULLBACK_LIMIT' ? 'LIMIT' : 'MARKET'),
-        exitIsLimitFill: nextStatus === 'CLOSED_WIN',
+        exitIsLimitFill: targetFill,
         costConfig: entry.costConfig,
       });
+
+      if (nextStatus === 'CLOSED_WIN' && costBreakdown.netRMultiple <= 0) {
+        nextStatus =
+          Math.abs(costBreakdown.netRMultiple) < 0.05 ? 'CLOSED_BREAKEVEN' : 'CLOSED_LOSS';
+        if (!nextNotes.includes('淨 R')) {
+          nextNotes = `${nextNotes} · 淨 R ${costBreakdown.netRMultiple}，不記為獲利`;
+        }
+      }
 
       if (
         nextStatus === 'OPEN' &&
         !breakevenArmed &&
         costBreakdown.grossRMultiple >= 1.0
       ) {
-        const feeCoverBuffer = Math.max(
-          entry.entryPrice * 0.0018,
-          initialRisk * 0.12
-        );
-        const beStop =
-          entry.side === 'LONG'
-            ? Number((entry.entryPrice + feeCoverBuffer).toPrecision(6))
-            : Number((entry.entryPrice - feeCoverBuffer).toPrecision(6));
+        const be = breakevenPrice({
+          side: entry.side,
+          entryPrice: entry.entryPrice,
+          entryOrderType:
+            entry.costConfig?.entryOrderType ??
+            (entry.strategyTrack === 'SMC_PULLBACK_LIMIT' ? 'LIMIT' : 'MARKET'),
+          fundingRate: entry.costConfig?.defaultFundingRatePer8h ?? null,
+          costConfig: entry.costConfig,
+        });
+        const beStop = be.price;
         const validBeStop =
           entry.side === 'LONG'
             ? beStop > entry.invalidationPrice && beStop < latestPrice
@@ -4444,6 +4490,8 @@ export class RadarDatabase {
           : 0,
       totalCostR,
       costConfig: parsedCostConfig,
+      planVersion: r.plan_version ? String(r.plan_version) : null,
+      tradePlanJson: r.trade_plan_json ? String(r.trade_plan_json) : null,
       ruleVersion: String(r.rule_version),
       evidences: JSON.parse(String(r.evidences_json || '[]')),
       notes: String(r.notes || ''),

@@ -5180,7 +5180,9 @@ export default function App() {
                               </span>
                               {ez.pullbackRR !== null && (
                                 <span className="text-emerald-300 shrink-0">
-                                  R:R 1:{ez.pullbackRR}
+                                  {ez.netPullbackRR != null
+                                    ? `淨 R:R 1:${ez.netPullbackRR}`
+                                    : `R:R 1:${ez.pullbackRR}`}
                                 </span>
                               )}
                             </div>
@@ -6683,6 +6685,27 @@ export default function App() {
                                       </div>
                                     )}
                                 </div>
+                                {(ez.planStatus ||
+                                  ez.riskPct != null ||
+                                  ez.netPullbackRR != null ||
+                                  (ez.planTargets && ez.planTargets.length > 0) ||
+                                  (ez.rejectReasons && ez.rejectReasons.length > 0)) && (
+                                  <div className="font-mono text-[10px] break-words opacity-90">
+                                    {ez.planStatus ? `計畫 ${ez.planStatus}` : '計畫'}
+                                    {ez.riskPct != null ? ` · 風險 ${ez.riskPct}%` : ''}
+                                    {ez.netPullbackRR != null
+                                      ? ` · 淨 R:R 1:${ez.netPullbackRR}`
+                                      : ''}
+                                    {ez.planTargets && ez.planTargets.length > 0
+                                      ? ` · ${ez.planTargets
+                                          .map((target) => `${target.label} ${target.price}`)
+                                          .join(' / ')}`
+                                      : ''}
+                                    {ez.rejectReasons && ez.rejectReasons.length > 0
+                                      ? ` · ${ez.rejectReasons.join(', ')}`
+                                      : ''}
+                                  </div>
+                                )}
                                 <div className="text-[11px] opacity-90 break-words">
                                   {ez.actionAdviceZh}
                                 </div>

@@ -361,7 +361,7 @@ test('SignalOutcomeTracker blocks OVEREXTENDED & BTC-regime signals and applies 
   }
 });
 
-test('RadarDatabase +1.0R auto-breakeven arms trailingStopPrice, closes pullback pullback in profit as CLOSED_WIN, and survives checkpoint reload', () => {
+test('RadarDatabase +1.0R auto-breakeven arms a cost-covering stop and does not book CLOSED_WIN when net R is not positive', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'winrate-breakeven-'));
   const dbPath = path.join(dir, 'radar.sqlite');
 
@@ -415,8 +415,12 @@ test('RadarDatabase +1.0R auto-breakeven arms trailingStopPrice, closes pullback
       new Map([['SOLUSDT', reloaded.trailingStopPrice!]])
     );
     const stoppedWin = db2.getPaperLedgerEntryById(entry.id)!;
-    assert.equal(stoppedWin.status, 'CLOSED_WIN');
-    assert.ok(stoppedWin.pnlR > 0);
+    assert.notEqual(stoppedWin.status, 'OPEN');
+    if ((stoppedWin.netPnlR ?? 0) > 0) {
+      assert.equal(stoppedWin.status, 'CLOSED_WIN');
+    } else {
+      assert.equal(stoppedWin.status, 'CLOSED_BREAKEVEN');
+    }
     assert.match(stoppedWin.notes, /\+1R 移動保本止盈觸發/);
     db2.close();
   } finally {

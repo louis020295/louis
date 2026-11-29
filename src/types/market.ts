@@ -906,6 +906,14 @@ export interface SmcEventSequenceStep {
   detail: string;
 }
 
+/** Displacement FVG or order block that belongs to the sequence, not the nearest unrelated gap. */
+export interface SmcSequencePoi {
+  type: 'FVG' | 'OB';
+  low: number;
+  high: number;
+  barIndex: number | null;
+}
+
 export interface SmcEventSequenceState {
   direction: 'LONG' | 'SHORT' | 'NONE';
   isComplete: boolean;
@@ -919,10 +927,120 @@ export interface SmcEventSequenceState {
   informational: true;
   /** Pool price the sweep traded through. Later bars that break it invalidate the sequence. */
   sweepLevel?: number | null;
+  /**
+   * Wick extreme of the sweep candle (long = low, short = high).
+   * This is the structural invalidation gate (b) already uses, and the default stop anchor.
+   */
+  sweepExtreme?: number | null;
+  /** FVG or order block created by the sequence displacement. */
+  poi?: SmcSequencePoi | null;
   /** A later closed candle ran the sweep extreme, or filled the displacement FVG / OB. */
   invalidated?: boolean;
   invalidationReasonZh?: string | null;
 }
+
+export type TradePlanStatus = 'VALID' | 'REJECTED' | 'NO_SETUP';
+
+export type TradePlanRejectReason =
+  | 'STOP_TOO_WIDE'
+  | 'RR_BELOW_MIN'
+  | 'NO_TARGET'
+  | 'NO_POI'
+  | 'POI_MITIGATED'
+  | 'SEQUENCE_INVALID'
+  | 'NO_STOP_ANCHOR'
+  | 'NO_ATR';
+
+export type EntryAnchor = 'SEQUENCE_FVG' | 'SEQUENCE_OB' | 'FVG' | 'OB';
+
+export type EntryPricing = 'PROXIMAL' | 'MID' | 'CE_50' | 'DISTAL';
+
+export type StopAnchor = 'SWEEP_WICK' | 'OB_FAR_EDGE' | 'FVG_FAR_EDGE';
+
+export type TargetSource =
+  | 'SWING'
+  | 'EQUAL_LEVELS'
+  | 'RANGE_EDGE'
+  | 'PREMIUM_EXTREME'
+  | 'HTF_SWING'
+  | 'R_MULTIPLE_FALLBACK';
+
+export interface TradePlanTarget {
+  label: 'TP1' | 'TP2' | 'TP3';
+  price: number;
+  source: TargetSource;
+  sourceRef: string;
+  /** Gross R from the limit entry to this price. */
+  rr: number;
+  /** Net R after the cost model (limit entry, limit exit, funding estimate). */
+  netRr: number;
+  /** Percent of the position this target would close. Default ladder is 100/0/0. */
+  closePct: number;
+  /** True when this level is the 2R display fallback, not a liquidity pool. */
+  displayOnly?: boolean;
+}
+
+export interface TradePlan {
+  planVersion: 'tp-v1';
+  status: TradePlanStatus;
+  rejectReasons: TradePlanRejectReason[];
+  symbol: string;
+  timeframe: Timeframe;
+  side: 'LONG' | 'SHORT';
+  /** Close time of the last closed bar used to build the plan. No lookahead. */
+  createdAtBarCloseMs: number;
+  entry: {
+    anchor: EntryAnchor;
+    zoneLow: number;
+    zoneHigh: number;
+    pricing: EntryPricing;
+    price: number;
+    orderType: 'LIMIT';
+    expiresAfterBars: number;
+    cancelIf: { stopTouchedBeforeFill: true; tp1TouchedBeforeFill: true };
+  };
+  stop: {
+    anchor: StopAnchor;
+    anchorPrice: number;
+    bufferAtr: number;
+    price: number;
+    /** |entry − stop| / entry. */
+    riskPct: number;
+    /** |entry − stop| / ATR14. */
+    riskAtr: number;
+    /** True when a sub-minimum stop was widened out to minRiskAtr. */
+    widenedToMinRisk: boolean;
+  };
+  targets: TradePlanTarget[];
+  rr: { tp1: number; weighted: number; netTp1: number };
+  breakeven: { triggerR: number; price: number; coversPct: number };
+  timeStop: { maxBarsAfterFill: number };
+  costs: TradingCostConfig;
+  atr14: number;
+  fundingRate: number;
+  fundingIntervalHours: number;
+  inputsHash: string;
+}
+
+export type TradePlanOutcomeStatus =
+  | 'EXPIRED_UNFILLED'
+  | 'CANCELLED_TARGET_MISSED'
+  | 'CANCELLED_STOP_TOUCHED'
+  | 'CLOSED_WIN'
+  | 'CLOSED_LOSS'
+  | 'BREAKEVEN'
+  | 'FLAT'
+  | 'OPEN';
+
+export type TradePlanExitReason =
+  | 'STOP'
+  | 'TP1'
+  | 'TIME_STOP'
+  | 'GAP_STOP'
+  | 'BREAKEVEN'
+  | 'UNFILLED'
+  | 'CANCELLED'
+  | 'OPEN';
 
 export interface EntryZoneAnalysis {
   status: EntryPullbackStatus;
@@ -939,6 +1057,18 @@ export interface EntryZoneAnalysis {
   distanceToZoneAtr: number | null;
   chaseRR: number | null;
   pullbackRR: number | null;
+  /** Net R:R of TP1 after the shared cost model. Null when the zone is not plan-derived. */
+  netPullbackRR?: number | null;
+  /** |entry − stop| / entry, as a percent (2.5 means 2.5%). */
+  riskPct?: number | null;
+  planStatus?: TradePlanStatus | null;
+  rejectReasons?: TradePlanRejectReason[];
+  planTargets?: Array<{
+    label: 'TP1' | 'TP2' | 'TP3';
+    price: number;
+    netRr: number;
+    source: TargetSource;
+  }>;
   headlineZh: string;
   actionAdviceZh: string;
 }
@@ -1009,6 +1139,10 @@ export interface SmcAnalysisResult {
     descriptionZh: string | null;
   };
   entryZoneAnalysis?: EntryZoneAnalysis | null;
+  /** Plan for the resolved direction. Null when direction is neutral or no plan was built. */
+  tradePlan?: TradePlan | null;
+  /** Both sides, so list and detail share one build instead of recomputing. */
+  tradePlans?: { long: TradePlan | null; short: TradePlan | null } | null;
   tradeHorizon?: TradeHorizonProfile | null;
   structurePreset?: 'conservative' | 'standard' | 'aggressive';
   premiumDiscount?: PremiumDiscountRange | null;
@@ -1455,6 +1589,12 @@ export interface BacktestResult {
   totalCostDragR?: number | null;
   avgCostDragPerTradeR?: number | null;
   mtfHistoricalAligned?: boolean;
+  planVersion?: string | null;
+  planRejectedCount?: number;
+  planRejectedByReason?: Record<string, number>;
+  expiredUnfilledCount?: number;
+  cancelledBeforeFillCount?: number;
+  fillRate?: number | null;
   trades: BacktestTradeRecord[];
   pointInTimeVolumeSnapshots?: BacktestPointInTimeVolumeSnapshot[];
   pointInTimeDecisions?: BacktestPointInTimeSignalEvidence[];
@@ -1564,7 +1704,15 @@ export interface PaperLedgerEntry {
   targetPrice: number;
   currentPrice: number;
   exitPrice: number | null;
-  status: 'OPEN' | 'CLOSED_WIN' | 'CLOSED_LOSS' | 'CLOSED_MANUAL' | 'CLOSED_EXPIRED';
+  status:
+    | 'OPEN'
+    | 'CLOSED_WIN'
+    | 'CLOSED_LOSS'
+    | 'CLOSED_BREAKEVEN'
+    | 'CLOSED_MANUAL'
+    | 'CLOSED_EXPIRED';
+  planVersion?: string | null;
+  tradePlanJson?: string | null;
   pnlR: number;
   grossPnlR?: number;
   netPnlR?: number;
@@ -2344,12 +2492,22 @@ export type PaperMonitorWorkerState =
 
 export type PaperSignalLifecycleStatus =
   | 'CREATED'
+  | 'PLANNED'
   | 'PENDING_NEXT_ENTRY'
+  | 'PENDING_FILL'
   | 'PAPER_OPENED'
+  | 'OPEN'
   | 'ENTRY_WINDOW_MISSED'
   | 'PAPER_CLOSED_WIN'
+  | 'CLOSED_WIN'
   | 'PAPER_CLOSED_LOSS'
+  | 'CLOSED_LOSS'
+  | 'BREAKEVEN'
+  | 'FLAT'
   | 'PAPER_EXPIRED'
+  | 'EXPIRED_UNFILLED'
+  | 'CANCELLED_TARGET_MISSED'
+  | 'CANCELLED_STOP_TOUCHED'
   | 'INVALIDATED'
   | 'BLOCKED';
 
@@ -2573,6 +2731,12 @@ export interface PaperTrackedSignalRecord {
   takeProfit: number | null;
   riskMultiple: number | null;
   resultR?: number | null;
+  tradePlanJson?: string | null;
+  planVersion?: string | null;
+  netR?: number | null;
+  fillStatus?: string | null;
+  mfeR?: number | null;
+  maeR?: number | null;
   exitTime: string | null;
   paperOpenedAt?: string | null;
   paperClosedAt?: string | null;

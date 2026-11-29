@@ -287,6 +287,32 @@ export class PaperMonitorDatabase {
         `ALTER TABLE paper_tracked_signals ADD COLUMN signal_detected_at TEXT`
       );
     }
+    const hadPlanVersion = colNames.has('plan_version');
+    if (!colNames.has('trade_plan_json')) {
+      this.rawDb.exec(
+        `ALTER TABLE paper_tracked_signals ADD COLUMN trade_plan_json TEXT`
+      );
+    }
+    if (!hadPlanVersion) {
+      this.rawDb.exec(
+        `ALTER TABLE paper_tracked_signals ADD COLUMN plan_version TEXT`
+      );
+      this.rawDb.exec(
+        `UPDATE paper_tracked_signals SET plan_version = 'legacy-atr' WHERE plan_version IS NULL`
+      );
+    }
+    if (!colNames.has('net_r')) {
+      this.rawDb.exec(`ALTER TABLE paper_tracked_signals ADD COLUMN net_r REAL`);
+    }
+    if (!colNames.has('fill_status')) {
+      this.rawDb.exec(`ALTER TABLE paper_tracked_signals ADD COLUMN fill_status TEXT`);
+    }
+    if (!colNames.has('mfe_r')) {
+      this.rawDb.exec(`ALTER TABLE paper_tracked_signals ADD COLUMN mfe_r REAL`);
+    }
+    if (!colNames.has('mae_r')) {
+      this.rawDb.exec(`ALTER TABLE paper_tracked_signals ADD COLUMN mae_r REAL`);
+    }
     if (!colNames.has('original_entry_window_open_time')) {
       this.rawDb.exec(
         `ALTER TABLE paper_tracked_signals ADD COLUMN original_entry_window_open_time INTEGER`
@@ -1061,6 +1087,12 @@ export class PaperMonitorDatabase {
     holdingTimeMs?: number | null;
     paperLedgerId?: number | null;
     updatedAt?: string;
+    netR?: number | null;
+    mfeR?: number | null;
+    maeR?: number | null;
+    fillStatus?: string | null;
+    planVersion?: string | null;
+    tradePlanJson?: string | null;
   }): PaperTrackedSignalRecord | null {
     const existing = this.getTrackedSignalById(params.signalId);
     if (!existing) return null;
@@ -1139,7 +1171,13 @@ export class PaperMonitorDatabase {
           exit_price = ?,
           holding_time_ms = ?,
           paper_ledger_id = ?,
-          updated_at = ?
+          updated_at = ?,
+          net_r = ?,
+          mfe_r = ?,
+          mae_r = ?,
+          fill_status = ?,
+          plan_version = COALESCE(?, plan_version),
+          trade_plan_json = COALESCE(?, trade_plan_json)
       WHERE signal_id = ?
     `);
 
@@ -1166,6 +1204,12 @@ export class PaperMonitorDatabase {
         ? params.paperLedgerId
         : existing.paperLedgerId,
       updatedAt,
+      params.netR !== undefined ? params.netR : existing.netR ?? null,
+      params.mfeR !== undefined ? params.mfeR : existing.mfeR ?? null,
+      params.maeR !== undefined ? params.maeR : existing.maeR ?? null,
+      params.fillStatus !== undefined ? params.fillStatus : existing.fillStatus ?? null,
+      params.planVersion !== undefined ? params.planVersion : null,
+      params.tradePlanJson !== undefined ? params.tradePlanJson : null,
       params.signalId
     );
 
@@ -1428,6 +1472,15 @@ export class PaperMonitorDatabase {
         row.risk_multiple !== null && row.risk_multiple !== undefined
           ? Number(row.risk_multiple)
           : null,
+      tradePlanJson: row.trade_plan_json ? String(row.trade_plan_json) : null,
+      planVersion: row.plan_version ? String(row.plan_version) : null,
+      netR:
+        row.net_r !== null && row.net_r !== undefined ? Number(row.net_r) : null,
+      fillStatus: row.fill_status ? String(row.fill_status) : null,
+      mfeR:
+        row.mfe_r !== null && row.mfe_r !== undefined ? Number(row.mfe_r) : null,
+      maeR:
+        row.mae_r !== null && row.mae_r !== undefined ? Number(row.mae_r) : null,
       resultR:
         (status === 'PAPER_CLOSED_WIN' ||
           status === 'PAPER_CLOSED_LOSS' ||
@@ -1485,6 +1538,62 @@ export class PaperMonitorDatabase {
       }),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
+    };
+  }
+
+  /**
+   * Outcome stats for one plan version. Default is tp-v1, so legacy-atr rows
+   * stay readable but do not enter the headline win rate.
+   */
+  public summarizeTrackedOutcomes(planVersion = 'tp-v1'): {
+    planVersion: string;
+    closed: number;
+    wins: number;
+    losses: number;
+    excludedLegacy: number;
+    byPlanVersion: Record<string, { closed: number; wins: number; losses: number }>;
+  } {
+    const rows = this.rawDb
+      .prepare(
+        `SELECT plan_version, status, net_r, risk_multiple FROM paper_tracked_signals WHERE is_demo = 0`
+      )
+      .all() as Array<{
+      plan_version: string | null;
+      status: string;
+      net_r: number | null;
+      risk_multiple: number | null;
+    }>;
+    const byPlanVersion: Record<string, { closed: number; wins: number; losses: number }> = {};
+    let excludedLegacy = 0;
+    for (const row of rows) {
+      const version = row.plan_version || 'unversioned';
+      if (version === 'legacy-atr') excludedLegacy++;
+      const bucket = (byPlanVersion[version] ??= { closed: 0, wins: 0, losses: 0 });
+      const closed =
+        row.status === 'PAPER_CLOSED_WIN' ||
+        row.status === 'PAPER_CLOSED_LOSS' ||
+        row.status === 'CLOSED_WIN' ||
+        row.status === 'CLOSED_LOSS' ||
+        row.status === 'BREAKEVEN' ||
+        row.status === 'FLAT' ||
+        row.status === 'PAPER_EXPIRED';
+      if (!closed) continue;
+      bucket.closed++;
+      const net = row.net_r != null ? Number(row.net_r) : Number(row.risk_multiple ?? 0);
+      if (row.status === 'PAPER_CLOSED_WIN' || row.status === 'CLOSED_WIN') {
+        if (net > 0) bucket.wins++;
+      } else if (row.status === 'PAPER_CLOSED_LOSS' || row.status === 'CLOSED_LOSS') {
+        bucket.losses++;
+      }
+    }
+    const selected = byPlanVersion[planVersion] ?? { closed: 0, wins: 0, losses: 0 };
+    return {
+      planVersion,
+      closed: selected.closed,
+      wins: selected.wins,
+      losses: selected.losses,
+      excludedLegacy,
+      byPlanVersion,
     };
   }
 

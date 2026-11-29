@@ -1745,6 +1745,7 @@ export class PaperShadowMonitor {
         overextendedBlocked,
         btcRegimeBlockedReason,
         tradeHorizonClass: horizonClass,
+        tradePlan: analysis.tradePlan ?? null,
       });
 
       if (
@@ -1787,6 +1788,8 @@ export class PaperShadowMonitor {
     provenance: DataProvenance;
   }): void {
     const zone = params.analysis.entryZoneAnalysis;
+    const plan = params.analysis.tradePlan;
+    if (plan && plan.status !== 'VALID') return;
     if (
       !zone ||
       zone.idealPullbackEntry === null ||
@@ -1798,7 +1801,7 @@ export class PaperShadowMonitor {
       zone.stopLossPrice <= 0 ||
       !Number.isFinite(zone.targetPrice) ||
       zone.targetPrice <= 0 ||
-      (zone.pullbackRR ?? 0) < 1.2
+      (plan == null && (zone.pullbackRR ?? 0) < 1.2)
     ) {
       return;
     }
@@ -1859,9 +1862,11 @@ export class PaperShadowMonitor {
       targetPrice: zone.targetPrice,
       ruleVersion: this.ruleVersion,
       evidences: params.evidences,
-      notes: `[PAPER ONLY] 自動掛單追蹤 FVG/OB 回踩限價進場 (${zone.anchorLabel} @ ${zone.idealPullbackEntry}, R:R 1:${zone.pullbackRR ?? '-'})`,
+      notes: `[PAPER ONLY] 自動掛單追蹤 FVG/OB 回踩限價進場 (${zone.anchorLabel} @ ${zone.idealPullbackEntry}, 淨 R:R 1:${zone.netPullbackRR ?? zone.pullbackRR ?? '-'})`,
       provenance: params.provenance,
       costConfig: { entryOrderType: 'LIMIT' },
+      planVersion: plan?.planVersion ?? null,
+      tradePlanJson: plan ? JSON.stringify(plan) : null,
     });
   }
 

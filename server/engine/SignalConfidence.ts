@@ -133,10 +133,14 @@ export interface ResolveSignalInput {
   distanceToPoiAtrLong?: number | null;
   distanceToPoiAtrShort?: number | null;
   /**
-   * Omit to skip the entry-zone gate (synthetic gate tests).
-   * SmcRuleEngine always supplies both sides.
+   * Omit to skip the trade-plan gate (synthetic gate tests).
+   * SmcRuleEngine always supplies both sides. A formal candidate needs status VALID.
    */
+  tradePlanLong?: { valid: boolean; reasonZh: string } | null;
+  tradePlanShort?: { valid: boolean; reasonZh: string } | null;
+  /** @deprecated Use tradePlanLong. Still accepted so older call sites keep the gate. */
   entryZoneLong?: { valid: boolean; reasonZh: string } | null;
+  /** @deprecated Use tradePlanShort. */
   entryZoneShort?: { valid: boolean; reasonZh: string } | null;
 }
 
@@ -387,7 +391,8 @@ export function htfLtfAgrees(
 
 export function locationAllows(
   side: 'LONG' | 'SHORT',
-  range: PremiumDiscountRange | null | undefined
+  range: PremiumDiscountRange | null | undefined,
+  config?: Pick<SignalGatingConfig, 'formalMinLocationDepth'> | null
 ): { passed: boolean; inOte: boolean; quality: 'OTE' | 'ZONE' | 'UNAVAILABLE' | 'WRONG'; reasonZh: string } {
   if (!range || range.zone === 'UNAVAILABLE' || range.pricePositionPct == null) {
     return {
@@ -397,46 +402,56 @@ export function locationAllows(
       reasonZh: 'location unavailable：折價／溢價區間無法測量（價格已離開所有已確認擺動），位置閘門不通過',
     };
   }
+  const depth = config?.formalMinLocationDepth ?? 38.2;
+  const position = range.pricePositionPct;
   const inOte = Boolean(range.inOte || range.labels?.includes('IN_OTE'));
   const inDiscount = range.zone === 'DISCOUNT' || range.labels?.includes('IN_DISCOUNT');
   const inPremium = range.zone === 'PREMIUM' || range.labels?.includes('IN_PREMIUM');
+  const longDeepEnough = position <= depth + 1e-9;
+  const shortDeepEnough = position + 1e-9 >= 100 - depth;
   if (side === 'LONG') {
     const oteForLong = inOte && range.oteDirection !== 'BEAR' && !inPremium;
-    if (inDiscount || oteForLong) {
+    if (oteForLong || (inDiscount && longDeepEnough)) {
       const usedOte = inOte && (inDiscount || oteForLong);
       return {
         passed: true,
         inOte: usedOte,
         quality: usedOte ? 'OTE' : 'ZONE',
         reasonZh: usedOte
-          ? `價格在折價區的 OTE（位置 ${range.pricePositionPct.toFixed(1)}%）`
-          : `價格在折價區（位置 ${range.pricePositionPct.toFixed(1)}%）`,
+          ? `價格在折價區的 OTE（位置 ${position.toFixed(1)}%）`
+          : `價格在深折價（位置 ${position.toFixed(1)}%，正式多單需 ≤ ${depth}% 或 OTE）`,
       };
     }
+    const shallow = inDiscount && !longDeepEnough;
     return {
       passed: false,
       inOte: false,
       quality: 'WRONG',
-      reasonZh: `多單只允許折價或 OTE，目前在${range.zone === 'PREMIUM' ? '溢價' : '均衡'}區（${range.pricePositionPct.toFixed(1)}%）`,
+      reasonZh: shallow
+        ? `多單位置過淺（${position.toFixed(1)}%），正式候選需要 ≤ ${depth}% 或 OTE`
+        : `多單只允許深折價（≤ ${depth}%）或 OTE，目前在${range.zone === 'PREMIUM' ? '溢價' : '均衡'}區（${position.toFixed(1)}%）`,
     };
   }
   const oteForShort = inOte && range.oteDirection !== 'BULL' && !inDiscount;
-  if (inPremium || oteForShort) {
+  if (oteForShort || (inPremium && shortDeepEnough)) {
     const usedOte = inOte && (inPremium || oteForShort);
     return {
       passed: true,
       inOte: usedOte,
       quality: usedOte ? 'OTE' : 'ZONE',
       reasonZh: usedOte
-        ? `價格在溢價區的 OTE（位置 ${range.pricePositionPct.toFixed(1)}%）`
-        : `價格在溢價區（位置 ${range.pricePositionPct.toFixed(1)}%）`,
+        ? `價格在溢價區的 OTE（位置 ${position.toFixed(1)}%）`
+        : `價格在深溢價（位置 ${position.toFixed(1)}%，正式空單需 ≥ ${(100 - depth).toFixed(1)}% 或 OTE）`,
     };
   }
+  const shallow = inPremium && !shortDeepEnough;
   return {
     passed: false,
     inOte: false,
     quality: 'WRONG',
-    reasonZh: `空單只允許溢價或 OTE，目前在${range.zone === 'DISCOUNT' ? '折價' : '均衡'}區（${range.pricePositionPct.toFixed(1)}%）`,
+    reasonZh: shallow
+      ? `空單位置過淺（${position.toFixed(1)}%），正式候選需要 ≥ ${(100 - depth).toFixed(1)}% 或 OTE`
+      : `空單只允許深溢價（≥ ${(100 - depth).toFixed(1)}%）或 OTE，目前在${range.zone === 'DISCOUNT' ? '折價' : '均衡'}區（${position.toFixed(1)}%）`,
   };
 }
 
@@ -829,7 +844,7 @@ function scoreSide(
   const weights = config.weights;
   const htf = htfLtfAgrees(side, input.mtfAlignment, input.primaryTimeframe, config);
   const sequence = sequenceForSide(side, input.eventSequence, flags, config);
-  const location = locationAllows(side, input.premiumDiscount);
+  const location = locationAllows(side, input.premiumDiscount, config);
   const liquidityPassed = input.isLowLiquidity ? false : liquidity.passed;
   const liquidityReason = input.isLowLiquidity
     ? callerLowLiquidityReason(input, config)
@@ -862,13 +877,15 @@ function scoreSide(
       reasonZh: liquidityReason,
     },
   ];
-  const entryZone = side === 'LONG' ? input.entryZoneLong : input.entryZoneShort;
-  if (entryZone) {
+  const tradePlan =
+    (side === 'LONG' ? input.tradePlanLong : input.tradePlanShort) ??
+    (side === 'LONG' ? input.entryZoneLong : input.entryZoneShort);
+  if (tradePlan) {
     requiredPassed.push({
-      key: 'ENTRY_ZONE',
-      labelZh: '有效進場區間與止損止盈',
-      passed: entryZone.valid,
-      reasonZh: entryZone.reasonZh,
+      key: 'TRADE_PLAN',
+      labelZh: '有效交易計畫（結構止損、流動性目標、淨盈虧比）',
+      passed: tradePlan.valid,
+      reasonZh: tradePlan.reasonZh,
     });
   }
   for (const gate of requiredPassed) {
