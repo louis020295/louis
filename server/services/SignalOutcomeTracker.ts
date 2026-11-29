@@ -27,6 +27,7 @@ import {
 import { resolveCandidateEvidenceType } from '../utils/provenanceQuarantine.ts';
 import type { TradePlan } from '../../src/types/market.ts';
 import { evaluateSharedTradePlanForTracker } from '../engine/TradePlan.ts';
+import { inDefaultPlanStats, isClosedTrackedOutcome, isFlatTrackedOutcome, isLosingTrackedOutcome, isOpenTrackedPosition, isPendingTrackedStatus, isWinningTrackedOutcome } from '../engine/TrackedOutcome.ts';
 
 export interface EvaluateSignalCandidateInput {
   monitorRunId: string;
@@ -820,18 +821,20 @@ export class SignalOutcomeTracker {
       createdAt: nowIso,
       updatedAt: nowIso,
       tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
-      planVersion: input.tradePlan ? 'tp-v1' : null,
+      planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
     };
 
     const { inserted, record: persistedSignal } =
       this.paperMonitorDb.insertTrackedSignalIfAbsent(initialRecord);
-    if (inserted && input.tradePlan) {
+    if (inserted) {
       this.paperMonitorDb.updateTrackedSignalOutcome({
         signalId,
         status: initialStatus,
-        planVersion: 'tp-v1',
-        tradePlanJson: JSON.stringify(input.tradePlan),
-        fillStatus: 'PENDING_FILL',
+        entryStatus: initialEntryStatus,
+        entryWindowStatus: initialEntryWindowStatus,
+        planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
+        tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
+        fillStatus: input.tradePlan ? 'PENDING_FILL' : null,
       });
     }
 
@@ -995,6 +998,18 @@ export class SignalOutcomeTracker {
     const status = outcome.status;
     const netR = outcome.filled ? outcome.netR : 0;
     let ledgerId = existing.paperLedgerId;
+    if (ledgerId == null) {
+      const reusable = this.paperMonitorDb.radarDb
+        .listPaperLedgerEntries(80)
+        .find(
+          (entry) =>
+            entry.symbol === existing.symbol &&
+            entry.side === plan.side &&
+            entry.status === 'OPEN' &&
+            (entry.planVersion === 'tp-v1' || entry.strategyTrack === 'SMC_PULLBACK_LIMIT')
+        );
+      if (reusable) ledgerId = reusable.id;
+    }
     if (outcome.filled && fillBar && ledgerId == null) {
       const ledger = this.paperMonitorDb.radarDb.addPaperLedgerEntry({
         symbol: existing.symbol,
@@ -1003,6 +1018,7 @@ export class SignalOutcomeTracker {
         side: plan.side,
         category: plan.side === 'LONG' ? '多頭候選' : '空頭候選',
         actionState: existing.smcActionState,
+        strategyTrack: 'SMC_PULLBACK_LIMIT',
         entryPrice: plan.entry.price,
         invalidationPrice: plan.stop.price,
         targetPrice: plan.targets.find((target) => !target.displayOnly)?.price ?? plan.entry.price,
@@ -1042,7 +1058,7 @@ export class SignalOutcomeTracker {
         }
       );
     }
-    const closed = status !== 'OPEN';
+    const closed = status !== 'OPEN' && status !== 'PENDING_FILL';
     return this.paperMonitorDb.updateTrackedSignalOutcome({
       signalId: existing.signalId,
       status,
@@ -1917,44 +1933,28 @@ export class SignalOutcomeTracker {
       (s) => s.direction === 'SHORT'
     ).length;
 
-    const scoredSignals = tradableSignals.filter((s) => s.planVersion !== 'legacy-atr');
-    const openSignals = scoredSignals.filter(
-      (s) =>
-        s.status === 'CREATED' ||
-        s.status === 'PLANNED' ||
-        s.status === 'PENDING_NEXT_ENTRY' ||
-        s.status === 'PENDING_FILL'
-    ).length;
+    const openSignals = tradableSignals.filter((s) => isPendingTrackedStatus(s.status)).length;
     const entryWindowMissed = tradableSignals.filter(
       (s) => s.status === 'ENTRY_WINDOW_MISSED'
     ).length;
-    const openTrades = scoredSignals.filter(
-      (s) => s.status === 'PAPER_OPENED' || s.status === 'OPEN'
+    const openTrades = tradableSignals.filter((s) => isOpenTrackedPosition(s.status)).length;
+
+    const paperOpened = tradableSignals.filter(
+      (s) =>
+        isOpenTrackedPosition(s.status) ||
+        (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
     ).length;
 
-    const paperOpened = scoredSignals.filter(
+    const winsList = tradableSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'OPEN' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'CLOSED_LOSS' ||
-        s.status === 'BREAKEVEN' ||
-        s.status === 'FLAT' ||
-        s.status === 'PAPER_EXPIRED'
-    ).length;
-
-    const winsList = scoredSignals.filter(
-      (s) =>
-        (s.status === 'PAPER_CLOSED_WIN' || s.status === 'CLOSED_WIN') &&
-        Number(s.netR ?? s.riskMultiple ?? 0) > 0
+        inDefaultPlanStats(s.planVersion) &&
+        isWinningTrackedOutcome(s.status, s.netR ?? s.riskMultiple)
     );
-    const lossesList = scoredSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_LOSS' || s.status === 'CLOSED_LOSS'
+    const lossesList = tradableSignals.filter(
+      (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
     );
-    const expiredList = scoredSignals.filter(
-      (s) => s.status === 'PAPER_EXPIRED' || s.status === 'FLAT' || s.status === 'BREAKEVEN'
+    const expiredList = tradableSignals.filter(
+      (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
     );
     const invalidatedList = tradableSignals.filter(
       (s) => s.status === 'INVALIDATED'

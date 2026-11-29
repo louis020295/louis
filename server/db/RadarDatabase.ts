@@ -136,6 +136,11 @@ import {
   normalizeTradingCostConfig,
 } from '../engine/TradingCostModel.ts';
 import { breakevenPrice } from '../engine/TradePlan.ts';
+import {
+  inDefaultPlanStats,
+  isClosedTrackedOutcome,
+  isOpenTrackedPosition,
+} from '../engine/TrackedOutcome.ts';
 import { DEFAULT_AGGREGATION_WINDOWS } from '../engine/VolumeAnomalyEngine.ts';
 import {
   buildSmcGateDiagnosticsSummary,
@@ -17048,7 +17053,7 @@ export class RadarDatabase {
     try {
       const allTrackedRows = this.db
         .prepare(
-          `SELECT signal_id, symbol, scan_cycle_id, direction, smc_action_state, status, entry_status, signal_detected_at, evaluated_at, signal_bar_open_time, original_entry_window_open_time
+          `SELECT signal_id, symbol, scan_cycle_id, direction, smc_action_state, status, entry_status, signal_detected_at, evaluated_at, signal_bar_open_time, original_entry_window_open_time, plan_version
            FROM paper_tracked_signals
            WHERE exchange = ? AND is_demo = ?
            ORDER BY COALESCE(signal_detected_at, evaluated_at) DESC`
@@ -17060,6 +17065,8 @@ export class RadarDatabase {
         const rowCycleId = String(tr.scan_cycle_id || '');
         const st = String(tr.status || '');
         const est = String(tr.entry_status || '');
+        const planVersion = tr.plan_version ? String(tr.plan_version) : null;
+        const countsInStats = inDefaultPlanStats(planVersion);
         const detectedAt = String(
           tr.signal_detected_at || tr.evaluated_at || ''
         );
@@ -17067,15 +17074,14 @@ export class RadarDatabase {
         const isMissed =
           st === 'ENTRY_WINDOW_MISSED' || est === 'ENTRY_WINDOW_MISSED';
         const isClosed =
-          st === 'HIT_TP1' ||
-          st === 'HIT_TP2' ||
-          st === 'HIT_SL' ||
-          st === 'EXPIRED_TIME' ||
-          st === 'PAPER_CLOSED_WIN' ||
-          st === 'PAPER_CLOSED_LOSS' ||
-          st === 'PAPER_EXPIRED';
+          countsInStats &&
+          (isClosedTrackedOutcome(st) ||
+            st === 'HIT_TP1' ||
+            st === 'HIT_TP2' ||
+            st === 'HIT_SL' ||
+            st === 'EXPIRED_TIME');
         const isOpened =
-          isClosed || st === 'OPEN_PAPER' || st === 'PAPER_OPENED';
+          countsInStats && (isClosed || isOpenTrackedPosition(st) || st === 'OPEN_PAPER');
 
         const isActiveInCurrentSnapshot =
           rowCycleId === atomic.cycleId && currentCandidateSymbolSet.has(sym);

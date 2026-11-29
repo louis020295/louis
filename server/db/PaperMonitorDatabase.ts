@@ -1772,8 +1772,8 @@ export class PaperMonitorDatabase {
   ): PaperTrackedSignalRecord[] {
     const includeDeferred = options?.includeDeferredMissed === true;
     const statusClause = includeDeferred
-      ? `(status IN ('CREATED', 'PENDING_NEXT_ENTRY', 'PAPER_OPENED') OR (status = 'ENTRY_WINDOW_MISSED' AND datetime(COALESCE(signal_detected_at, evaluated_at)) >= datetime('now', '-60 minutes')))`
-      : `status IN ('CREATED', 'PENDING_NEXT_ENTRY', 'PAPER_OPENED')`;
+      ? `(status IN ('CREATED', 'PENDING_NEXT_ENTRY', 'PAPER_OPENED', 'PLANNED', 'PENDING_FILL', 'OPEN') OR (status = 'ENTRY_WINDOW_MISSED' AND datetime(COALESCE(signal_detected_at, evaluated_at)) >= datetime('now', '-60 minutes')))`
+      : `status IN ('CREATED', 'PENDING_NEXT_ENTRY', 'PAPER_OPENED', 'PLANNED', 'PENDING_FILL', 'OPEN')`;
     const queryStmt = this.rawDb.prepare(`
       SELECT * FROM paper_tracked_signals
       WHERE is_demo = 0

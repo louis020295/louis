@@ -1376,6 +1376,23 @@ export class BacktestEngine {
         watchCount,
         pendingCount,
         highRiskCount,
+        planVersion: 'tp-v1',
+        planRejectedCount,
+        planRejectedByReason,
+        expiredUnfilledCount,
+        cancelledBeforeFillCount,
+        fillRate:
+          executedPaperCount + expiredUnfilledCount + cancelledBeforeFillCount > 0
+            ? Number(
+                (
+                  (executedPaperCount /
+                    (executedPaperCount +
+                      expiredUnfilledCount +
+                      cancelledBeforeFillCount)) *
+                  100
+                ).toFixed(1)
+              )
+            : null,
         trades: [],
         pointInTimeVolumeSnapshots,
         pointInTimeDecisions,

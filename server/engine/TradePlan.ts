@@ -25,6 +25,7 @@ import type {
 } from '../../src/types/market.ts';
 import {
   DEFAULT_FUNDING_INTERVAL_HOURS,
+  resolveFundingInterval,
   sanitizeFundingIntervalHours,
 } from '../market/FundingInterval.ts';
 import type { SmcStructurePresetName } from './SmcStructureConfig.ts';
@@ -314,11 +315,51 @@ function limitPrice(
   return side === 'LONG' ? low : high;
 }
 
+function entryWasTapped(
+  input: TradePlanInput,
+  entry: number,
+  poiBarIndex: number | null
+): boolean {
+  if (!(entry > 0)) return false;
+  const start = poiBarIndex == null ? 0 : poiBarIndex + 1;
+  const bars = input.confirmedKlines;
+  for (let i = Math.max(0, start); i < bars.length; i++) {
+    const candle = bars[i];
+    if (!candle || candle.isClosed === false) continue;
+    if (candle.low <= entry && candle.high >= entry) return true;
+  }
+  return false;
+}
+
+function currentPriceOf(input: TradePlanInput): number {
+  const last = input.confirmedKlines.filter((bar) => bar && bar.isClosed !== false).at(-1);
+  return last && last.close > 0 ? last.close : 0;
+}
+
+/**
+ * A fallback FVG/OB is only usable when it sits between the sweep wick and the
+ * current price. A gap beyond the wick puts the stop on the wrong side of entry.
+ */
+function fallbackZoneBetweenWickAndPrice(
+  side: 'LONG' | 'SHORT',
+  low: number,
+  high: number,
+  wick: number | null | undefined,
+  price: number
+): boolean {
+  if (wick == null || !Number.isFinite(wick) || !(price > 0)) return false;
+  const mid = (low + high) / 2;
+  if (side === 'LONG') return mid > wick && mid < price;
+  return mid < wick && mid > price;
+}
+
 function selectZone(input: TradePlanInput): {
   anchor: EntryAnchor;
   low: number;
   high: number;
   mitigated: boolean;
+  barIndex: number | null;
+  fallback: boolean;
 } | null {
   const sequence = input.eventSequence;
   const sequenceForSide = sequence && sequence.direction === input.side ? sequence : null;
@@ -329,22 +370,36 @@ function selectZone(input: TradePlanInput): {
       low: poi.low,
       high: poi.high,
       mitigated: false,
+      barIndex: poi.barIndex,
+      fallback: false,
     };
   }
 
+  const wick = sequenceForSide?.sweepExtreme ?? null;
+  const price = currentPriceOf(input);
   const fvg = input.fvg;
   const want = input.side === 'LONG' ? 'BULL' : 'BEAR';
   const zones = (fvg?.zones ?? []).filter(
-    (zone) => !zone.mitigated && zone.direction === want && zone.top > zone.bottom
+    (zone) =>
+      !zone.mitigated &&
+      zone.direction === want &&
+      zone.top > zone.bottom &&
+      fallbackZoneBetweenWickAndPrice(input.side, zone.bottom, zone.top, wick, price)
   );
   if (zones.length > 0) {
-    const last = input.confirmedKlines[input.confirmedKlines.length - 1];
-    const price = last && last.close > 0 ? last.close : (zones[0].top + zones[0].bottom) / 2;
     const nearest = [...zones].sort(
       (a, b) =>
         Math.abs((a.top + a.bottom) / 2 - price) - Math.abs((b.top + b.bottom) / 2 - price)
     )[0];
-    return { anchor: 'FVG', low: nearest.bottom, high: nearest.top, mitigated: false };
+    const barIndex = input.confirmedKlines.findIndex((bar) => bar.openTime === nearest.candleTime);
+    return {
+      anchor: 'FVG',
+      low: nearest.bottom,
+      high: nearest.top,
+      mitigated: false,
+      barIndex: barIndex >= 0 ? barIndex : null,
+      fallback: true,
+    };
   }
   if (
     fvg &&
@@ -353,9 +408,18 @@ function selectZone(input: TradePlanInput): {
     fvg.direction === want &&
     fvg.bottom != null &&
     fvg.top != null &&
-    fvg.top > fvg.bottom
+    fvg.top > fvg.bottom &&
+    fallbackZoneBetweenWickAndPrice(input.side, fvg.bottom, fvg.top, wick, price)
   ) {
-    return { anchor: 'FVG', low: fvg.bottom, high: fvg.top, mitigated: false };
+    const barIndex = input.confirmedKlines.findIndex((bar) => bar.openTime === fvg.candleTime);
+    return {
+      anchor: 'FVG',
+      low: fvg.bottom,
+      high: fvg.top,
+      mitigated: false,
+      barIndex: barIndex >= 0 ? barIndex : null,
+      fallback: true,
+    };
   }
 
   const ob = input.orderBlock;
@@ -366,12 +430,28 @@ function selectZone(input: TradePlanInput): {
     ob.direction === want &&
     ob.low != null &&
     ob.high != null &&
-    ob.high > ob.low
+    ob.high > ob.low &&
+    fallbackZoneBetweenWickAndPrice(input.side, ob.low, ob.high, wick, price)
   ) {
-    return { anchor: 'OB', low: ob.low, high: ob.high, mitigated: false };
+    const barIndex = input.confirmedKlines.findIndex((bar) => bar.openTime === ob.candleTime);
+    return {
+      anchor: 'OB',
+      low: ob.low,
+      high: ob.high,
+      mitigated: false,
+      barIndex: barIndex >= 0 ? barIndex : null,
+      fallback: true,
+    };
   }
-  if (ob && ob.mitigated === true && ob.direction === want && ob.low != null && ob.high != null) {
-    return { anchor: 'OB', low: ob.low, high: ob.high, mitigated: true };
+  if (
+    ob &&
+    ob.mitigated === true &&
+    ob.direction === want &&
+    ob.low != null &&
+    ob.high != null &&
+    fallbackZoneBetweenWickAndPrice(input.side, ob.low, ob.high, wick, price)
+  ) {
+    return { anchor: 'OB', low: ob.low, high: ob.high, mitigated: true, barIndex: null, fallback: true };
   }
   return null;
 }
@@ -496,6 +576,19 @@ function fundingEstimateFraction(params: {
   return Math.abs(params.fundingRate) * periods;
 }
 
+function intervalHoursFor(symbol: string, explicit?: number | null): number {
+  if (typeof explicit === 'number' && Number.isFinite(explicit) && explicit > 0) {
+    return sanitizeFundingIntervalHours(explicit);
+  }
+  if (symbol) {
+    const resolved = resolveFundingInterval({ symbol });
+    if (resolved.fundingIntervalHours > 0 && resolved.source !== 'fallback') {
+      return sanitizeFundingIntervalHours(resolved.fundingIntervalHours);
+    }
+  }
+  return DEFAULT_FUNDING_INTERVAL_HOURS;
+}
+
 export function breakevenPrice(params: {
   side: 'LONG' | 'SHORT';
   entryPrice: number;
@@ -505,6 +598,7 @@ export function breakevenPrice(params: {
   expectedHoldHours?: number | null;
   maxFundingPeriods?: number;
   costConfig?: Partial<TradingCostConfig> | null;
+  symbol?: string;
 }): { price: number; coversPct: number; coversFraction: number } {
   const cfg = normalizeTradingCostConfig(params.costConfig);
   const entryType = params.entryOrderType ?? cfg.entryOrderType ?? 'LIMIT';
@@ -515,9 +609,7 @@ export function breakevenPrice(params: {
     typeof params.fundingRate === 'number' && Number.isFinite(params.fundingRate)
       ? params.fundingRate
       : cfg.defaultFundingRatePer8h;
-  const interval = sanitizeFundingIntervalHours(
-    params.fundingIntervalHours ?? DEFAULT_FUNDING_INTERVAL_HOURS
-  );
+  const interval = intervalHoursFor(params.symbol ?? '', params.fundingIntervalHours);
   const expectedHoldHours =
     typeof params.expectedHoldHours === 'number' && params.expectedHoldHours > 0
       ? params.expectedHoldHours
@@ -615,6 +707,12 @@ export function buildTradePlan(
     if (/FVG|Order Block|OB/i.test(sequenceForSide.invalidationReasonZh ?? '')) {
       reasons.push('POI_MITIGATED');
     }
+  } else if (
+    sequenceForSide &&
+    !sequenceForSide.isComplete &&
+    sequenceForSide.invalidationReasonZh
+  ) {
+    reasons.push('SEQUENCE_STALE');
   }
 
   const zone = selectZone(input);
@@ -638,9 +736,7 @@ export function buildTradePlan(
     typeof input.fundingRate === 'number' && Number.isFinite(input.fundingRate)
       ? input.fundingRate
       : resolved.costs.defaultFundingRatePer8h;
-  const interval = sanitizeFundingIntervalHours(
-    input.fundingIntervalHours ?? DEFAULT_FUNDING_INTERVAL_HOURS
-  );
+  const interval = intervalHoursFor(input.symbol, input.fundingIntervalHours);
   const barMs = timeframeMs(input.timeframe);
   const expectedHoldHours = (resolved.maxBarsAfterFill * barMs) / 3_600_000;
 
@@ -678,8 +774,10 @@ export function buildTradePlan(
   const buffer = Math.max(resolved.stopBufferAtr * atr, entry * 0.0005);
   let stop = input.side === 'LONG' ? anchorPrice - buffer : anchorPrice + buffer;
   let widenedToMinRisk = false;
+  const wrongSideBeforeFloor =
+    (input.side === 'LONG' && stop >= entry) || (input.side === 'SHORT' && stop <= entry);
   const minDist = resolved.minRiskAtr * atr;
-  if (Math.abs(entry - stop) + 1e-12 < minDist) {
+  if (!wrongSideBeforeFloor && Math.abs(entry - stop) + 1e-12 < minDist) {
     widenedToMinRisk = true;
     stop = input.side === 'LONG' ? entry - minDist : entry + minDist;
   }
@@ -687,8 +785,17 @@ export function buildTradePlan(
   const riskDist = Math.abs(entry - stop);
   const riskPct = entry > 0 ? riskDist / entry : 0;
   const riskAtr = atr > 0 ? riskDist / atr : 0;
-  if (riskPct > resolved.maxRiskPct + 1e-12 || riskAtr > resolved.maxRiskAtr + 1e-12) {
+  if (
+    (input.side === 'LONG' && stop >= entry) ||
+    (input.side === 'SHORT' && stop <= entry)
+  ) {
+    reasons.push('STOP_WRONG_SIDE');
+  } else if (riskPct > resolved.maxRiskPct + 1e-12 || riskAtr > resolved.maxRiskAtr + 1e-12) {
     reasons.push('STOP_TOO_WIDE');
+  }
+
+  if (entryWasTapped(input, entry, zone.barIndex)) {
+    reasons.push('POI_TAPPED');
   }
 
   const be = breakevenPrice({
@@ -700,13 +807,11 @@ export function buildTradePlan(
     expectedHoldHours,
     maxFundingPeriods: resolved.fundingEstimateMaxPeriods,
     costConfig: resolved.costs,
+    symbol: input.symbol,
   });
 
   const liquidity = collectTargets({ input, entry, atr });
-  const qualified = liquidity.filter(
-    (level) => grossR(input.side, entry, stop, level.price) + 1e-12 >= resolved.minTargetRr
-  );
-  const chosen = qualified.length > 0 ? qualified : liquidity;
+  const chosen = liquidity;
   const labels = ['TP1', 'TP2', 'TP3'] as const;
   const holdMs = resolved.maxBarsAfterFill * barMs;
   let targets: TradePlanTarget[] = chosen.slice(0, 3).map((level, index) => {
@@ -815,6 +920,7 @@ export function buildTradePlan(
       coversPct: be.coversPct,
     },
     timeStop: { maxBarsAfterFill: resolved.maxBarsAfterFill },
+    flatBandR: resolved.flatBandR,
     costs: resolved.costs,
     atr14: atr,
     fundingRate,
@@ -1113,7 +1219,7 @@ function settleNumbers(params: {
   });
   const netR = costs.netRMultiple;
   const grossR = costs.grossRMultiple;
-  const band = 0.05;
+  const band = params.plan.flatBandR ?? 0.05;
   let status: TradePlanOutcomeStatus;
   let exitReason = params.exitReason;
   if (params.atBreakeven || params.exitReason === 'BREAKEVEN') {
@@ -1184,7 +1290,7 @@ export function simulateTradePlan(
   }
   if (fillIdx == null) {
     if (bars.length >= expiry) return blankOutcome('EXPIRED_UNFILLED', 'UNFILLED');
-    return blankOutcome('OPEN', 'OPEN');
+    return blankOutcome('PENDING_FILL', 'OPEN');
   }
 
   let stop = initialStop;

@@ -948,6 +948,9 @@ export type TradePlanRejectReason =
   | 'NO_POI'
   | 'POI_MITIGATED'
   | 'SEQUENCE_INVALID'
+  | 'SEQUENCE_STALE'
+  | 'STOP_WRONG_SIDE'
+  | 'POI_TAPPED'
   | 'NO_STOP_ANCHOR'
   | 'NO_ATR';
 
@@ -1015,6 +1018,8 @@ export interface TradePlan {
   rr: { tp1: number; weighted: number; netTp1: number };
   breakeven: { triggerR: number; price: number; coversPct: number };
   timeStop: { maxBarsAfterFill: number };
+  /** |net R| inside this band is FLAT or BREAKEVEN. Snapshotted from the preset. */
+  flatBandR?: number;
   costs: TradingCostConfig;
   atr14: number;
   fundingRate: number;
@@ -1030,7 +1035,8 @@ export type TradePlanOutcomeStatus =
   | 'CLOSED_LOSS'
   | 'BREAKEVEN'
   | 'FLAT'
-  | 'OPEN';
+  | 'OPEN'
+  | 'PENDING_FILL';
 
 export type TradePlanExitReason =
   | 'STOP'
@@ -3819,6 +3825,8 @@ export interface SmcPaperQualitySignalRecord {
   exitPrice: number | null;
   resultR: number | null;
   status: PaperSignalLifecycleStatus;
+  planVersion?: string | null;
+  netR?: number | null;
   marketRadarCategory?: MarketRadarCategory;
   ruleVersion?: string;
   smcEvaluationStatus: SmcEvaluationStatus;

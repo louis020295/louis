@@ -15,6 +15,15 @@ import {
 } from '../engine/SmcRuleEngine.ts';
 import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import {
+  inDefaultPlanStats,
+  isClosedTrackedOutcome,
+  isFlatTrackedOutcome,
+  isLosingTrackedOutcome,
+  isOpenTrackedPosition,
+  isPendingTrackedStatus,
+  isWinningTrackedOutcome,
+} from '../engine/TrackedOutcome.ts';
+import {
   evaluateHistoricalVolumeAnomaly,
   extractPriorConfirmedBaselineWindow,
   MIN_HISTORY_SAMPLES,
@@ -1041,21 +1050,14 @@ export class PaperShadowMonitor {
           return Number.isFinite(ts) && ts >= deferredWindowCutoffMs;
         });
       const openSignals = [
-        ...this.paperMonitorDb.listTrackedSignals({
-          exchange: this.activeExchange,
-          status: 'CREATED',
-          limit: 20,
-        }),
-        ...this.paperMonitorDb.listTrackedSignals({
-          exchange: this.activeExchange,
-          status: 'PENDING_NEXT_ENTRY',
-          limit: 20,
-        }),
-        ...this.paperMonitorDb.listTrackedSignals({
-          exchange: this.activeExchange,
-          status: 'PAPER_OPENED',
-          limit: 20,
-        }),
+        ...(['CREATED', 'PENDING_NEXT_ENTRY', 'PAPER_OPENED', 'PLANNED', 'PENDING_FILL', 'OPEN'] as const).flatMap(
+          (status) =>
+            this.paperMonitorDb.listTrackedSignals({
+              exchange: this.activeExchange,
+              status,
+              limit: 20,
+            })
+        ),
         ...recentMissedSignals,
       ];
 
@@ -1548,6 +1550,7 @@ export class PaperShadowMonitor {
             overextendedBlocked,
             btcRegimeBlockedReason,
             tradeHorizonClass: smcAnalysis.tradeHorizon?.category,
+            tradePlan: smcAnalysis.tradePlan ?? null,
           });
 
           if (
@@ -1835,9 +1838,10 @@ export class PaperShadowMonitor {
         e.exchange === params.exchange &&
         e.symbol === params.symbol &&
         e.side === side &&
-        e.strategyTrack === 'SMC_PULLBACK_LIMIT' &&
-        ((e.status === 'OPEN' && e.fillStatus === 'WAITING_LIMIT') ||
-          Date.parse(e.openedAt) >= cutoffMs)
+        e.status === 'OPEN' &&
+        (e.planVersion === 'tp-v1' ||
+          (e.strategyTrack === 'SMC_PULLBACK_LIMIT' &&
+            (e.fillStatus === 'WAITING_LIMIT' || Date.parse(e.openedAt) >= cutoffMs)))
     );
     if (hasActiveOrRecent) {
       return;
@@ -1856,7 +1860,9 @@ export class PaperShadowMonitor {
       strategyTrack: 'SMC_PULLBACK_LIMIT',
       fillStatus: 'WAITING_LIMIT',
       entryAnchorLabel: zone.anchorLabel || `${zone.anchorType} 回踩掛單`,
-      ttlMinutes: 120,
+      ttlMinutes: plan
+        ? Math.max(15, Math.round(plan.entry.expiresAfterBars * 15))
+        : 120,
       entryPrice: zone.idealPullbackEntry,
       invalidationPrice: zone.stopLossPrice,
       targetPrice: zone.targetPrice,
@@ -1959,26 +1965,22 @@ export class PaperShadowMonitor {
     const longSignals = tradableSignals.filter((s) => s.direction === 'LONG');
     const shortSignals = tradableSignals.filter((s) => s.direction === 'SHORT');
     const openSignalsCount = tradableSignals.filter(
-      (s) => s.status === 'CREATED' || s.status === 'PENDING_NEXT_ENTRY'
+      (s) => isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissedCount = tradableSignals.filter(
       (s) => s.status === 'ENTRY_WINDOW_MISSED'
     ).length;
     const openTradesCount = tradableSignals.filter(
-      (s) => s.status === 'PAPER_OPENED'
+      (s) => isOpenTrackedPosition(s.status)
     ).length;
     const paperOpenedCount = tradableSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        isOpenTrackedPosition(s.status) ||
+          (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
     ).length;
     const paperClosedCount = tradableSignals.filter(
       (s) =>
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status)
     ).length;
 
     const maxWindowLongCandidates = validCycles.reduce(
@@ -2181,7 +2183,7 @@ export class PaperShadowMonitor {
 
     const tradableSignals = allSignals.filter((s) => s.status !== 'BLOCKED');
     const openSignalsCount = tradableSignals.filter(
-      (s) => s.status === 'CREATED' || s.status === 'PENDING_NEXT_ENTRY'
+      (s) => isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissedCount = Math.max(
       smcSnapshot.entryWindowMissedCount,
@@ -2194,23 +2196,21 @@ export class PaperShadowMonitor {
       ).length
     );
     const openTradesCount = tradableSignals.filter(
-      (s) => s.status === 'PAPER_OPENED'
+      (s) => isOpenTrackedPosition(s.status)
     ).length;
     const paperOpenedCount = tradableSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        isOpenTrackedPosition(s.status) ||
+          (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
     ).length;
     const winsCount = tradableSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_WIN'
+      (s) => inDefaultPlanStats(s.planVersion) && isWinningTrackedOutcome(s.status, s.netR)
     ).length;
     const lossesCount = tradableSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_LOSS'
+      (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
     ).length;
     const expiredCount = tradableSignals.filter(
-      (s) => s.status === 'PAPER_EXPIRED'
+      (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
     ).length;
     const invalidatedCount = tradableSignals.filter(
       (s) => s.status === 'INVALIDATED'
@@ -2813,31 +2813,29 @@ export class PaperShadowMonitor {
         );
     const totalSignals = tradableSignals.length;
     const openSignals = tradableSignals.filter(
-      (s) => s.status === 'CREATED' || s.status === 'PENDING_NEXT_ENTRY'
+      (s) => isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissed = tradableSignals.filter(
       (s) => s.status === 'ENTRY_WINDOW_MISSED'
     ).length;
     const openTrades = tradableSignals.filter(
-      (s) => s.status === 'PAPER_OPENED'
+      (s) => isOpenTrackedPosition(s.status)
     ).length;
 
     const totalPaperOpened = tradableSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        isOpenTrackedPosition(s.status) ||
+          (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
     ).length;
 
     const winsList = tradableSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_WIN'
+      (s) => inDefaultPlanStats(s.planVersion) && isWinningTrackedOutcome(s.status, s.netR)
     );
     const lossesList = tradableSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_LOSS'
+      (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
     );
     const expiredList = tradableSignals.filter(
-      (s) => s.status === 'PAPER_EXPIRED'
+      (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
     );
     const invalidatedList = tradableSignals.filter(
       (s) => s.status === 'INVALIDATED'
@@ -3476,14 +3474,10 @@ export class PaperShadowMonitor {
     scanCycleCompletedAtFallback: string | null = null
   ): SmcPaperQualitySignalRecord {
     const isOpened =
-      s.status === 'PAPER_OPENED' ||
-      s.status === 'PAPER_CLOSED_WIN' ||
-      s.status === 'PAPER_CLOSED_LOSS' ||
-      s.status === 'PAPER_EXPIRED';
+      isOpenTrackedPosition(s.status) ||
+        (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status));
     const isClosed =
-      s.status === 'PAPER_CLOSED_WIN' ||
-      s.status === 'PAPER_CLOSED_LOSS' ||
-      s.status === 'PAPER_EXPIRED';
+      inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status);
     const detectedIso = s.signalDetectedAt || s.evaluatedAt;
 
     return {
@@ -3514,11 +3508,11 @@ export class PaperShadowMonitor {
       paperOpenedAt: isOpened ? s.entryReferenceTime : null,
       paperClosedAt: isClosed ? s.exitTime : null,
       closeReason: (s.closeReason ??
-        (s.status === 'PAPER_CLOSED_LOSS'
+        (isLosingTrackedOutcome(s.status)
           ? 'STOP_LOSS'
-          : s.status === 'PAPER_CLOSED_WIN'
+          : isWinningTrackedOutcome(s.status, s.netR)
             ? 'TAKE_PROFIT'
-            : s.status === 'PAPER_EXPIRED'
+            : isFlatTrackedOutcome(s.status)
               ? 'EXPIRED'
               : s.status === 'INVALIDATED'
                 ? 'INVALIDATED'
@@ -3526,6 +3520,8 @@ export class PaperShadowMonitor {
       exitPrice: s.exitPrice,
       resultR: isClosed ? s.riskMultiple : null,
       status: s.status,
+      planVersion: s.planVersion ?? null,
+      netR: s.netR ?? null,
       marketRadarCategory: s.marketRadarCategory,
       ruleVersion: s.ruleVersion,
       smcEvaluationStatus: s.smcEvaluationStatus,
@@ -4231,26 +4227,24 @@ export class PaperShadowMonitor {
       (s) => s.direction === 'SHORT'
     ).length;
     const openSignals = mappedSignals.filter(
-      (s) => s.status === 'CREATED' || s.status === 'PENDING_NEXT_ENTRY'
+      (s) => isPendingTrackedStatus(s.status)
     ).length;
     const openTrades = mappedSignals.filter(
-      (s) => s.status === 'PAPER_OPENED'
+      (s) => isOpenTrackedPosition(s.status)
     ).length;
     const paperOpened = mappedSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        isOpenTrackedPosition(s.status) ||
+          (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
     ).length;
     const wins = mappedSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_WIN'
+      (s) => inDefaultPlanStats(s.planVersion) && isWinningTrackedOutcome(s.status, s.netR)
     ).length;
     const losses = mappedSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_LOSS'
+      (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
     ).length;
     const expired = mappedSignals.filter(
-      (s) => s.status === 'PAPER_EXPIRED'
+      (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
     ).length;
     const paperClosed = wins + losses + expired;
     const invalidated = mappedSignals.filter(
@@ -5686,22 +5680,16 @@ export class PaperShadowMonitor {
       s.entryStatus === 'ENTRY_WINDOW_MISSED';
     const isInvalidated = s.status === 'INVALIDATED';
     const isOpened =
-      s.status === 'PAPER_OPENED' ||
-      s.status === 'PAPER_CLOSED_WIN' ||
-      s.status === 'PAPER_CLOSED_LOSS' ||
-      s.status === 'PAPER_EXPIRED';
+      isOpenTrackedPosition(s.status) ||
+        (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status));
     const isClosed =
-      s.status === 'PAPER_CLOSED_WIN' ||
-      s.status === 'PAPER_CLOSED_LOSS' ||
-      s.status === 'PAPER_EXPIRED';
-    const isExpired = s.status === 'PAPER_EXPIRED';
+      inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status);
+    const isExpired = isFlatTrackedOutcome(s.status);
     const isPending =
       !isBlocked &&
       !isEntryMissed &&
       !isInvalidated &&
-      (s.status === 'CREATED' ||
-        s.status === 'PENDING_NEXT_ENTRY' ||
-        isOpened);
+      (isPendingTrackedStatus(s.status) || isOpened);
 
     let currentStage: SignalLifecycleStageKey;
     if (isBlocked) {
@@ -6306,26 +6294,24 @@ export class PaperShadowMonitor {
       (s) => s.direction === 'SHORT'
     ).length;
     const openSignals = mappedSignals.filter(
-      (s) => s.status === 'CREATED' || s.status === 'PENDING_NEXT_ENTRY'
+      (s) => isPendingTrackedStatus(s.status)
     ).length;
     const openTrades = mappedSignals.filter(
-      (s) => s.status === 'PAPER_OPENED'
+      (s) => isOpenTrackedPosition(s.status)
     ).length;
     const paperOpened = mappedSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        isOpenTrackedPosition(s.status) ||
+          (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
     ).length;
     const wins = mappedSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_WIN'
+      (s) => inDefaultPlanStats(s.planVersion) && isWinningTrackedOutcome(s.status, s.netR)
     ).length;
     const losses = mappedSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_LOSS'
+      (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
     ).length;
     const expired = mappedSignals.filter(
-      (s) => s.status === 'PAPER_EXPIRED'
+      (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
     ).length;
     const paperClosed = wins + losses + expired;
     const invalidated = mappedSignals.filter(
@@ -6531,16 +6517,12 @@ export class PaperShadowMonitor {
         .length,
       paperOpened: latestCycleSignals.filter(
         (s) =>
-          s.status === 'PAPER_OPENED' ||
-          s.status === 'PAPER_CLOSED_WIN' ||
-          s.status === 'PAPER_CLOSED_LOSS' ||
-          s.status === 'PAPER_EXPIRED'
+          isOpenTrackedPosition(s.status) ||
+            (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
       ).length,
       paperClosed: latestCycleSignals.filter(
         (s) =>
-          s.status === 'PAPER_CLOSED_WIN' ||
-          s.status === 'PAPER_CLOSED_LOSS' ||
-          s.status === 'PAPER_EXPIRED'
+          inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status)
       ).length,
       entryWindowMissed: latestCycleSignals.filter(
         (s) =>
@@ -6581,16 +6563,12 @@ export class PaperShadowMonitor {
         .length,
       paperOpened: dedupedSignals.filter(
         (s) =>
-          s.status === 'PAPER_OPENED' ||
-          s.status === 'PAPER_CLOSED_WIN' ||
-          s.status === 'PAPER_CLOSED_LOSS' ||
-          s.status === 'PAPER_EXPIRED'
+          isOpenTrackedPosition(s.status) ||
+            (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
       ).length,
       paperClosed: dedupedSignals.filter(
         (s) =>
-          s.status === 'PAPER_CLOSED_WIN' ||
-          s.status === 'PAPER_CLOSED_LOSS' ||
-          s.status === 'PAPER_EXPIRED'
+          inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status)
       ).length,
       entryWindowMissed: dedupedSignals.filter(
         (s) =>
@@ -7603,25 +7581,21 @@ export class PaperShadowMonitor {
 
         const paperOpened = sigMatching.filter(
           (s) =>
-            s.status === 'PAPER_OPENED' ||
-            s.status === 'PAPER_CLOSED_WIN' ||
-            s.status === 'PAPER_CLOSED_LOSS' ||
-            s.status === 'PAPER_EXPIRED'
+            isOpenTrackedPosition(s.status) ||
+              (inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status))
         ).length;
         const wins = sigMatching.filter(
-          (s) => s.status === 'PAPER_CLOSED_WIN'
+          (s) => inDefaultPlanStats(s.planVersion) && isWinningTrackedOutcome(s.status, s.netR)
         ).length;
         const losses = sigMatching.filter(
-          (s) => s.status === 'PAPER_CLOSED_LOSS'
+          (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
         ).length;
         const expired = sigMatching.filter(
-          (s) => s.status === 'PAPER_EXPIRED'
+          (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
         ).length;
         const closedList = sigMatching.filter(
           (s) =>
-            s.status === 'PAPER_CLOSED_WIN' ||
-            s.status === 'PAPER_CLOSED_LOSS' ||
-            s.status === 'PAPER_EXPIRED'
+            inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status)
         );
         const paperClosed = wins + losses + expired;
 
@@ -7706,9 +7680,7 @@ export class PaperShadowMonitor {
     );
     const closedCount = inWindowSignals.filter(
       (s) =>
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        inDefaultPlanStats(s.planVersion) && isClosedTrackedOutcome(s.status)
     ).length;
 
     const overallSampleSufficiency =
