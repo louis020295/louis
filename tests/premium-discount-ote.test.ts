@@ -192,8 +192,47 @@ describe('premium / discount / OTE', () => {
     assert.ok(Math.abs((longWindow.rangeHigh ?? 0) - 761.49) < 1e-6);
   });
 
-  it('sets a short dealing-range high from the leg wick, not the swept pool', () => {
-    const candles = [
+  it('uses a complete sequence impulse and otherwise stays on the swing pivots', () => {
+    const candles: Kline[] = [];
+    for (let i = 0; i < 24; i++) candles.push(candle(i, 150, 152, 148, 150));
+    candles[6] = candle(6, 140, 145, 100, 130);
+    candles[14] = candle(14, 180, 200, 170, 190);
+    const sequence = {
+      direction: 'SHORT' as const,
+      isComplete: false,
+      windowBars: 12,
+      completedStepCount: 1,
+      informational: true as const,
+      sweepLevel: 0.0318,
+      invalidated: false,
+      invalidationReasonZh: null,
+      steps: [
+        {
+          key: 'LIQUIDITY_SWEEP' as const,
+          complete: true,
+          barIndex: 0,
+          timestamp: candles[0].openTime,
+          detail: 'sweep',
+        },
+        { key: 'MSS_CHOCH' as const, complete: false, barIndex: null, timestamp: null, detail: '' },
+        { key: 'DISPLACEMENT' as const, complete: false, barIndex: null, timestamp: null, detail: '' },
+        { key: 'FVG_OR_OB' as const, complete: false, barIndex: null, timestamp: null, detail: '' },
+      ],
+    };
+    assert.equal(impulseFromSequence(sequence, candles), null);
+    assert.equal(
+      impulseFromSequence({ ...sequence, isComplete: true, invalidated: true }, candles),
+      null
+    );
+    const swings = computePremiumDiscount({
+      candles,
+      price: 150,
+      swingConfirmationBars: 2,
+    });
+    assert.equal(swings.rangeLow, 100);
+    assert.equal(swings.rangeHigh, 200);
+
+    const wickCandles = [
       candle(0, 0.0312, 0.03201, 0.0304, 0.0315),
       candle(1, 0.0314, 0.0316, 0.029946, 0.0306),
       candle(2, 0.0306, 0.031, 0.0302, 0.0307),
@@ -203,36 +242,23 @@ describe('premium / discount / OTE', () => {
     ];
     const impulse = impulseFromSequence(
       {
-        direction: 'SHORT',
-        isComplete: false,
-        windowBars: 12,
-        completedStepCount: 1,
-        informational: true,
-        sweepLevel: 0.0318,
+        ...sequence,
+        isComplete: true,
         invalidated: false,
-        invalidationReasonZh: null,
-        steps: [
-          {
-            key: 'LIQUIDITY_SWEEP',
-            complete: true,
-            barIndex: 0,
-            timestamp: candles[0].openTime,
-            detail: 'sweep',
-          },
-          { key: 'MSS_CHOCH', complete: false, barIndex: null, timestamp: null, detail: '' },
-          { key: 'DISPLACEMENT', complete: false, barIndex: null, timestamp: null, detail: '' },
-          { key: 'FVG_OR_OB', complete: false, barIndex: null, timestamp: null, detail: '' },
-        ],
+        steps: sequence.steps.map((step) =>
+          step.key === 'LIQUIDITY_SWEEP'
+            ? { ...step, timestamp: wickCandles[0].openTime }
+            : step
+        ),
       },
-      candles
+      wickCandles
     );
-    assert.ok(impulse);
     assert.equal(impulse?.high, 0.03201);
     assert.equal(impulse?.low, 0.029946);
     const priced = computePremiumDiscount({
-      candles,
+      candles: wickCandles,
       price: 0.030893,
-      impulse: impulse ?? undefined,
+      impulse,
       swingConfirmationBars: 2,
     });
     assert.equal(priced.zone, 'DISCOUNT');

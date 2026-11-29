@@ -142,16 +142,34 @@ describe('SMC event sequence', () => {
     assert.match(stale.invalidationReasonZh ?? '', /超過 2 根/);
   });
 
-  it('invalidates a long sequence after a later candle breaks the sweep low', () => {
-    const bars = orderedLong();
+  it('keeps a pool retest and invalidates only a break of the sweep wick', () => {
+    const bars: Kline[] = [];
+    for (let i = 0; i < 36; i++) bars.push(candle(i, 120, 122, 118, 120));
+    bars[8] = candle(8, 118, 130, 116, 124);
+    bars[10] = candle(10, 110, 112, 100, 108);
+    bars[14] = candle(14, 106, 108, 80, 104);
+    bars[15] = candle(15, 90, 92, 88, 91);
+    bars[16] = candle(16, 94, 140, 93, 138);
+    bars[17] = candle(17, 138, 142, 110, 112);
+    for (let i = 18; i < bars.length; i++) bars[i] = candle(i, 130, 136, 124, 132);
+
     const live = detectBestEventSequence(bars, config);
     assert.equal(live.isComplete, true);
     assert.equal(live.invalidated, false);
-    const sweepLevel = live.sweepLevel ?? 0;
-    bars.push(candle(bars.length, sweepLevel, sweepLevel + 1, sweepLevel - 0.5, sweepLevel - 0.2));
-    const broken = detectBestEventSequence(bars, config);
+    assert.equal(live.sweepLevel, 100);
+    const sweepIndex = live.steps.find((step) => step.key === 'LIQUIDITY_SWEEP')?.barIndex ?? 0;
+    const sweepWick = bars[sweepIndex].low;
+    assert.equal(sweepWick, 80);
+
+    const retest = [...bars, candle(bars.length, 130, 134, 95, 128)];
+    const held = detectBestEventSequence(retest, config);
+    assert.equal(held.invalidated, false);
+    assert.equal(held.isComplete, true);
+
+    const brokenBars = [...retest, candle(retest.length, 130, 134, sweepWick - 1, 128)];
+    const broken = detectBestEventSequence(brokenBars, config);
     assert.equal(broken.invalidated, true);
     assert.equal(broken.isComplete, false);
-    assert.ok((broken.invalidationReasonZh ?? '').includes('掃單'));
+    assert.match(broken.invalidationReasonZh ?? '', /掃單低點 80/);
   });
 });

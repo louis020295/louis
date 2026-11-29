@@ -281,6 +281,29 @@ export function evaluateTradableLiquidity(input: LiquidityInput): LiquidityVerdi
   };
 }
 
+function callerLowLiquidityReason(
+  input: Pick<ResolveSignalInput, 'quoteVolume24h' | 'spreadPercent'>,
+  config: SignalGatingConfig
+): string {
+  const liq = config.liquidity;
+  const volume = input.quoteVolume24h;
+  const spread = input.spreadPercent;
+  const volumeFail =
+    volume != null && Number.isFinite(volume) && volume < liq.minQuoteVolume24h;
+  const spreadFail =
+    spread != null && Number.isFinite(spread) && spread > liq.maxSpreadPercent;
+  if (volumeFail && spreadFail) {
+    return `24h 成交額 ${formatUsd(volume)} 低於 ${formatUsd(liq.minQuoteVolume24h)}，且買賣價差 ${spread.toFixed(3)}% 過大（上限 ${liq.maxSpreadPercent}%）`;
+  }
+  if (volumeFail) {
+    return `24h 成交額 ${formatUsd(volume)} 低於 ${formatUsd(liq.minQuoteVolume24h)}`;
+  }
+  if (spreadFail) {
+    return `買賣價差 ${spread.toFixed(3)}% 過大（上限 ${liq.maxSpreadPercent}%）`;
+  }
+  return '呼叫端標記低流動性，不列入正式候選';
+}
+
 function formatUsd(value: number): string {
   const abs = Math.abs(value);
   if (abs >= 1_000_000) return `$${(value / 1_000_000).toFixed(1)}M`;
@@ -809,7 +832,7 @@ function scoreSide(
   const location = locationAllows(side, input.premiumDiscount);
   const liquidityPassed = input.isLowLiquidity ? false : liquidity.passed;
   const liquidityReason = input.isLowLiquidity
-    ? '呼叫端標記低流動性，不列入正式候選'
+    ? callerLowLiquidityReason(input, config)
     : liquidity.reasonZh;
 
   const requiredFailed: string[] = [];
@@ -1000,7 +1023,7 @@ export function resolveSignalDecision(input: ResolveSignalInput): SignalDecision
           passed: !input.isLowLiquidity,
           path: 'ABSOLUTE' as const,
           reasonZh: input.isLowLiquidity
-            ? '呼叫端標記低流動性，不列入正式候選'
+            ? callerLowLiquidityReason(input, config)
             : '未另附 24h 成交額，沿用呼叫端流動性標記（非低流動性）',
         }
       : evaluateTradableLiquidity({

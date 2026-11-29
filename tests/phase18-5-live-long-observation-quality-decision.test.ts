@@ -578,13 +578,8 @@ test('Phase 18.5 Requirement 六 & 七: HTTP Endpoints, Shared vs Independent Sn
       );
     }
 
-    // Save the Phase 18.5 verification report artifact to public/reports/phase18-5-live-observation-report.json
-    const reportDir = path.resolve(process.cwd(), 'public', 'reports');
-    fs.mkdirSync(reportDir, { recursive: true });
-    const reportPath = path.join(
-      reportDir,
-      'phase18-5-live-observation-report.json'
-    );
+    const reportDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phase18-5-report-'));
+    const reportPath = path.join(reportDir, 'phase18-5-live-observation-report.json');
     const savedReport = {
       phase: 'Phase 18.5',
       title: '真實 Live 長時間候選觀測與訊號品質決策報告',

@@ -321,14 +321,16 @@ function detectDirectionalSequence(
 
   let invalidationReasonZh: string | null = null;
   const afterSweep = best.sweepIndex + 1;
+  const sweepExtreme =
+    direction === 'LONG' ? confirmed[best.sweepIndex].low : confirmed[best.sweepIndex].high;
   for (let i = afterSweep; i < confirmed.length; i++) {
     const candle = confirmed[i];
-    if (direction === 'LONG' && candle.low < best.sweepLevel) {
-      invalidationReasonZh = `後續 K 線低點跌破掃單低點 ${best.sweepLevel}`;
+    if (direction === 'LONG' && candle.low < sweepExtreme) {
+      invalidationReasonZh = `後續 K 線低點跌破掃單低點 ${sweepExtreme}`;
       break;
     }
-    if (direction === 'SHORT' && candle.high > best.sweepLevel) {
-      invalidationReasonZh = `後續 K 線高點升破掃單高點 ${best.sweepLevel}`;
+    if (direction === 'SHORT' && candle.high > sweepExtreme) {
+      invalidationReasonZh = `後續 K 線高點升破掃單高點 ${sweepExtreme}`;
       break;
     }
   }

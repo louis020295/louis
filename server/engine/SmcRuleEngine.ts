@@ -724,6 +724,7 @@ export function impulseFromSequence(
   candles: Kline[]
 ): DealingRangeImpulse | null {
   if (!sequence || sequence.direction === 'NONE' || sequence.sweepLevel == null) return null;
+  if (!sequence.isComplete || sequence.invalidated) return null;
   const sweepIndex = sequence.steps.find((step) => step.key === 'LIQUIDITY_SWEEP')?.barIndex;
   if (sweepIndex == null) return null;
   const tail = candles.slice(sweepIndex);

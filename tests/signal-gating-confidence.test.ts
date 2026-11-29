@@ -227,6 +227,15 @@ describe('signal gating required gates', () => {
     assert.equal(rescued.passed, true);
     assert.equal(rescued.path, 'RELATIVE_TO_MEDIAN');
 
+    const thin = resolveSignalDecision(
+      baseInput({ isLowLiquidity: true, quoteVolume24h: 1_500_000, spreadPercent: 0.02 })
+    );
+    const wide = resolveSignalDecision(
+      baseInput({ isLowLiquidity: true, quoteVolume24h: 20_000_000, spreadPercent: 0.4 })
+    );
+    assert.match(thin.stateReasonZh, /24h 成交額 \$1\.5M 低於 \$3\.0M/);
+    assert.match(wide.stateReasonZh, /買賣價差 0\.400% 過大/);
+
     const blocked = resolveSignalDecision(
       baseInput({ quoteVolume24h: 800_000, medianQuoteVolume24h: 10_000_000 })
     );
