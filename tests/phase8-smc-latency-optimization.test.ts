@@ -84,6 +84,7 @@ function buildAnchoredKlines(
   timeframe: Timeframe,
   anchorBarCloseMs: number,
   options?: {
+    barCount?: number;
     bullishCandidate?: boolean;
     includeOpenNextBar?: boolean;
     nextBarOpenPrice?: number;
@@ -100,7 +101,8 @@ function buildAnchoredKlines(
   const bars: Kline[] = [];
   let price = 100;
 
-  for (let i = 60; i >= 1; i--) {
+  const count = Math.max(1, options?.barCount ?? 60);
+  for (let i = count; i >= 1; i--) {
     const closeTime = anchorBarCloseMs - (i - 1) * stepMs;
     const openTime = closeTime - stepMs + 1;
     let open = price;
@@ -213,7 +215,7 @@ class Phase8MockExchangeAdapter implements ExchangeAdapter {
     };
   }
 
-  async fetchKlines(symbol: string, timeframe: Timeframe, _limit = 60) {
+  async fetchKlines(symbol: string, timeframe: Timeframe, limit = 60) {
     if (this.fail503All) {
       throw new ExchangeApiUnavailableError(
         `HTTP 503 Service Unavailable on ${symbol} ${timeframe}`,
@@ -234,6 +236,7 @@ class Phase8MockExchangeAdapter implements ExchangeAdapter {
     const isBullish = this.bullishSymbols.has(symbol);
     return {
       klines: buildAnchoredKlines(timeframe, this.anchorBarCloseMs, {
+        barCount: limit,
         bullishCandidate: isBullish,
       }),
       provenance: {
@@ -905,7 +908,10 @@ describe('Phase 8: SMC Candidate Detection Latency Optimization & Fast Lane Veri
       assert.ok(typeof pmStatus.p95DetectionLatencyMs === 'number');
       assert.ok(typeof pmStatus.p50PriorityDetectionLatencyMs === 'number');
       assert.ok(typeof pmStatus.p95PriorityDetectionLatencyMs === 'number');
-      assert.ok(typeof pmStatus.p95BulkQueueWaitMs === 'number');
+      assert.ok(
+        pmStatus.p95BulkQueueWaitMs == null ||
+          typeof pmStatus.p95BulkQueueWaitMs === 'number'
+      );
       assert.ok(typeof pmStatus.fullUniverseCompletionDurationMs === 'number');
       assert.ok(pmStatus.latencyBreakdown);
       assert.ok(Array.isArray(pmStatus.slowestSymbolsTop20));

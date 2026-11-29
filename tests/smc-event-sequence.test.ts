@@ -46,6 +46,9 @@ function orderedLong(): Kline[] {
   bars[20] = candle(20, 100, 134, 99, 132);
   bars[21] = candle(21, 136, 170, 135, 168);
   bars[22] = candle(22, 150, 158, 140, 155);
+  for (let i = 23; i < bars.length; i++) {
+    bars[i] = candle(i, 160, 168, 150, 162);
+  }
   return bars;
 }
 
@@ -103,5 +106,70 @@ describe('SMC event sequence', () => {
     assert.equal(mss?.complete, true);
     assert.equal(disp?.complete, false);
     assert.ok((mss?.barIndex ?? 0) - (sweep?.barIndex ?? 0) <= 8);
+  });
+
+  it('keeps the first close-back sweep and ignores a later pierce of the same high', () => {
+    const bars = baseBars(36);
+    bars[10] = candle(10, 120, 150, 118, 140);
+    bars[16] = candle(16, 148, 152, 145, 146);
+    bars[24] = candle(24, 147, 151, 144, 146);
+    const seq = detectBestEventSequence(bars, config);
+    const sweep = seq.steps.find((step) => step.key === 'LIQUIDITY_SWEEP');
+    assert.equal(sweep?.complete, true);
+    assert.equal(sweep?.barIndex, 16);
+  });
+
+  it('does not count a later wick after the level was already closed through', () => {
+    const bars = baseBars(36);
+    bars[10] = candle(10, 120, 150, 118, 140);
+    bars[16] = candle(16, 148, 156, 147, 155);
+    bars[24] = candle(24, 149, 154, 140, 142);
+    const seq = detectBestEventSequence(bars, config);
+    const sweep = seq.steps.find((step) => step.key === 'LIQUIDITY_SWEEP');
+    assert.notEqual(sweep?.barIndex, 24);
+    assert.notEqual(seq.sweepLevel, 150);
+  });
+
+  it('drops a complete sequence that is older than the configured max age', () => {
+    const fresh = detectBestEventSequence(orderedLong(), config);
+    assert.equal(fresh.isComplete, true);
+    const stale = detectBestEventSequence(orderedLong(), {
+      ...config,
+      maxSequenceAgeBars: 2,
+    });
+    assert.equal(stale.isComplete, false);
+    assert.equal(stale.invalidated, false);
+    assert.match(stale.invalidationReasonZh ?? '', /超過 2 根/);
+  });
+
+  it('keeps a pool retest and invalidates only a break of the sweep wick', () => {
+    const bars: Kline[] = [];
+    for (let i = 0; i < 36; i++) bars.push(candle(i, 120, 122, 118, 120));
+    bars[8] = candle(8, 118, 130, 116, 124);
+    bars[10] = candle(10, 110, 112, 100, 108);
+    bars[14] = candle(14, 106, 108, 80, 104);
+    bars[15] = candle(15, 90, 92, 88, 91);
+    bars[16] = candle(16, 94, 140, 93, 138);
+    bars[17] = candle(17, 138, 142, 110, 112);
+    for (let i = 18; i < bars.length; i++) bars[i] = candle(i, 130, 136, 124, 132);
+
+    const live = detectBestEventSequence(bars, config);
+    assert.equal(live.isComplete, true);
+    assert.equal(live.invalidated, false);
+    assert.equal(live.sweepLevel, 100);
+    const sweepIndex = live.steps.find((step) => step.key === 'LIQUIDITY_SWEEP')?.barIndex ?? 0;
+    const sweepWick = bars[sweepIndex].low;
+    assert.equal(sweepWick, 80);
+
+    const retest = [...bars, candle(bars.length, 130, 134, 95, 128)];
+    const held = detectBestEventSequence(retest, config);
+    assert.equal(held.invalidated, false);
+    assert.equal(held.isComplete, true);
+
+    const brokenBars = [...retest, candle(retest.length, 130, 134, sweepWick - 1, 128)];
+    const broken = detectBestEventSequence(brokenBars, config);
+    assert.equal(broken.invalidated, true);
+    assert.equal(broken.isComplete, false);
+    assert.match(broken.invalidationReasonZh ?? '', /掃單低點 80/);
   });
 });

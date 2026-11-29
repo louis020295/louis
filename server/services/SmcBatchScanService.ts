@@ -7,12 +7,19 @@ import { TelegramNotificationAdapter } from '../adapters/NotificationAdapter.ts'
 import { RadarDatabase } from '../db/RadarDatabase.ts';
 import {
   MARKET_SCAN_RULE_VERSION,
+  MIN_QUOTE_VOLUME_24H,
   runMarketScan,
 } from '../engine/MarketScanner.ts';
 import {
   evaluateSmcStructure,
   SMC_RULE_VERSION,
 } from '../engine/SmcRuleEngine.ts';
+import {
+  closedKlinesAreContiguous,
+  incrementalKlinesJoin,
+  SMC_CLOSED_BAR_RETENTION,
+} from '../engine/PremiumDiscount.ts';
+import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import { fetchClosedCandleSeries } from '../market/ClosedCandleSeries.ts';
 import {
   evaluateHistoricalVolumeAnomaly,
@@ -511,6 +518,17 @@ export class SmcBatchScanService {
       return Number.isFinite(bucketIdx) ? bucketIdx * 900_000 : null;
     }
     return null;
+  }
+
+  private medianQuoteVolume24h(exchange: ExchangeId): number | null {
+    const tickers = this.latestTickerMapByExchange.get(exchange);
+    if (!tickers || tickers.size === 0) return null;
+    const volumes = [...tickers.values()]
+      .map((ticker) => ticker.quoteVolume24h)
+      .filter((volume) => Number.isFinite(volume) && volume > 0)
+      .sort((a, b) => a - b);
+    if (volumes.length === 0) return null;
+    return volumes[Math.floor((volumes.length - 1) / 2)];
   }
 
   public updateLatestMarketSnapshot(
@@ -2490,7 +2508,8 @@ export class SmcBatchScanService {
       !forceRefresh &&
       cached &&
       !cached.isExpired &&
-      cached.klines.length > 0 &&
+      cached.klines.length >= SMC_CLOSED_BAR_RETENTION &&
+      closedKlinesAreContiguous(cached.klines, timeframe) &&
       !cached.provenance.stale &&
       !cached.provenance.fallback &&
       cached.provenance.missingData.length === 0
@@ -2539,8 +2558,13 @@ export class SmcBatchScanService {
         (!cached.ruleVersion || cached.ruleVersion === expectedRuleVersion)
           ? cached.klines.filter((k) => k.isClosed)
           : [];
-      const canUseIncrementalFetch = priorConfirmedKlines.length >= 45;
-      const fetchLimit = canUseIncrementalFetch ? 20 : 60;
+      const priorSorted = [...priorConfirmedKlines].sort((a, b) => a.openTime - b.openTime);
+      const priorReady =
+        priorSorted.length >= SMC_CLOSED_BAR_RETENTION &&
+        closedKlinesAreContiguous(priorSorted, timeframe);
+      const targetBars = SMC_CLOSED_BAR_RETENTION;
+      // One extra bar so a still-forming candle does not leave the closed window short.
+      const fetchLimit = priorReady ? 20 : targetBars + 1;
 
       const slotWaitMs = await this.acquireHttpSlot(exchange);
       const httpStartMs = Date.now();
@@ -2566,22 +2590,38 @@ export class SmcBatchScanService {
         this.releaseHttpSlot(exchange);
       }
 
-      // Merge prior confirmed klines with newly fetched confirmed klines by openTime when incremental append is active
-      const closedFetched = res.klines.filter((k) => k.isClosed);
-      let mergedKlines = closedFetched.slice(-60);
-      if (priorConfirmedKlines.length > 0 && closedFetched.length > 0) {
+      // Merge only a full, gap-free cache with bars that continue it.
+      // A short cache or a hole falls back to a cold window of SMC_CLOSED_BAR_RETENTION.
+      let closedFetched = res.klines.filter((k) => k.isClosed);
+      let mergedKlines = closedFetched.slice(-SMC_CLOSED_BAR_RETENTION);
+      if (priorReady && incrementalKlinesJoin(priorSorted, closedFetched, timeframe)) {
         const byOpenTime = new Map<number, Kline>();
-        for (const k of priorConfirmedKlines) {
-          if (k.isClosed) {
-            byOpenTime.set(k.openTime, k);
-          }
-        }
-        for (const k of closedFetched) {
-          byOpenTime.set(k.openTime, k);
-        }
+        for (const k of priorSorted) byOpenTime.set(k.openTime, k);
+        for (const k of closedFetched) byOpenTime.set(k.openTime, k);
         mergedKlines = Array.from(byOpenTime.values())
           .sort((a, b) => a.openTime - b.openTime)
-          .slice(-60);
+          .slice(-SMC_CLOSED_BAR_RETENTION);
+      } else if (priorReady) {
+        await this.acquireHttpSlot(exchange);
+        this.recordRequestIssued(Date.now(), exchange);
+        try {
+          const cold = await fetchClosedCandleSeries({
+            symbol,
+            timeframe,
+            barCount: targetBars,
+            exactRequestLimit: targetBars,
+            fetchPage: (query) =>
+              adapter.fetchKlines(query.symbol, query.timeframe, query.limit, query.window),
+          });
+          res = {
+            klines: [...cold.klines, ...cold.forming],
+            provenance: cold.provenance,
+          };
+        } finally {
+          this.releaseHttpSlot(exchange);
+        }
+        closedFetched = res.klines.filter((k) => k.isClosed);
+        mergedKlines = closedFetched.slice(-SMC_CLOSED_BAR_RETENTION);
       }
 
       const ttlMs =
@@ -3059,7 +3099,7 @@ export class SmcBatchScanService {
 
       const isLowLiquidity =
         preCandidate?.isLowLiquidity ??
-        (ticker ? ticker.quoteVolume24h < 15_000_000 : false);
+        (ticker ? ticker.quoteVolume24h < MIN_QUOTE_VOLUME_24H : false);
       const extremeFunding =
         preCandidate?.extremeFunding ??
         (ticker && ticker.fundingRate !== null
@@ -3087,6 +3127,11 @@ export class SmcBatchScanService {
         lowLiquidityHighVolatility,
         requireFullMultiTimeframe: true,
         provenance: combinedProvenance,
+        quoteVolume24h: ticker?.quoteVolume24h ?? null,
+        spreadPercent: ticker?.spreadPercent ?? null,
+        medianQuoteVolume24h: this.medianQuoteVolume24h(exchange),
+        fundingRate: resolvedFundingRate,
+        priceChangePercent24h: ticker?.priceChangePercent24h ?? null,
       });
 
       let marketRadarCategory =
@@ -3119,15 +3164,8 @@ export class SmcBatchScanService {
         combinedMissingData.length === 0 &&
         smcAnalysis.waitReasons.length === 0
       ) {
-        if (marketRadarCategory === '雷達空頭觀察') {
-          smcAnalysis.actionState = 'WATCH';
-          smcAnalysis.waitReasons.push(
-            '第一層市場雷達方向為空頭觀察，與多頭 SMC 結構方向不一致'
-          );
-        } else {
-          marketRadarCategory = '雷達多頭觀察';
-          finalTradeSignal = '多頭交易候選';
-        }
+        finalTradeSignal = '多頭交易候選';
+        marketRadarCategory = '雷達多頭觀察';
       } else if (
         smcAnalysis.smcEvaluationStatus === 'EVALUATED' &&
         smcAnalysis.actionState === 'SHORT CANDIDATE' &&
@@ -3140,15 +3178,8 @@ export class SmcBatchScanService {
         combinedMissingData.length === 0 &&
         smcAnalysis.waitReasons.length === 0
       ) {
-        if (marketRadarCategory === '雷達多頭觀察') {
-          smcAnalysis.actionState = 'WATCH';
-          smcAnalysis.waitReasons.push(
-            '第一層市場雷達方向為多頭觀察，與空頭 SMC 結構方向不一致'
-          );
-        } else {
-          marketRadarCategory = '雷達空頭觀察';
-          finalTradeSignal = '空頭交易候選';
-        }
+        finalTradeSignal = '空頭交易候選';
+        marketRadarCategory = '雷達空頭觀察';
       } else if (
         smcAnalysis.actionState === 'LONG CANDIDATE' ||
         smcAnalysis.actionState === 'SHORT CANDIDATE'
@@ -3160,7 +3191,22 @@ export class SmcBatchScanService {
             '雙層交易候選資格閘門未完全通過，降級為 WATCH'
           );
         }
+        const downgradeGates = smcAnalysis.missingGates ?? [];
+        if (!downgradeGates.includes('POST_EVAL_DOWNGRADE')) {
+          downgradeGates.push('POST_EVAL_DOWNGRADE');
+        }
+        smcAnalysis.missingGates = downgradeGates;
+        if (smcAnalysis.gateEvaluation) {
+          smcAnalysis.gateEvaluation.missingGates = [...downgradeGates];
+          smcAnalysis.gateEvaluation.lastBlockingGate = 'POST_EVAL_DOWNGRADE';
+        }
       }
+
+      marketRadarCategory = radarCategoryForDecision(
+        marketRadarCategory,
+        smcAnalysis.signalDecision?.side,
+        smcAnalysis.actionState
+      );
 
       const smcCalculationLatencyMs = Math.max(0, Date.now() - smcCalcStartMs);
       const dbWriteStartMs = Date.now();

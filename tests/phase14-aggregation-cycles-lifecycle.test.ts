@@ -572,6 +572,7 @@ test('Phase 14 (11): 實機 HTTP 整合驗證 — /api/paper-quality/cycles、/c
   db.close();
   const httpServer = await startLocalTestServer({ customDbPath: dbPath });
   const TEST_BASE_URL = httpServer.baseUrl;
+  const anchorQuery = `reportAnchorAt=${encodeURIComponent('2026-10-30T10:00:00.000Z')}`;
   try {
   const statusRes = await fetch(`${TEST_BASE_URL}/api/paper-quality/status`);
   assert.equal(statusRes.status, 200);
@@ -588,7 +589,7 @@ test('Phase 14 (11): 實機 HTTP 整合驗證 — /api/paper-quality/cycles、/c
     statusBody.evaluationUniverseSize
   );
 
-  const cyclesRes = await fetch(`${TEST_BASE_URL}/api/paper-quality/cycles`);
+  const cyclesRes = await fetch(`${TEST_BASE_URL}/api/paper-quality/cycles?${anchorQuery}`);
   assert.equal(cyclesRes.status, 200);
   const cyclesBody = (await cyclesRes.json()) as PaperQualityCyclesResponse;
   assert.equal(cyclesBody.statsConsistency, 'VALID');
@@ -605,7 +606,7 @@ test('Phase 14 (11): 實機 HTTP 整合驗證 — /api/paper-quality/cycles、/c
   assert.equal(singleCycleBody.cycle.statsConsistency, 'VALID');
 
   const sigHistRes = await fetch(
-    `${TEST_BASE_URL}/api/paper-quality/signal-history?window=30d`
+    `${TEST_BASE_URL}/api/paper-quality/signal-history?window=30d&${anchorQuery}`
   );
   assert.equal(sigHistRes.status, 200);
   const sigHistBody =
@@ -614,14 +615,14 @@ test('Phase 14 (11): 實機 HTTP 整合驗證 — /api/paper-quality/cycles、/c
   assert.ok(Array.isArray(sigHistBody.signalHistory));
   assert.ok(Array.isArray(sigHistBody.historicalSignalsOutsideWindow));
 
-  const driftRes = await fetch(`${TEST_BASE_URL}/api/paper-quality/gate-drift`);
+  const driftRes = await fetch(`${TEST_BASE_URL}/api/paper-quality/gate-drift?${anchorQuery}`);
   assert.equal(driftRes.status, 200);
   const driftBody = (await driftRes.json()) as PaperQualityGateDriftResponse;
   assert.ok(driftBody.comparisons.latest_vs_previous_cycle);
   assert.equal(driftBody.gatesRelaxed, false);
 
   const rep30Res = await fetch(
-    `${TEST_BASE_URL}/api/paper-quality/report?window=30d`
+    `${TEST_BASE_URL}/api/paper-quality/report?window=30d&${anchorQuery}`
   );
   assert.equal(rep30Res.status, 200);
   const rep30Body =

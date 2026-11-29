@@ -6,6 +6,7 @@ import { TelegramNotificationAdapter } from '../adapters/NotificationAdapter.ts'
 import { RadarDatabase } from '../db/RadarDatabase.ts';
 import { runMarketScan } from '../engine/MarketScanner.ts';
 import { evaluateSmcStructure } from '../engine/SmcRuleEngine.ts';
+import { SMC_CLOSED_BAR_RETENTION } from '../engine/PremiumDiscount.ts';
 import { fetchClosedCandleSeries } from '../market/ClosedCandleSeries.ts';
 import {
   BackgroundScanRunRecord,
@@ -21,8 +22,9 @@ import type { SmcBatchScanService } from './SmcBatchScanService.ts';
 
 /**
  * Per-symbol SMC deep evaluation cost on Binance USD-M public REST:
- * 4 kline calls (5m / 15m / 1h / 4h, weight typically 1 at limit<=100)
- * + 1 openInterest (weight 1) ≈ 5 request-weight units.
+ * 4 kline calls (5m / 15m / 1h / 4h). A cold fetch keeps the dealing-range
+ * window (limit 122, weight 2). Incremental refresh stays at limit 20.
+ * + 1 openInterest (weight 1).
  * Snapshot (exchangeInfo / tickers / premium / book) is paid once per tick
  * on top of this and is not included in estimatedRequestsPerCycle.
  *
@@ -361,8 +363,8 @@ export class BackgroundScannerScheduler {
             fetchClosedCandleSeries({
               symbol: c.symbol,
               timeframe: '5m',
-              barCount: 60,
-              exactRequestLimit: 60,
+              barCount: SMC_CLOSED_BAR_RETENTION,
+              exactRequestLimit: SMC_CLOSED_BAR_RETENTION,
               fetchPage: (query) =>
                 adapter.fetchKlines(query.symbol, query.timeframe, query.limit, query.window),
             }).then((series) => ({
@@ -372,8 +374,8 @@ export class BackgroundScannerScheduler {
             fetchClosedCandleSeries({
               symbol: c.symbol,
               timeframe: '15m',
-              barCount: 60,
-              exactRequestLimit: 60,
+              barCount: SMC_CLOSED_BAR_RETENTION,
+              exactRequestLimit: SMC_CLOSED_BAR_RETENTION,
               fetchPage: (query) =>
                 adapter.fetchKlines(query.symbol, query.timeframe, query.limit, query.window),
             }).then((series) => ({
@@ -383,8 +385,8 @@ export class BackgroundScannerScheduler {
             fetchClosedCandleSeries({
               symbol: c.symbol,
               timeframe: '1h',
-              barCount: 60,
-              exactRequestLimit: 60,
+              barCount: SMC_CLOSED_BAR_RETENTION,
+              exactRequestLimit: SMC_CLOSED_BAR_RETENTION,
               fetchPage: (query) =>
                 adapter.fetchKlines(query.symbol, query.timeframe, query.limit, query.window),
             }).then((series) => ({
@@ -394,8 +396,8 @@ export class BackgroundScannerScheduler {
             fetchClosedCandleSeries({
               symbol: c.symbol,
               timeframe: '4h',
-              barCount: 60,
-              exactRequestLimit: 60,
+              barCount: SMC_CLOSED_BAR_RETENTION,
+              exactRequestLimit: SMC_CLOSED_BAR_RETENTION,
               fetchPage: (query) =>
                 adapter.fetchKlines(query.symbol, query.timeframe, query.limit, query.window),
             }).then((series) => ({
@@ -419,6 +421,10 @@ export class BackgroundScannerScheduler {
             lowLiquidityHighVolatility: c.lowLiquidityHighVolatility,
             requireFullMultiTimeframe: true,
             provenance: c.provenance,
+            quoteVolume24h: c.quoteVolume24h,
+            spreadPercent: c.spreadPercent,
+            fundingRate: c.fundingRate,
+            priceChangePercent24h: c.priceChangePercent24h,
           });
           smcMap.set(c.symbol, smcRes);
         } catch {

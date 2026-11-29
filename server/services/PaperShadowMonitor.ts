@@ -6,12 +6,14 @@ import { PaperMonitorDatabase } from '../db/PaperMonitorDatabase.ts';
 import { RadarDatabase } from '../db/RadarDatabase.ts';
 import {
   MARKET_SCAN_RULE_VERSION,
+  MIN_QUOTE_VOLUME_24H,
   runMarketScan,
 } from '../engine/MarketScanner.ts';
 import {
   evaluateSmcStructure,
   SMC_RULE_VERSION,
 } from '../engine/SmcRuleEngine.ts';
+import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import {
   evaluateHistoricalVolumeAnomaly,
   extractPriorConfirmedBaselineWindow,
@@ -1248,7 +1250,7 @@ export class PaperShadowMonitor {
           );
           const isLowLiquidity =
             preCandidate?.isLowLiquidity ??
-            ticker.quoteVolume24h < 15_000_000;
+            ticker.quoteVolume24h < MIN_QUOTE_VOLUME_24H;
           const extremeFunding =
             preCandidate?.extremeFunding ??
             (ticker.fundingRate !== null &&
@@ -1277,6 +1279,10 @@ export class PaperShadowMonitor {
             lowLiquidityHighVolatility,
             requireFullMultiTimeframe: true,
             provenance: k15mRes.provenance,
+            quoteVolume24h: ticker.quoteVolume24h,
+            spreadPercent: ticker.spreadPercent ?? null,
+            fundingRate: ticker.fundingRate,
+            priceChangePercent24h: ticker.priceChangePercent24h,
           });
 
           const evalEndMs = Date.now();
@@ -1332,15 +1338,8 @@ export class PaperShadowMonitor {
             !k15mRes.provenance.stale &&
             !k15mRes.provenance.fallback
           ) {
-            if (radarCat === '雷達空頭觀察') {
-              smcAnalysis.actionState = 'WATCH';
-              smcAnalysis.waitReasons.push(
-                '第一層市場雷達方向為空頭觀察，與多頭 SMC 結構方向不一致'
-              );
-            } else {
-              radarCat = '雷達多頭觀察';
-              finalTradeSignal = '多頭交易候選';
-            }
+            finalTradeSignal = '多頭交易候選';
+            radarCat = '雷達多頭觀察';
           } else if (
             smcAnalysis.smcEvaluationStatus === 'EVALUATED' &&
             smcAnalysis.actionState === 'SHORT CANDIDATE' &&
@@ -1353,15 +1352,8 @@ export class PaperShadowMonitor {
             !k15mRes.provenance.stale &&
             !k15mRes.provenance.fallback
           ) {
-            if (radarCat === '雷達多頭觀察') {
-              smcAnalysis.actionState = 'WATCH';
-              smcAnalysis.waitReasons.push(
-                '第一層市場雷達方向為多頭觀察，與空頭 SMC 結構方向不一致'
-              );
-            } else {
-              radarCat = '雷達空頭觀察';
-              finalTradeSignal = '空頭交易候選';
-            }
+            finalTradeSignal = '空頭交易候選';
+            radarCat = '雷達空頭觀察';
           } else if (
             smcAnalysis.actionState === 'LONG CANDIDATE' ||
             smcAnalysis.actionState === 'SHORT CANDIDATE'
@@ -1372,7 +1364,17 @@ export class PaperShadowMonitor {
                 '雙層交易候選資格閘門未完全通過，降級為 WATCH'
               );
             }
+            const downgradeGates = smcAnalysis.missingGates ?? [];
+            if (!downgradeGates.includes('POST_EVAL_DOWNGRADE')) {
+              downgradeGates.push('POST_EVAL_DOWNGRADE');
+            }
+            smcAnalysis.missingGates = downgradeGates;
           }
+          radarCat = radarCategoryForDecision(
+            radarCat,
+            smcAnalysis.signalDecision?.side,
+            smcAnalysis.actionState
+          );
           const isCandidateSig =
             smcAnalysis.actionState === 'LONG CANDIDATE' ||
             smcAnalysis.actionState === 'SHORT CANDIDATE' ||

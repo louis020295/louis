@@ -26,6 +26,12 @@ export interface SmcStructureConfig {
   displacementBodyRatio: number;
   /** Max bars from the liquidity sweep to the FVG/OB that completes the sequence. */
   sequenceWindowBars: number;
+  /**
+   * A finished sequence older than this many trigger-timeframe bars is not complete.
+   * Standard 48 bars is 12 hours on the 15m trigger: the dealing leg and POI have
+   * usually been retested, so the setup is a different session.
+   */
+  maxSequenceAgeBars: number;
 }
 
 export const SMC_STRUCTURE_PRESETS: Record<SmcStructurePresetName, SmcStructureConfig> = {
@@ -39,6 +45,7 @@ export const SMC_STRUCTURE_PRESETS: Record<SmcStructurePresetName, SmcStructureC
     displacementAtrMultiple: 1.3,
     displacementBodyRatio: 0.6,
     sequenceWindowBars: 24,
+    maxSequenceAgeBars: 48,
   },
   conservative: {
     preset: 'conservative',
@@ -50,6 +57,7 @@ export const SMC_STRUCTURE_PRESETS: Record<SmcStructurePresetName, SmcStructureC
     displacementAtrMultiple: 1.6,
     displacementBodyRatio: 0.7,
     sequenceWindowBars: 16,
+    maxSequenceAgeBars: 32,
   },
   aggressive: {
     preset: 'aggressive',
@@ -61,6 +69,7 @@ export const SMC_STRUCTURE_PRESETS: Record<SmcStructurePresetName, SmcStructureC
     displacementAtrMultiple: 0.9,
     displacementBodyRatio: 0.45,
     sequenceWindowBars: 40,
+    maxSequenceAgeBars: 96,
   },
 };
 
@@ -120,6 +129,9 @@ export function resolveSmcStructureConfig(input?: {
     ),
     sequenceWindowBars: Math.round(
       finiteOverride(o.sequenceWindowBars, base.sequenceWindowBars, 4, 120)
+    ),
+    maxSequenceAgeBars: Math.round(
+      finiteOverride(o.maxSequenceAgeBars, base.maxSequenceAgeBars, 4, 500)
     ),
   };
 }
