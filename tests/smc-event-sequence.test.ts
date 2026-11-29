@@ -130,6 +130,18 @@ describe('SMC event sequence', () => {
     assert.notEqual(seq.sweepLevel, 150);
   });
 
+  it('drops a complete sequence that is older than the configured max age', () => {
+    const fresh = detectBestEventSequence(orderedLong(), config);
+    assert.equal(fresh.isComplete, true);
+    const stale = detectBestEventSequence(orderedLong(), {
+      ...config,
+      maxSequenceAgeBars: 2,
+    });
+    assert.equal(stale.isComplete, false);
+    assert.equal(stale.invalidated, false);
+    assert.match(stale.invalidationReasonZh ?? '', /超過 2 根/);
+  });
+
   it('invalidates a long sequence after a later candle breaks the sweep low', () => {
     const bars = orderedLong();
     const live = detectBestEventSequence(bars, config);

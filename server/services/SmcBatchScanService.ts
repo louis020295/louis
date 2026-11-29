@@ -14,7 +14,11 @@ import {
   evaluateSmcStructure,
   SMC_RULE_VERSION,
 } from '../engine/SmcRuleEngine.ts';
-import { SMC_CLOSED_BAR_RETENTION } from '../engine/PremiumDiscount.ts';
+import {
+  closedKlinesAreContiguous,
+  incrementalKlinesJoin,
+  SMC_CLOSED_BAR_RETENTION,
+} from '../engine/PremiumDiscount.ts';
 import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import { fetchClosedCandleSeries } from '../market/ClosedCandleSeries.ts';
 import {
@@ -2504,7 +2508,8 @@ export class SmcBatchScanService {
       !forceRefresh &&
       cached &&
       !cached.isExpired &&
-      cached.klines.length > 0 &&
+      cached.klines.length >= SMC_CLOSED_BAR_RETENTION &&
+      closedKlinesAreContiguous(cached.klines, timeframe) &&
       !cached.provenance.stale &&
       !cached.provenance.fallback &&
       cached.provenance.missingData.length === 0
@@ -2553,9 +2558,13 @@ export class SmcBatchScanService {
         (!cached.ruleVersion || cached.ruleVersion === expectedRuleVersion)
           ? cached.klines.filter((k) => k.isClosed)
           : [];
-      const canUseIncrementalFetch = priorConfirmedKlines.length >= 45;
+      const priorSorted = [...priorConfirmedKlines].sort((a, b) => a.openTime - b.openTime);
+      const priorReady =
+        priorSorted.length >= SMC_CLOSED_BAR_RETENTION &&
+        closedKlinesAreContiguous(priorSorted, timeframe);
       const targetBars = SMC_CLOSED_BAR_RETENTION;
-      const fetchLimit = canUseIncrementalFetch ? 20 : targetBars;
+      // One extra bar so a still-forming candle does not leave the closed window short.
+      const fetchLimit = priorReady ? 20 : targetBars + 1;
 
       const slotWaitMs = await this.acquireHttpSlot(exchange);
       const httpStartMs = Date.now();
@@ -2581,22 +2590,38 @@ export class SmcBatchScanService {
         this.releaseHttpSlot(exchange);
       }
 
-      // Merge prior confirmed klines with newly fetched confirmed klines by openTime when incremental append is active
-      const closedFetched = res.klines.filter((k) => k.isClosed);
+      // Merge only a full, gap-free cache with bars that continue it.
+      // A short cache or a hole falls back to a cold window of SMC_CLOSED_BAR_RETENTION.
+      let closedFetched = res.klines.filter((k) => k.isClosed);
       let mergedKlines = closedFetched.slice(-SMC_CLOSED_BAR_RETENTION);
-      if (priorConfirmedKlines.length > 0 && closedFetched.length > 0) {
+      if (priorReady && incrementalKlinesJoin(priorSorted, closedFetched, timeframe)) {
         const byOpenTime = new Map<number, Kline>();
-        for (const k of priorConfirmedKlines) {
-          if (k.isClosed) {
-            byOpenTime.set(k.openTime, k);
-          }
-        }
-        for (const k of closedFetched) {
-          byOpenTime.set(k.openTime, k);
-        }
+        for (const k of priorSorted) byOpenTime.set(k.openTime, k);
+        for (const k of closedFetched) byOpenTime.set(k.openTime, k);
         mergedKlines = Array.from(byOpenTime.values())
           .sort((a, b) => a.openTime - b.openTime)
           .slice(-SMC_CLOSED_BAR_RETENTION);
+      } else if (priorReady) {
+        await this.acquireHttpSlot(exchange);
+        this.recordRequestIssued(Date.now(), exchange);
+        try {
+          const cold = await fetchClosedCandleSeries({
+            symbol,
+            timeframe,
+            barCount: targetBars,
+            exactRequestLimit: targetBars,
+            fetchPage: (query) =>
+              adapter.fetchKlines(query.symbol, query.timeframe, query.limit, query.window),
+          });
+          res = {
+            klines: [...cold.klines, ...cold.forming],
+            provenance: cold.provenance,
+          };
+        } finally {
+          this.releaseHttpSlot(exchange);
+        }
+        closedFetched = res.klines.filter((k) => k.isClosed);
+        mergedKlines = closedFetched.slice(-SMC_CLOSED_BAR_RETENTION);
       }
 
       const ttlMs =

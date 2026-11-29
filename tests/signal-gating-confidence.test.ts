@@ -206,33 +206,26 @@ describe('signal gating required gates', () => {
     assert.equal(dust.passed, false);
     assert.equal(dust.path, 'DUST');
 
+    assert.equal(config.liquidity.minQuoteVolume24h, 3_000_000);
+    assert.equal(config.liquidity.medianRescueEnabled, false);
     const relative = evaluateTradableLiquidity({
       quoteVolume24h: 2_000_000,
       spreadPercent: 0.04,
       medianQuoteVolume24h: 5_000_000,
       config,
     });
-    assert.equal(relative.passed, true);
-    assert.equal(relative.path, 'RELATIVE_TO_MEDIAN');
-    assert.equal(config.liquidity.minQuoteVolume24h, 3_000_000);
+    assert.equal(relative.passed, false);
+    assert.equal(relative.path, 'BELOW_FLOOR');
 
-    const belowDustButAboveNaiveMultiple = evaluateTradableLiquidity({
-      quoteVolume24h: 900_000,
-      spreadPercent: 0.02,
-      medianQuoteVolume24h: 2_250_000,
-      config,
+    const aggressive = resolveSignalGatingConfig({ preset: 'aggressive' });
+    const rescued = evaluateTradableLiquidity({
+      quoteVolume24h: 1_000_000,
+      spreadPercent: 0.04,
+      medianQuoteVolume24h: 5_000_000,
+      config: aggressive,
     });
-    assert.equal(belowDustButAboveNaiveMultiple.passed, false);
-    assert.equal(belowDustButAboveNaiveMultiple.path, 'DUST');
-
-    const rescuedByDustFloor = evaluateTradableLiquidity({
-      quoteVolume24h: 1_500_000,
-      spreadPercent: 0.02,
-      medianQuoteVolume24h: 2_250_000,
-      config,
-    });
-    assert.equal(rescuedByDustFloor.passed, true);
-    assert.equal(rescuedByDustFloor.path, 'RELATIVE_TO_MEDIAN');
+    assert.equal(rescued.passed, true);
+    assert.equal(rescued.path, 'RELATIVE_TO_MEDIAN');
 
     const blocked = resolveSignalDecision(
       baseInput({ quoteVolume24h: 800_000, medianQuoteVolume24h: 10_000_000 })
@@ -481,11 +474,25 @@ describe('live-scan gating corrections', () => {
     );
   });
 
-  it('labels WATCH and WAIT with the decision side', () => {
-    assert.equal(radarCategoryForDecision('雷達多頭觀察', 'SHORT', 'WATCH'), '雷達空頭觀察');
-    assert.equal(radarCategoryForDecision('雷達空頭觀察', 'LONG', 'WAIT'), '雷達多頭觀察');
-    assert.equal(radarCategoryForDecision('高風險', 'LONG', 'WAIT'), '高風險');
+  it('labels WATCH and candidates by side, and WAIT as 準備觀察', () => {
+    assert.equal(radarCategoryForDecision('準備觀察', 'SHORT', 'WATCH'), '雷達空頭觀察');
+    assert.equal(radarCategoryForDecision('雷達多頭觀察', 'LONG', 'LONG CANDIDATE'), '雷達多頭觀察');
+    assert.equal(radarCategoryForDecision('雷達空頭觀察', 'LONG', 'WAIT'), '準備觀察');
+    assert.equal(radarCategoryForDecision('雷達多頭觀察', 'SHORT', 'WAIT'), '準備觀察');
     assert.equal(radarCategoryForDecision('雷達多頭觀察', 'SHORT', 'HIGH RISK'), '雷達多頭觀察');
+  });
+
+  it('names the failed required gate in the WATCH reason, ahead of a momentum penalty', () => {
+    const decision = resolveSignalDecision(
+      baseInput({
+        premiumDiscount: range('PREMIUM'),
+        priceChangePercent24h: 12,
+      })
+    );
+    assert.equal(decision.actionState, 'WATCH');
+    assert.equal(decision.missingGates[0], 'LOCATION_DISCOUNT_OR_OTE');
+    assert.match(decision.stateReasonZh, /折價|溢價|位置/);
+    assert.equal(decision.stateReasonZh.includes('追價') && decision.stateReasonZh.indexOf('追價') < decision.stateReasonZh.indexOf('折價'), false);
   });
 
   it('scores the sweep that belongs to the sequence, not the latest opposite sweep', () => {

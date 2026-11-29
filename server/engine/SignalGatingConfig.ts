@@ -47,11 +47,15 @@ export interface SignalGatingConfig {
     /** Hard dust floor. Below this, relative rank and depth cannot rescue the symbol. */
     hardDustQuoteVolume24h: number;
     /**
+     * When false, gate (d) is only the absolute quote-volume floor.
+     * Standard is false: a $3M floor stays $3M even when the market median is ~$2.1M.
+     * Aggressive keeps the rescue so thinner alts can pass on relative volume.
+     */
+    medianRescueEnabled: boolean;
+    /**
      * Rescue multiple of the cross-sectional 24h quote-volume median.
-     * The binding rescue threshold is max(hardDustQuoteVolume24h, median × this).
-     * A multiple that lands under the dust floor does not admit thinner names;
-     * the dust floor is what binds. Pass when volume ≥ minQuoteVolume24h, or
-     * volume ≥ that rescue threshold.
+     * Used only when medianRescueEnabled is true. The binding rescue threshold is
+     * max(hardDustQuoteVolume24h, median × this).
      */
     minMedianMultiple: number;
     /** Bid+ask notional within ±1% of mid. When the book is present, this can rescue a name above the dust floor. */
@@ -150,6 +154,7 @@ export const SIGNAL_GATING_PRESETS: Record<SmcStructurePresetName, SignalGatingC
     liquidity: {
       minQuoteVolume24h: 3_000_000,
       hardDustQuoteVolume24h: 1_200_000,
+      medianRescueEnabled: false,
       minMedianMultiple: 0.35,
       minDepthUsdWithin1Pct: 80_000,
       maxSpreadPercent: 0.15,
@@ -184,6 +189,7 @@ export const SIGNAL_GATING_PRESETS: Record<SmcStructurePresetName, SignalGatingC
     liquidity: {
       minQuoteVolume24h: 8_000_000,
       hardDustQuoteVolume24h: 3_000_000,
+      medianRescueEnabled: true,
       minMedianMultiple: 0.6,
       minDepthUsdWithin1Pct: 150_000,
       maxSpreadPercent: 0.12,
@@ -223,6 +229,7 @@ export const SIGNAL_GATING_PRESETS: Record<SmcStructurePresetName, SignalGatingC
     liquidity: {
       minQuoteVolume24h: 1_500_000,
       hardDustQuoteVolume24h: 600_000,
+      medianRescueEnabled: true,
       minMedianMultiple: 0.2,
       minDepthUsdWithin1Pct: 40_000,
       maxSpreadPercent: 0.2,

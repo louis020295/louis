@@ -1748,14 +1748,14 @@ describe('8. VolumeAnomalyEngine 時間週期一致性與 QUSDT 15m 量能基線
       '15m_CONFIRMED_KLINE_30_BARS'
     );
 
-    // Test 6: Two-layer separation preserved — SMC WAIT does NOT overwrite Market Radar '雷達多頭觀察',
-    // and Market Radar '雷達多頭觀察' does NOT upgrade finalCategory to '多頭候選' when SMC is WAIT
-    assert.equal(qusdt.marketRadarCategory, '雷達多頭觀察');
+    // WAIT is not a directional radar label. The first-layer momentum name becomes 準備觀察,
+    // and it still must not upgrade finalCategory to a trade candidate.
+    assert.equal(qusdt.marketRadarCategory, '準備觀察');
     assert.equal(qusdt.smcEvaluationStatus, 'EVALUATED');
     assert.equal(qusdt.smcActionState, 'WAIT');
     assert.equal(qusdt.finalCategory, '準備觀察');
     assert.equal(qusdt.finalTradeSignal, 'NONE');
-    assert.equal(scanResult.marketRadarLongCount, 1);
+    assert.equal(scanResult.marketRadarLongCount, 0);
     assert.equal(scanResult.smcPendingCount, 1); // BTCUSDT not in smcMap -> PENDING
     assert.equal(scanResult.smcWaitCount, 1); // QUSDT in smcMap -> WAIT
     assert.equal(scanResult.smcGateNotConfirmedCount, 1); // Only EVALUATED non-candidates count
@@ -2501,9 +2501,8 @@ describe('12. 第一層市場雷達與第二層 SMC/ICT 分類分離與 finalTra
       (c) => c.symbol === 'BEAR_RADAR_USDT'
     )!;
 
-    // Layer 1 preserved as 雷達多頭觀察 / 雷達空頭觀察
-    assert.equal(bullWait.marketRadarCategory, '雷達多頭觀察');
-    assert.equal(bearWait.marketRadarCategory, '雷達空頭觀察');
+    assert.equal(bullWait.marketRadarCategory, '準備觀察');
+    assert.equal(bearWait.marketRadarCategory, '準備觀察');
     // Layer 2 preserved as WAIT
     assert.equal(bullWait.smcActionState, 'WAIT');
     assert.equal(bearWait.smcActionState, 'WAIT');

@@ -12,9 +12,9 @@
  * Liquidity gate (d). The standard absolute floor stays minQuoteVolume24h ($3M, configurable).
  *   fail if spread% > maxSpreadPercent (missing spread does not fail)
  *   pass if quoteVolume24h >= minQuoteVolume24h
- *   pass if median > 0 and quoteVolume24h >= max(hardDust, median × minMedianMultiple)
- *     A 0.35× median under the dust floor does not admit thinner names; dust binds.
- *   pass if depth within ±1% >= minDepthUsdWithin1Pct and volume >= hard dust
+ *   standard stops there: the $3M floor is strict, median rescue is off
+ *   when medianRescueEnabled: pass if quoteVolume24h >= max(hardDust, median × minMedianMultiple)
+ *   when medianRescueEnabled: pass if depth within ±1% >= minDepth and volume >= hard dust
  *   otherwise fail. Volume under the dust floor cannot be rescued.
  *
  * OI versus price (same windows as DerivativesStructureEngine)
@@ -190,17 +190,28 @@ function confidenceFromComponents(rows: SignalScoreComponent[]): number {
 }
 
 /**
- * Radar labels follow the decision side for formal, WATCH, and WAIT.
- * HIGH RISK and an existing 高風險 bucket stay put.
+ * Directional radar labels are for WATCH and formal candidates.
+ * WAIT goes back to 準備觀察. HIGH RISK keeps the bucket it already has.
  */
 export function radarCategoryForDecision(
   current: MarketRadarCategory,
   side: 'LONG' | 'SHORT' | 'NONE' | null | undefined,
   actionState: string
 ): MarketRadarCategory {
-  if (actionState === 'HIGH RISK' || current === '高風險') return current;
-  if (side === 'LONG') return '雷達多頭觀察';
-  if (side === 'SHORT') return '雷達空頭觀察';
+  if (actionState === 'HIGH RISK') return current;
+  if (actionState === 'WAIT' || actionState === 'PENDING') return '準備觀察';
+  if (
+    side === 'LONG' &&
+    (actionState === 'WATCH' || actionState === 'LONG CANDIDATE')
+  ) {
+    return '雷達多頭觀察';
+  }
+  if (
+    side === 'SHORT' &&
+    (actionState === 'WATCH' || actionState === 'SHORT CANDIDATE')
+  ) {
+    return '雷達空頭觀察';
+  }
   return current;
 }
 
@@ -219,12 +230,11 @@ export function evaluateTradableLiquidity(input: LiquidityInput): LiquidityVerdi
       reasonZh: `盤口價差 ${spread.toFixed(3)}% 寬於 ${liq.maxSpreadPercent}% ，未達可交易流動性`,
     };
   }
-  // Absolute floor stays the configured minQuoteVolume24h (standard $3M).
-  // The relative rescue is max(dust, k × median) and only exists when a median
-  // is known. A 0.35× median under the dust floor cannot admit thinner names.
+  // Standard is a strict absolute floor. Median and depth rescue stay available
+  // only when the preset turns medianRescueEnabled on (aggressive, conservative).
   const median = input.medianQuoteVolume24h;
   const rescueFloor =
-    median != null && Number.isFinite(median) && median > 0
+    liq.medianRescueEnabled && median != null && Number.isFinite(median) && median > 0
       ? Math.max(liq.hardDustQuoteVolume24h, median * liq.minMedianMultiple)
       : null;
   if (volume >= liq.minQuoteVolume24h) {
@@ -232,6 +242,13 @@ export function evaluateTradableLiquidity(input: LiquidityInput): LiquidityVerdi
       passed: true,
       path: 'ABSOLUTE',
       reasonZh: `24h 成交額 ${formatUsd(volume)} 達到絕對可交易門檻 ${absLabel}`,
+    };
+  }
+  if (!liq.medianRescueEnabled) {
+    return {
+      passed: false,
+      path: volume < liq.hardDustQuoteVolume24h ? 'DUST' : 'BELOW_FLOOR',
+      reasonZh: `24h 成交額 ${formatUsd(volume)} 低於絕對門檻 ${absLabel}。此預設不使用中位數或深度救援`,
     };
   }
   if (rescueFloor != null && volume >= rescueFloor) {
@@ -456,18 +473,23 @@ function sequenceForSide(
       reasonZh: `事件序列方向是 ${sequence?.direction}，輕量路徑不能拿來做反向`,
     };
   }
+  const ageNote =
+    sequence?.direction === side && sequence.invalidationReasonZh && !sequence.invalidated
+      ? sequence.invalidationReasonZh
+      : null;
   if (!config.lighterPathEnabled) {
     return {
       passed: false,
       mode: 'NONE',
-      reasonZh: '保守預設只接受完整四步序列，目前序列未完成',
+      reasonZh: ageNote ?? '保守預設只接受完整四步序列，目前序列未完成',
     };
   }
   return {
     passed: false,
     mode: 'NONE',
-    reasonZh:
-      missing.length > 0
+    reasonZh: ageNote
+      ? ageNote
+      : missing.length > 0
         ? `序列未完成，輕量路徑也缺少 ${missing.join('、')}`
         : '序列未完成，且輕量路徑條件不足',
   };
@@ -1054,6 +1076,11 @@ export function resolveSignalDecision(input: ResolveSignalInput): SignalDecision
       winner.requiredFailed.length === 0 &&
       !winner.softVeto &&
       winner.confidence < config.formalMinConfidence;
+    const requiredFailReasons = winner.requiredPassed
+      .filter((gate) => !gate.passed)
+      .map((gate) => gate.reasonZh);
+    missingGates.push(...winner.requiredFailed);
+    waitReasons.push(...requiredFailReasons);
     if (winner.softVeto) {
       missingGates.push(winner.softVeto.code);
       waitReasons.push(winner.softVeto.reasonZh);
@@ -1068,10 +1095,6 @@ export function resolveSignalDecision(input: ResolveSignalInput): SignalDecision
       missingGates.push('NO_STRUCTURE');
       waitReasons.push('目前沒有足夠的 SMC 結構證據');
     }
-    missingGates.push(...winner.requiredFailed);
-    waitReasons.push(
-      ...winner.requiredPassed.filter((gate) => !gate.passed).map((gate) => gate.reasonZh)
-    );
     // Compare the same rounded integer that is returned as confidence.
     const requiredMisses = winner.requiredFailed.length;
     const watch =

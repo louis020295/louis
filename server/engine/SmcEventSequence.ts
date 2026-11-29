@@ -361,7 +361,28 @@ function detectDirectionalSequence(
   state.invalidated = invalidationReasonZh !== null;
   state.invalidationReasonZh = invalidationReasonZh;
   if (state.invalidated) state.isComplete = false;
-  return state;
+  return applySequenceMaxAge(state, confirmed, config);
+}
+
+function applySequenceMaxAge(
+  state: SmcEventSequenceState,
+  confirmed: Kline[],
+  config: SmcStructureConfig
+): SmcEventSequenceState {
+  if (!state.isComplete || state.invalidated) return state;
+  const lastEventIndex = state.steps.reduce(
+    (latest, step) => Math.max(latest, step.barIndex ?? -1),
+    -1
+  );
+  if (lastEventIndex < 0) return state;
+  const age = confirmed.length - 1 - lastEventIndex;
+  const maxAge = Math.max(1, config.maxSequenceAgeBars);
+  if (age <= maxAge) return state;
+  return {
+    ...state,
+    isComplete: false,
+    invalidationReasonZh: `完整序列最後一步距今 ${age} 根，超過 ${maxAge} 根上限（15 分週期約 ${Math.round((maxAge * 15) / 60)} 小時），不再視為完整序列`,
+  };
 }
 
 /**

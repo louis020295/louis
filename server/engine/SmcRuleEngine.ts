@@ -50,7 +50,7 @@ import {
 import { resolveSignalDecision } from './SignalConfidence.ts';
 import type { CvdDivergenceType, SignalDecision } from '../../src/types/market.ts';
 
-export const SMC_RULE_VERSION = 'v1.0.0-smc-ict-deterministic';
+export const SMC_RULE_VERSION = 'v1.1.0-smc-ict-closed-bars-122';
 
 /** Provenance gaps that must not by themselves block WAIT / formal SMC candidates. */
 export const OPTIONAL_PROVENANCE_GAPS = new Set([

@@ -312,8 +312,8 @@ describe('Phase 18.3: Live 正式候選即時捕捉與訊號不可變追蹤', ()
       });
 
       // Pre-populate valid warm cache for 1h and 4h on BTCUSDT to verify warm cache reuse
-      const warm1h = await liveAdapter.fetchKlines('BTCUSDT', '1h', 60);
-      const warm4h = await liveAdapter.fetchKlines('BTCUSDT', '4h', 60);
+      const warm1h = await liveAdapter.fetchKlines('BTCUSDT', '1h', 130);
+      const warm4h = await liveAdapter.fetchKlines('BTCUSDT', '4h', 130);
       const warmExpIso = new Date(nowMs + 30 * 60_000).toISOString();
       radarDb.saveSmcCandlesCache({
         symbol: 'BTCUSDT',

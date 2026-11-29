@@ -128,8 +128,8 @@ test('Phase 10 Verification Suite: Scan Completion Semantics, HTTP Cost Transpar
           openInterestValue: 300_000 * (lastPrice || 100),
           provenance: buildLiveProvenance(nowMs),
         }),
-        fetchKlines: async (_sym, tf) => ({
-          klines: buildConfirmedKlines(tf, 60, nowMs),
+        fetchKlines: async (_sym, tf, limit = 122) => ({
+          klines: buildConfirmedKlines(tf, limit, nowMs),
           provenance: buildLiveProvenance(nowMs),
         }),
       };
@@ -262,10 +262,10 @@ test('Phase 10 Verification Suite: Scan Completion Semantics, HTTP Cost Transpar
             provenance: buildLiveProvenance(nowMs),
           };
         },
-        fetchKlines: async (_sym, tf) => {
+        fetchKlines: async (_sym, tf, limit = 122) => {
           actualHttpCalls++;
           return {
-            klines: buildConfirmedKlines(tf, 60, nowMs),
+            klines: buildConfirmedKlines(tf, limit, nowMs),
             provenance: buildLiveProvenance(nowMs),
           };
         },
@@ -402,7 +402,7 @@ test('Phase 10 Verification Suite: Scan Completion Semantics, HTTP Cost Transpar
           openInterestValue: 420_000 * (lastPrice || 100),
           provenance: buildLiveProvenance(nowMs),
         }),
-        fetchKlines: async (sym, tf) => {
+        fetchKlines: async (sym, tf, limit = 122) => {
           if (sym === 'SYM8USDT' && tf === '5m' && inject429OnceForSym8) {
             inject429OnceForSym8 = false;
             throw new ExchangeApiUnavailableError(
@@ -413,7 +413,7 @@ test('Phase 10 Verification Suite: Scan Completion Semantics, HTTP Cost Transpar
             );
           }
           return {
-            klines: buildConfirmedKlines(tf, 60, nowMs),
+            klines: buildConfirmedKlines(tf, limit, nowMs),
             provenance: buildLiveProvenance(nowMs),
           };
         },
@@ -801,8 +801,8 @@ test('Phase 10 Verification Suite: Scan Completion Semantics, HTTP Cost Transpar
           openInterestValue: 500_000 * (lastPrice || 100),
           provenance: buildLiveProvenance(nowMs),
         }),
-        fetchKlines: async (_sym, tf) => ({
-          klines: buildConfirmedKlines(tf, 60, nowMs),
+        fetchKlines: async (_sym, tf, limit = 122) => ({
+          klines: buildConfirmedKlines(tf, limit, nowMs),
           provenance: buildLiveProvenance(nowMs),
         }),
       };

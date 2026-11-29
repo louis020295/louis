@@ -140,6 +140,7 @@ import {
   buildSmcGateDiagnosticsSummary,
   deriveSymbolSmcGateEvaluationFromAnalysis,
   EvaluatedGateDiagnosticItemInput,
+  SMC_RULE_VERSION,
   validateScopedFunnelConsistency,
 } from '../engine/SmcRuleEngine.ts';
 import { SMC_CLOSED_BAR_RETENTION } from '../engine/PremiumDiscount.ts';
@@ -7424,7 +7425,7 @@ export class RadarDatabase {
           );
       }
 
-      const currentRuleVersion = 'v1.0.0-smc-ict-deterministic';
+      const currentRuleVersion = SMC_RULE_VERSION;
       let baseCandidateStatus: CandidateDiagnosisStatus = 'SCAN_INCOMPLETE';
 
       const radarScanDurationMs =
@@ -8918,7 +8919,7 @@ export class RadarDatabase {
         params.scanCycleId,
         params.exchange,
         params.windowKey ?? 'win_15m',
-        params.ruleVersion ?? 'v1.0.0-smc-ict-deterministic',
+        params.ruleVersion ?? SMC_RULE_VERSION,
         params.cycleStartedAt,
         params.cycleCompletedAt,
         resolvedStatus,
@@ -8952,7 +8953,7 @@ export class RadarDatabase {
   ): Phase6DiagnosticsReport {
     const snap = this.getAtomicSmcSnapshot(exchange);
     const results = snap.results;
-    const currentRuleVersion = 'v1.0.0-smc-ict-deterministic';
+    const currentRuleVersion = SMC_RULE_VERSION;
 
     let staleFalseCount = 0;
     let staleTrueCount = 0;
@@ -10578,7 +10579,7 @@ export class RadarDatabase {
           : Date.parse(safeProv.fetchedAt) || Date.now();
 
     const resolvedRuleVersion =
-      record.ruleVersion || 'v1.0.0-smc-ict-deterministic';
+      record.ruleVersion || SMC_RULE_VERSION;
     const resolvedWindowKey =
       record.windowKey ||
       `win_${Math.floor((Date.parse(safeProv.fetchedAt) || Date.now()) / 300_000)}`;
@@ -11028,7 +11029,7 @@ export class RadarDatabase {
     exchange: ExchangeId,
     totalUniverseSymbolsCount?: number,
     isPrewarming = false,
-    expectedRuleVersion = 'v1.0.0-smc-ict-deterministic',
+    expectedRuleVersion = SMC_RULE_VERSION,
     nowMs = Date.now()
   ): { metrics: SmcCacheCoverageMetrics; nextExpiryMs: number } {
     const isLiveVenue = exchange !== 'demo_synthetic';
@@ -11355,7 +11356,7 @@ export class RadarDatabase {
     exchange: ExchangeId,
     totalUniverseSymbolsCount?: number,
     isPrewarming = false,
-    expectedRuleVersion = 'v1.0.0-smc-ict-deterministic',
+    expectedRuleVersion = SMC_RULE_VERSION,
     nowMs = Date.now()
   ): SmcCacheCoverageMetrics {
     return this.computeCacheCoverageWithExpiry(
@@ -11370,7 +11371,7 @@ export class RadarDatabase {
   public listCacheRefreshNeeds(
     exchange: ExchangeId,
     universeSymbols?: string[],
-    expectedRuleVersion = 'v1.0.0-smc-ict-deterministic',
+    expectedRuleVersion = SMC_RULE_VERSION,
     nowMs = Date.now()
   ): {
     totalTargetSymbols: number;
@@ -12944,7 +12945,7 @@ export class RadarDatabase {
       GROUP BY symbol
     `;
     const isLiveVenue = exchange !== 'demo_synthetic';
-    const currentRuleVersion = 'v1.0.0-smc-ict-deterministic';
+    const currentRuleVersion = SMC_RULE_VERSION;
     const resolvedCycleId =
       options?.cycleId || this.getSmcScanCycleId(exchange);
     const defaultCacheMode: SmcCacheMode = options?.cycleMode || 'COLD';

@@ -6,9 +6,11 @@ import { describe, it } from 'node:test';
 import { ExchangeAdapter } from '../server/adapters/ExchangeAdapter.ts';
 import { RadarDatabase } from '../server/db/RadarDatabase.ts';
 import {
+  closedKlinesAreContiguous,
   computePremiumDiscount,
   SMC_CLOSED_BAR_RETENTION,
 } from '../server/engine/PremiumDiscount.ts';
+import { SMC_RULE_VERSION } from '../server/engine/SmcRuleEngine.ts';
 import { SmcBatchScanService } from '../server/services/SmcBatchScanService.ts';
 import type {
   DataProvenance,
@@ -174,5 +176,88 @@ describe('dealing-range cache retention through the batch scan', () => {
       swingConfirmationBars: 2,
     });
     assert.equal(clipped.zone, 'UNAVAILABLE');
+  });
+
+  it('cold-fetches a 60-bar legacy cache and a gapped full cache', async () => {
+    const step15m = 900_000;
+    const anchorMs = Math.floor(Date.now() / step15m) * step15m + 30_000;
+    const adapter = new RetentionMockAdapter(anchorMs);
+    const dbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'radar-retention-gap-')), 'radar.sqlite');
+    const db = new RadarDatabase(dbPath);
+    const scanner = new SmcBatchScanService({
+      db,
+      adapters: {
+        binance_usdm: adapter,
+        bybit_linear: adapter,
+        bingx_swap: adapter,
+        demo_synthetic: adapter,
+      },
+    });
+
+    await scanner.priorityRefreshSymbol({
+      symbol: 'BTCUSDT',
+      exchange: 'binance_usdm',
+      mode: 'live',
+      executeImmediately: true,
+      forceRefresh: true,
+    });
+    const seeded = db.getSmcCandlesCache('binance_usdm', 'BTCUSDT', '15m', anchorMs + 10_000);
+    assert.ok(seeded);
+    assert.equal(seeded.ruleVersion, SMC_RULE_VERSION);
+
+    db.saveSmcCandlesCache({
+      ...seeded,
+      klines: seeded.klines.slice(-60),
+      ruleVersion: 'v1.0.0-smc-ict-deterministic',
+      expiresAt: new Date(Date.now() - 10_000).toISOString(),
+    });
+    adapter.klineFetchCalls = [];
+    await scanner.priorityRefreshSymbol({
+      symbol: 'BTCUSDT',
+      exchange: 'binance_usdm',
+      mode: 'live',
+      executeImmediately: true,
+      forceRefresh: false,
+    });
+    const shortRefresh = adapter.klineFetchCalls.filter((call) => call.timeframe === '15m');
+    assert.deepEqual(shortRefresh.map((call) => call.limit), [SMC_CLOSED_BAR_RETENTION + 1]);
+    const afterShort = db.getSmcCandlesCache('binance_usdm', 'BTCUSDT', '15m', anchorMs + 10_000);
+    assert.ok(afterShort);
+    assert.ok(afterShort.klines.length >= SMC_CLOSED_BAR_RETENTION);
+    assert.equal(closedKlinesAreContiguous(afterShort.klines, '15m'), true);
+    assert.equal(afterShort.ruleVersion, SMC_RULE_VERSION);
+
+    const withoutMiddle = afterShort.klines.filter((_, index) => index !== 40);
+    const lastBar = withoutMiddle[withoutMiddle.length - 1];
+    const gapped = [
+      ...withoutMiddle,
+      {
+        ...lastBar,
+        openTime: lastBar.openTime + step15m,
+        closeTime: lastBar.closeTime + step15m,
+      },
+    ];
+    assert.ok(gapped.length >= SMC_CLOSED_BAR_RETENTION);
+    assert.equal(closedKlinesAreContiguous(gapped, '15m'), false);
+    db.saveSmcCandlesCache({
+      ...afterShort,
+      klines: gapped,
+      ruleVersion: SMC_RULE_VERSION,
+      expiresAt: new Date(Date.now() - 10_000).toISOString(),
+    });
+    adapter.klineFetchCalls = [];
+    await scanner.priorityRefreshSymbol({
+      symbol: 'BTCUSDT',
+      exchange: 'binance_usdm',
+      mode: 'live',
+      executeImmediately: true,
+      forceRefresh: false,
+    });
+    const gapRefresh = adapter.klineFetchCalls.filter((call) => call.timeframe === '15m');
+    assert.deepEqual(gapRefresh.map((call) => call.limit), [SMC_CLOSED_BAR_RETENTION + 1]);
+    const afterGap = db.getSmcCandlesCache('binance_usdm', 'BTCUSDT', '15m', anchorMs + 10_000);
+    assert.ok(afterGap);
+    assert.equal(closedKlinesAreContiguous(afterGap.klines, '15m'), true);
+    assert.ok(afterGap.klines.length >= SMC_CLOSED_BAR_RETENTION);
   });
 });

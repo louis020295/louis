@@ -24,6 +24,56 @@ export const DEALING_RANGE_CONFIRMATION_PAD = 2;
 export const SMC_CLOSED_BAR_RETENTION =
   DEFAULT_DEALING_RANGE_LOOKBACK + DEALING_RANGE_CONFIRMATION_PAD;
 
+export function timeframeStepMs(timeframe: Timeframe): number {
+  if (timeframe === '5m') return 300_000;
+  if (timeframe === '15m') return 900_000;
+  if (timeframe === '1h') return 3_600_000;
+  if (timeframe === '4h') return 14_400_000;
+  return 900_000;
+}
+
+/** True when every consecutive closed bar is exactly one timeframe step apart. */
+export function closedKlinesAreContiguous(klines: Kline[], timeframe: Timeframe): boolean {
+  const closed = klines
+    .filter((candle) => candle.isClosed !== false && Number.isFinite(candle.openTime))
+    .sort((a, b) => a.openTime - b.openTime);
+  if (closed.length < 2) return closed.length === 1;
+  const step = timeframeStepMs(timeframe);
+  for (let i = 1; i < closed.length; i++) {
+    if (closed[i].openTime - closed[i - 1].openTime !== step) return false;
+  }
+  return true;
+}
+
+/**
+ * Incremental append is safe only when the new closed bars overlap the prior
+ * series or start on the very next bar, and the merged series has no hole.
+ */
+export function incrementalKlinesJoin(
+  prior: Kline[],
+  fetched: Kline[],
+  timeframe: Timeframe
+): boolean {
+  if (!closedKlinesAreContiguous(prior, timeframe)) return false;
+  const step = timeframeStepMs(timeframe);
+  const sortedPrior = prior
+    .filter((candle) => candle.isClosed !== false)
+    .sort((a, b) => a.openTime - b.openTime);
+  const sortedFetched = fetched
+    .filter((candle) => candle.isClosed !== false)
+    .sort((a, b) => a.openTime - b.openTime);
+  if (sortedPrior.length === 0 || sortedFetched.length === 0) return false;
+  const priorLast = sortedPrior[sortedPrior.length - 1].openTime;
+  const fetchedFirst = sortedFetched[0].openTime;
+  const overlaps = sortedFetched.some((candle) => candle.openTime <= priorLast);
+  const abuts = fetchedFirst === priorLast + step;
+  if (!overlaps && !abuts) return false;
+  const byOpenTime = new Map<number, Kline>();
+  for (const candle of sortedPrior) byOpenTime.set(candle.openTime, candle);
+  for (const candle of sortedFetched) byOpenTime.set(candle.openTime, candle);
+  return closedKlinesAreContiguous([...byOpenTime.values()], timeframe);
+}
+
 /**
  * A tiny retrace is ignored when its span is below this fraction of the largest
  * price-bracketing swing pair in the lookback. Keeps the impulse (BTW 0.936→1.199)
@@ -173,8 +223,18 @@ export function computePremiumDiscount(input: PremiumDiscountInput): PremiumDisc
   const { swingHighs, swingLows } = findConfirmedSwingPoints(confirmed, bars);
   const chosen = selectDominantBracket(swingHighs, swingLows, price, input.impulse);
   if (!chosen) return empty('UNAVAILABLE');
-  const high = { price: chosen.highPrice, index: chosen.highIndex, time: chosen.highTime };
-  const low = { price: chosen.lowPrice, index: chosen.lowIndex, time: chosen.lowTime };
+  let highPrice = chosen.highPrice;
+  let lowPrice = chosen.lowPrice;
+  if (chosen.highIndex != null && chosen.lowIndex != null) {
+    const from = Math.min(chosen.highIndex, chosen.lowIndex);
+    const to = Math.max(chosen.highIndex, chosen.lowIndex);
+    for (let i = from; i <= to && i < confirmed.length; i++) {
+      highPrice = Math.max(highPrice, confirmed[i].high);
+      lowPrice = Math.min(lowPrice, confirmed[i].low);
+    }
+  }
+  const high = { price: highPrice, index: chosen.highIndex, time: chosen.highTime };
+  const low = { price: lowPrice, index: chosen.lowIndex, time: chosen.lowTime };
 
   const span = high.price - low.price;
   const position = ((price - low.price) / span) * 100;

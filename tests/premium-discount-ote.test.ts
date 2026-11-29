@@ -123,7 +123,7 @@ describe('premium / discount / OTE', () => {
     assert.ok((zone.pricePositionPct ?? 0) > 50);
   });
 
-  it('picks the most recent wide-enough range, not the widest older one', () => {
+  it('keeps an older extreme that sits inside the most recent wide bracket', () => {
     const bars: Kline[] = [];
     for (let i = 0; i < 36; i++) bars.push(candle(i, 140, 142, 138, 140));
     bars[6] = candle(6, 120, 125, 100, 118);
@@ -135,9 +135,23 @@ describe('premium / discount / OTE', () => {
       price: 140,
       swingConfirmationBars: 2,
     });
-    assert.equal(zone.rangeHigh, 180);
-    assert.notEqual(zone.rangeHigh, 200);
-    assert.ok((zone.rangeLow ?? 0) <= 110);
+    assert.equal(zone.rangeHigh, 200);
+    assert.equal(zone.rangeLow, 100);
+  });
+
+  it('extends the chosen pivots to the extreme wick between them', () => {
+    const bars: Kline[] = [];
+    for (let i = 0; i < 36; i++) bars.push(candle(i, 140, 142, 138, 140));
+    bars[6] = candle(6, 120, 125, 100, 118);
+    bars[14] = candle(14, 190, 210, 175, 185);
+    bars[24] = candle(24, 165, 180, 155, 170);
+    const zone = computePremiumDiscount({
+      candles: bars,
+      price: 150,
+      swingConfirmationBars: 2,
+    });
+    assert.equal(zone.rangeHigh, 210);
+    assert.equal(zone.rangeLow, 100);
   });
 
   it('reads a short on the down-leg as discount, not a tiny bounce premium', () => {
