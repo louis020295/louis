@@ -1273,6 +1273,9 @@ describe('Phase 7 實機候選訊號診斷與修正驗收測試 (Section 七 12 
       });
       assert.ok(evalRes.signal !== null);
       assert.equal(evalRes.signal.status, 'CREATED');
+      assert.equal(evalRes.signal.entryStatus, 'PENDING_NEXT_ENTRY');
+      assert.equal(evalRes.signal.entryReferencePrice, null);
+      assert.equal(evalRes.signal.planVersion, 'no-plan');
 
       const pendingEntryReport = tracker.buildWindowReport({
         window: '24h',
@@ -1283,9 +1286,9 @@ describe('Phase 7 實機候選訊號診斷與修正驗收測試 (Section 七 12 
       assert.equal(pendingEntryReport.totalSignals, 1);
       assert.equal(pendingEntryReport.paperOpened, 0);
       assert.equal(pendingEntryReport.paperClosed, 0);
-      assert.equal(pendingEntryReport.openSignals, 1);
+      assert.equal(pendingEntryReport.openSignals, 0);
       assert.equal(pendingEntryReport.openTrades, 0);
-      assert.equal(pendingEntryReport.metricStatus, 'SIGNALS_PENDING_ENTRY');
+      assert.equal(pendingEntryReport.metricStatus, 'NO_TRADES');
       assert.equal(pendingEntryReport.winRate, null);
       assert.equal(pendingEntryReport.averageR, null);
       assert.equal(pendingEntryReport.profitFactor, null);
@@ -1310,11 +1313,13 @@ describe('Phase 7 實機候選訊號診斷與修正驗收測試 (Section 七 12 
           isClosed: true,
         },
       ];
-      tracker.settleSignalWithKlines({
+      const opened = tracker.settleSignalWithKlines({
         signalId: evalRes.signal.signalId,
         klines: bars37,
         atr14: 0.05,
       });
+      assert.equal(opened?.status, 'PAPER_OPENED');
+      assert.equal(opened?.entryReferencePrice, lastClose);
 
       const openTradeReport = tracker.buildWindowReport({
         window: '24h',
@@ -1323,14 +1328,11 @@ describe('Phase 7 實機候選訊號診斷與修正驗收測試 (Section 七 12 
         scanRunId: 'scan_m1',
       });
       assert.equal(openTradeReport.totalSignals, 1);
-      assert.equal(openTradeReport.paperOpened, 1);
+      assert.equal(openTradeReport.paperOpened, 0);
       assert.equal(openTradeReport.paperClosed, 0);
       assert.equal(openTradeReport.openSignals, 0);
-      assert.equal(openTradeReport.openTrades, 1);
-      assert.equal(
-        openTradeReport.metricStatus,
-        'OPEN_TRADES_NO_CLOSED_RESULTS'
-      );
+      assert.equal(openTradeReport.openTrades, 0);
+      assert.equal(openTradeReport.metricStatus, 'NO_TRADES');
       assert.equal(openTradeReport.winRate, null);
       assert.equal(openTradeReport.averageR, null);
       assert.equal(openTradeReport.profitFactor, null);

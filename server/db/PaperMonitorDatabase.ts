@@ -22,6 +22,12 @@ import {
 } from '../../src/types/market.ts';
 import { RadarDatabase } from './RadarDatabase.ts';
 import { resolveCandidateEvidenceType } from '../utils/provenanceQuarantine.ts';
+import {
+  isClosedTrackedOutcome,
+  isFlatTrackedOutcome,
+  isLosingTrackedOutcome,
+  isWinningTrackedOutcome,
+} from '../engine/TrackedOutcome.ts';
 
 interface MonitoringCheckpointFile {
   runs: PaperMonitorRunRecord[];
@@ -1482,20 +1488,18 @@ export class PaperMonitorDatabase {
       maeR:
         row.mae_r !== null && row.mae_r !== undefined ? Number(row.mae_r) : null,
       resultR:
-        (status === 'PAPER_CLOSED_WIN' ||
-          status === 'PAPER_CLOSED_LOSS' ||
-          status === 'PAPER_EXPIRED') &&
+        isClosedTrackedOutcome(status) &&
         row.risk_multiple !== null &&
         row.risk_multiple !== undefined
           ? Number(row.risk_multiple)
           : null,
       exitTime: row.exit_time ? String(row.exit_time) : null,
       paperClosedAt: row.exit_time ? String(row.exit_time) : null,
-      closeReason: (status === 'PAPER_CLOSED_LOSS'
+      closeReason: (isLosingTrackedOutcome(status)
         ? 'STOP_LOSS'
-        : status === 'PAPER_CLOSED_WIN'
+        : isWinningTrackedOutcome(status, row.net_r != null ? Number(row.net_r) : null)
           ? 'TAKE_PROFIT'
-          : status === 'PAPER_EXPIRED'
+          : isFlatTrackedOutcome(status)
             ? 'EXPIRED'
             : status === 'INVALIDATED'
               ? 'INVALIDATED'
@@ -1569,22 +1573,11 @@ export class PaperMonitorDatabase {
       const version = row.plan_version || 'unversioned';
       if (version === 'legacy-atr') excludedLegacy++;
       const bucket = (byPlanVersion[version] ??= { closed: 0, wins: 0, losses: 0 });
-      const closed =
-        row.status === 'PAPER_CLOSED_WIN' ||
-        row.status === 'PAPER_CLOSED_LOSS' ||
-        row.status === 'CLOSED_WIN' ||
-        row.status === 'CLOSED_LOSS' ||
-        row.status === 'BREAKEVEN' ||
-        row.status === 'FLAT' ||
-        row.status === 'PAPER_EXPIRED';
-      if (!closed) continue;
+      if (!isClosedTrackedOutcome(row.status)) continue;
       bucket.closed++;
       const net = row.net_r != null ? Number(row.net_r) : Number(row.risk_multiple ?? 0);
-      if (row.status === 'PAPER_CLOSED_WIN' || row.status === 'CLOSED_WIN') {
-        if (net > 0) bucket.wins++;
-      } else if (row.status === 'PAPER_CLOSED_LOSS' || row.status === 'CLOSED_LOSS') {
-        bucket.losses++;
-      }
+      if (isWinningTrackedOutcome(row.status, net)) bucket.wins++;
+      else if (isLosingTrackedOutcome(row.status)) bucket.losses++;
     }
     const selected = byPlanVersion[planVersion] ?? { closed: 0, wins: 0, losses: 0 };
     return {

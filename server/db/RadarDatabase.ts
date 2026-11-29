@@ -4084,18 +4084,38 @@ export class RadarDatabase {
     }
   }
 
+  public markPaperLedgerFilled(
+    id: number,
+    params: { filledAtIso: string; entryPrice: number }
+  ): PaperLedgerEntry | null {
+    const existing = this.getPaperLedgerEntryById(id);
+    if (!existing || existing.status !== 'OPEN') return existing;
+    this.db
+      .prepare(
+        `UPDATE paper_trading_ledger
+         SET fill_status = 'FILLED', filled_at = ?, entry_price = ?
+         WHERE id = ? AND status = 'OPEN'`
+      )
+      .run(params.filledAtIso, params.entryPrice, id);
+    this.checkpointWalPassiveSafely();
+    this.savePaperLedgerCheckpointToDisk();
+    return this.getPaperLedgerEntryById(id);
+  }
+
   public closePaperLedgerEntry(
     id: number,
     exitPrice?: number,
     notes?: string,
     options?: {
       fundingRatePer8h?: number | null;
+      fundingIntervalHours?: number | null;
       exitIsLimitFill?: boolean;
       closedAtIso?: string;
     }
   ): PaperLedgerEntry | null {
     const existing = this.getPaperLedgerEntryById(id);
     if (!existing) return null;
+    if (existing.status !== 'OPEN') return existing;
 
     const finalPrice =
       exitPrice !== undefined && Number.isFinite(exitPrice) && exitPrice > 0
@@ -4132,6 +4152,7 @@ export class RadarDatabase {
               : 'MARKET'),
           exitIsLimitFill: options?.exitIsLimitFill ?? false,
           fundingRatePer8h: options?.fundingRatePer8h,
+          fundingIntervalHours: options?.fundingIntervalHours,
           symbol: existing.symbol,
           costConfig: existing.costConfig,
         });

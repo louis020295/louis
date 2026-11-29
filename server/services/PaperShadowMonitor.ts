@@ -2,6 +2,7 @@ import {
   ExchangeAdapter,
   ExchangeApiUnavailableError,
 } from '../adapters/ExchangeAdapter.ts';
+import { ensureExchangeFundingMap } from '../market/FundingInterval.ts';
 import { PaperMonitorDatabase } from '../db/PaperMonitorDatabase.ts';
 import { RadarDatabase } from '../db/RadarDatabase.ts';
 import {
@@ -904,6 +905,12 @@ export class PaperShadowMonitor {
           503
         );
       }
+      if (adapter.fetchFundingIntervals) {
+        await ensureExchangeFundingMap(async () => {
+          const info = await adapter.fetchFundingIntervals!();
+          return info.bySymbol;
+        });
+      }
 
       const radarStartMs = Date.now();
       const snapshot = await adapter.fetchMarketSnapshot();
@@ -1481,8 +1488,9 @@ export class PaperShadowMonitor {
             btcBlocksAltLong || btcBlocksAltShort
               ? cycleBtcRegime.warningZh
               : null;
+          const formalLimitPlan = smcAnalysis.tradePlan?.status === 'VALID';
           const overextendedBlocked =
-            smcAnalysis.entryZoneAnalysis?.status === 'OVEREXTENDED';
+            smcAnalysis.entryZoneAnalysis?.status === 'OVEREXTENDED' && !formalLimitPlan;
 
           // Settle any existing open signals (and recent deferred missed signals) for this symbol first
           const symbolOpenSignals = openSignals.filter(
@@ -1505,7 +1513,7 @@ export class PaperShadowMonitor {
             .filter((e) => e.passed)
             .map((e) => `${e.code}:${e.label}`);
 
-          this.outcomeTracker.evaluateAndTrackSignal({
+          const tracked = this.outcomeTracker.evaluateAndTrackSignal({
             monitorRunId: this.monitorRunId,
             scanRunId: this.scanRunId,
             scanCycleId: this.radarDb.getSmcScanCycleId(this.activeExchange),
@@ -1559,7 +1567,9 @@ export class PaperShadowMonitor {
             (smcAnalysis.actionState === 'LONG CANDIDATE' ||
               smcAnalysis.actionState === 'SHORT CANDIDATE') &&
             !k15mRes.provenance.stale &&
-            !k15mRes.provenance.fallback
+            !k15mRes.provenance.fallback &&
+            tracked.signal != null &&
+            tracked.signal.status !== 'BLOCKED'
           ) {
             this.maybeCreatePullbackLimitPaperOrder({
               exchange: this.activeExchange,
@@ -1668,8 +1678,9 @@ export class PaperShadowMonitor {
         btcRegime.blocksShortAlts;
       const btcRegimeBlockedReason =
         btcBlocksLong || btcBlocksShort ? btcRegime.warningZh : null;
+      const formalLimitPlan = analysis.tradePlan?.status === 'VALID';
       const overextendedBlocked =
-        analysis.entryZoneAnalysis?.status === 'OVEREXTENDED';
+        analysis.entryZoneAnalysis?.status === 'OVEREXTENDED' && !formalLimitPlan;
       const horizonClass = analysis.tradeHorizon?.category;
 
       if (klines.length > 0) {
@@ -1705,7 +1716,7 @@ export class PaperShadowMonitor {
           : klines;
 
       const evalNowMs = Date.now();
-      this.outcomeTracker.evaluateAndTrackSignal({
+      const trackedBatch = this.outcomeTracker.evaluateAndTrackSignal({
         monitorRunId: this.monitorRunId,
         scanRunId: this.radarDb.getSmcScanRunId(exchange),
         scanCycleId:
@@ -1757,7 +1768,9 @@ export class PaperShadowMonitor {
         (resultRecord.smcActionState === 'LONG CANDIDATE' ||
           resultRecord.smcActionState === 'SHORT CANDIDATE') &&
         !resultRecord.stale &&
-        !resultRecord.fallback
+        !resultRecord.fallback &&
+        trackedBatch.signal != null &&
+        trackedBatch.signal.status !== 'BLOCKED'
       ) {
         this.maybeCreatePullbackLimitPaperOrder({
           exchange,
@@ -1965,13 +1978,13 @@ export class PaperShadowMonitor {
     const longSignals = tradableSignals.filter((s) => s.direction === 'LONG');
     const shortSignals = tradableSignals.filter((s) => s.direction === 'SHORT');
     const openSignalsCount = tradableSignals.filter(
-      (s) => isPendingTrackedStatus(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissedCount = tradableSignals.filter(
       (s) => s.status === 'ENTRY_WINDOW_MISSED'
     ).length;
     const openTradesCount = tradableSignals.filter(
-      (s) => isOpenTrackedPosition(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isOpenTrackedPosition(s.status)
     ).length;
     const paperOpenedCount = tradableSignals.filter(
       (s) =>
@@ -2183,7 +2196,7 @@ export class PaperShadowMonitor {
 
     const tradableSignals = allSignals.filter((s) => s.status !== 'BLOCKED');
     const openSignalsCount = tradableSignals.filter(
-      (s) => isPendingTrackedStatus(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissedCount = Math.max(
       smcSnapshot.entryWindowMissedCount,
@@ -2196,7 +2209,7 @@ export class PaperShadowMonitor {
       ).length
     );
     const openTradesCount = tradableSignals.filter(
-      (s) => isOpenTrackedPosition(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isOpenTrackedPosition(s.status)
     ).length;
     const paperOpenedCount = tradableSignals.filter(
       (s) =>
@@ -2813,13 +2826,13 @@ export class PaperShadowMonitor {
         );
     const totalSignals = tradableSignals.length;
     const openSignals = tradableSignals.filter(
-      (s) => isPendingTrackedStatus(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissed = tradableSignals.filter(
       (s) => s.status === 'ENTRY_WINDOW_MISSED'
     ).length;
     const openTrades = tradableSignals.filter(
-      (s) => isOpenTrackedPosition(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isOpenTrackedPosition(s.status)
     ).length;
 
     const totalPaperOpened = tradableSignals.filter(
@@ -4227,10 +4240,10 @@ export class PaperShadowMonitor {
       (s) => s.direction === 'SHORT'
     ).length;
     const openSignals = mappedSignals.filter(
-      (s) => isPendingTrackedStatus(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isPendingTrackedStatus(s.status)
     ).length;
     const openTrades = mappedSignals.filter(
-      (s) => isOpenTrackedPosition(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isOpenTrackedPosition(s.status)
     ).length;
     const paperOpened = mappedSignals.filter(
       (s) =>
@@ -6294,10 +6307,10 @@ export class PaperShadowMonitor {
       (s) => s.direction === 'SHORT'
     ).length;
     const openSignals = mappedSignals.filter(
-      (s) => isPendingTrackedStatus(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isPendingTrackedStatus(s.status)
     ).length;
     const openTrades = mappedSignals.filter(
-      (s) => isOpenTrackedPosition(s.status)
+      (s) => inDefaultPlanStats(s.planVersion) && isOpenTrackedPosition(s.status)
     ).length;
     const paperOpened = mappedSignals.filter(
       (s) =>

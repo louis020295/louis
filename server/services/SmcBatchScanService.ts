@@ -21,6 +21,7 @@ import {
 } from '../engine/PremiumDiscount.ts';
 import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import { fetchClosedCandleSeries } from '../market/ClosedCandleSeries.ts';
+import { ensureExchangeFundingMap } from '../market/FundingInterval.ts';
 import {
   evaluateHistoricalVolumeAnomaly,
   extractPriorConfirmedBaselineWindow,
@@ -3110,6 +3111,13 @@ export class SmcBatchScanService {
         (isLowLiquidity &&
           ticker !== undefined &&
           Math.abs(ticker.priceChangePercent24h) >= 12.0);
+
+      if (adapter.fetchFundingIntervals) {
+        await ensureExchangeFundingMap(async () => {
+          const info = await adapter.fetchFundingIntervals!();
+          return info.bySymbol;
+        });
+      }
 
       const smcAnalysis = evaluateSmcStructure({
         symbol,

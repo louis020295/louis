@@ -949,6 +949,7 @@ export type TradePlanRejectReason =
   | 'POI_MITIGATED'
   | 'SEQUENCE_INVALID'
   | 'SEQUENCE_STALE'
+  | 'SEQUENCE_INCOMPLETE'
   | 'STOP_WRONG_SIDE'
   | 'POI_TAPPED'
   | 'NO_STOP_ANCHOR'

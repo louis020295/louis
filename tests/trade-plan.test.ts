@@ -996,6 +996,16 @@ describe('unified trade plan', () => {
     });
     assert.equal(first.signal?.status, 'PENDING_FILL');
     assert.equal(first.signal?.planVersion, 'tp-v1');
+    const pendingReport = tracker.buildWindowReport({
+      window: '24h',
+      exchange: 'binance_usdm',
+      monitorRunId: 'm',
+      scanRunId: 's',
+      sinceIso: new Date(0).toISOString(),
+      untilIso: new Date(10_000_000).toISOString(),
+    });
+    assert.equal(pendingReport.openSignals, 1);
+    assert.equal(pendingReport.metricStatus, 'SIGNALS_PENDING_ENTRY');
     const pendingListed = monitor.listOpenTrackedSignalsForSymbol('binance_usdm', 'TESTUSDT');
     assert.ok(pendingListed.some((row) => row.signalId === first.signal?.signalId));
 
@@ -1005,6 +1015,17 @@ describe('unified trade plan', () => {
       klines: [signalBar, quiet, filled],
     });
     assert.equal(second?.status, 'OPEN');
+    const openReport = tracker.buildWindowReport({
+      window: '24h',
+      exchange: 'binance_usdm',
+      monitorRunId: 'm',
+      scanRunId: 's',
+      sinceIso: new Date(0).toISOString(),
+      untilIso: new Date(10_000_000).toISOString(),
+    });
+    assert.equal(openReport.openTrades, 1);
+    assert.equal(openReport.paperOpened, 1);
+    assert.equal(openReport.metricStatus, 'OPEN_TRADES_NO_CLOSED_RESULTS');
     const openListed = monitor.listOpenTrackedSignalsForSymbol('binance_usdm', 'TESTUSDT');
     assert.ok(openListed.some((row) => row.signalId === first.signal?.signalId));
 
@@ -1088,9 +1109,275 @@ describe('unified trade plan', () => {
     assert.equal(tracked.signal?.status, 'CLOSED_WIN');
     const rows = radar.listPaperLedgerEntries(20).filter((row) => row.symbol === 'TESTUSDT');
     assert.equal(rows.length, 1);
+    assert.equal(rows[0].fillStatus, 'FILLED');
+    assert.equal(rows[0].netPnlR, tracked.signal?.netR);
+    assert.notEqual(rows[0].status, 'CLOSED_EXPIRED');
     assert.equal(inDefaultPlanStats('tp-v1'), true);
     assert.equal(inDefaultPlanStats('no-plan'), false);
     assert.equal(inDefaultPlanStats('legacy-atr'), false);
     radar.close();
+  });
+
+  it('ledger R matches the tracked net R for a loss, a breakeven, and an unfilled expiry', () => {
+    const live = {
+      source: 'Binance USDⓈ-M Futures REST (https://fapi.binance.com/fapi/v1/klines)',
+      fetchedAt: new Date(0).toISOString(),
+      stale: false,
+      fallback: false,
+      missingData: [] as string[],
+      isDemo: false,
+    };
+    const run = (name: string, plan: TradePlan, klines: Kline[], expectStatus: string) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `trade-plan-${name}-`));
+      const radar = new RadarDatabase(path.join(dir, 'radar.sqlite'));
+      const monitor = new PaperMonitorDatabase(radar);
+      const tracker = new SignalOutcomeTracker({ paperMonitorDb: monitor });
+      radar.addPaperLedgerEntry({
+        symbol: 'TESTUSDT',
+        exchange: 'binance_usdm',
+        timeframe: '15m',
+        side: 'LONG',
+        category: '多頭候選',
+        actionState: 'LONG CANDIDATE',
+        strategyTrack: 'SMC_PULLBACK_LIMIT',
+        fillStatus: 'WAITING_LIMIT',
+        entryPrice: plan.entry.price,
+        invalidationPrice: plan.stop.price,
+        targetPrice: plan.targets[0]?.price ?? plan.entry.price,
+        ruleVersion: 'test',
+        evidences: ['plan'],
+        provenance: live,
+        planVersion: 'tp-v1',
+        tradePlanJson: JSON.stringify(plan),
+      });
+      const tracked = tracker.evaluateAndTrackSignal({
+        monitorRunId: 'm',
+        scanRunId: 's',
+        symbol: 'TESTUSDT',
+        exchange: 'binance_usdm',
+        timeframe: '15m',
+        marketRadarCategory: '雷達多頭觀察',
+        smcEvaluationStatus: 'EVALUATED',
+        smcActionState: 'LONG CANDIDATE',
+        finalTradeSignal: '多頭交易候選',
+        snapshotAt: new Date(0).toISOString(),
+        evaluatedAt: new Date(0).toISOString(),
+        signalDetectedAt: new Date(0).toISOString(),
+        klines,
+        signalBarIndex: 0,
+        openInterest: 1,
+        fundingRate: 0.0001,
+        provenance: live,
+        waitReasons: [],
+        evidences: ['plan'],
+        tradePlan: plan,
+      });
+      const ledger = radar.listPaperLedgerEntries(10).find((row) => row.symbol === 'TESTUSDT')!;
+      assert.equal(tracked.signal?.status, expectStatus);
+      assert.equal(ledger.netPnlR, tracked.signal?.netR ?? 0);
+      radar.close();
+      return ledger;
+    };
+
+    const lossPlan = manualPlan({ createdAtBarCloseMs: 500 });
+    const lossLedger = run(
+      'loss',
+      lossPlan,
+      [
+        bar({ openTime: 100, open: 101, high: 101, low: 100.5, close: 101 }),
+        bar({ openTime: 1_000, open: 100.2, high: 100.4, low: 97.4, close: 98 }),
+      ],
+      'CLOSED_LOSS'
+    );
+    assert.ok((lossLedger.netPnlR ?? 0) < 0);
+    assert.equal(lossLedger.fillStatus, 'FILLED');
+
+    const be = breakevenPrice({
+      side: 'LONG',
+      entryPrice: 100,
+      entryOrderType: 'LIMIT',
+      fundingRate: 0.0001,
+      fundingIntervalHours: 8,
+      expectedHoldHours: 8,
+      costConfig: TRADE_PLAN_PRESETS.standard.costs,
+    });
+    const bePlan = manualPlan({
+      createdAtBarCloseMs: 500,
+      breakeven: { triggerR: 1, price: be.price, coversPct: be.coversPct },
+      targets: [{ label: 'TP1', price: 130, source: 'SWING', sourceRef: 'far', rr: 15, netRr: 14, closePct: 100 }],
+    });
+    const beLedger = run(
+      'be',
+      bePlan,
+      [
+        bar({ openTime: 100, open: 101, high: 101, low: 100.5, close: 101 }),
+        bar({ openTime: 1_000, open: 100.5, high: 102.3, low: 99.7, close: 102.1 }),
+        bar({ openTime: 2_000, open: 102, high: 102.2, low: be.price - 0.01, close: be.price }),
+      ],
+      'BREAKEVEN'
+    );
+    assert.equal(beLedger.fillStatus, 'FILLED');
+    assert.notEqual(beLedger.status, 'CLOSED_EXPIRED');
+
+    const expiredPlan = manualPlan({
+      createdAtBarCloseMs: 500,
+      entry: { ...manualPlan().entry, expiresAfterBars: 2 },
+    });
+    const expiredLedger = run(
+      'expired',
+      expiredPlan,
+      [
+        bar({ openTime: 100, open: 101, high: 101.2, low: 100.5, close: 101 }),
+        bar({ openTime: 1_000, open: 101, high: 101.2, low: 100.5, close: 101 }),
+        bar({ openTime: 2_000, open: 101, high: 101.2, low: 100.5, close: 101 }),
+      ],
+      'EXPIRED_UNFILLED'
+    );
+    assert.equal(expiredLedger.netPnlR, 0);
+    assert.equal(expiredLedger.status, 'CLOSED_EXPIRED');
+    assert.equal(expiredLedger.fillStatus, 'WAITING_LIMIT');
+  });
+
+  it('does not open a second tp-v1 signal while one is still pending', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trade-plan-dedupe-'));
+    const radar = new RadarDatabase(path.join(dir, 'radar.sqlite'));
+    const monitor = new PaperMonitorDatabase(radar);
+    const tracker = new SignalOutcomeTracker({ paperMonitorDb: monitor, cooldownMs: 60_000 });
+    const live = {
+      source: 'Binance USDⓈ-M Futures REST (https://fapi.binance.com/fapi/v1/klines)',
+      fetchedAt: new Date(0).toISOString(),
+      stale: false,
+      fallback: false,
+      missingData: [] as string[],
+      isDemo: false,
+    };
+    const plan = manualPlan({ createdAtBarCloseMs: 1_900_000 });
+    const firstBars = [
+      bar({ openTime: 1_000_000, open: 101, high: 101.2, low: 100.6, close: 101 }),
+      bar({ openTime: 2_000_000, open: 101, high: 101.2, low: 100.5, close: 101 }),
+    ];
+    const first = tracker.evaluateAndTrackSignal({
+      monitorRunId: 'm',
+      scanRunId: 's1',
+      symbol: 'TESTUSDT',
+      exchange: 'binance_usdm',
+      timeframe: '15m',
+      marketRadarCategory: '雷達多頭觀察',
+      smcEvaluationStatus: 'EVALUATED',
+      smcActionState: 'LONG CANDIDATE',
+      finalTradeSignal: '多頭交易候選',
+      snapshotAt: new Date(1_500_000).toISOString(),
+      evaluatedAt: new Date(1_500_000).toISOString(),
+      signalDetectedAt: new Date(1_500_000).toISOString(),
+      klines: firstBars,
+      signalBarIndex: 0,
+      openInterest: 1,
+      fundingRate: 0.0001,
+      provenance: live,
+      waitReasons: [],
+      evidences: ['plan-a'],
+      tradePlan: plan,
+    });
+    assert.equal(first.insertedNew, true);
+    assert.equal(first.signal?.status, 'PENDING_FILL');
+    const later = tracker.evaluateAndTrackSignal({
+      monitorRunId: 'm',
+      scanRunId: 's2',
+      symbol: 'TESTUSDT',
+      exchange: 'binance_usdm',
+      timeframe: '15m',
+      marketRadarCategory: '雷達多頭觀察',
+      smcEvaluationStatus: 'EVALUATED',
+      smcActionState: 'LONG CANDIDATE',
+      finalTradeSignal: '多頭交易候選',
+      snapshotAt: new Date(2_500_000).toISOString(),
+      evaluatedAt: new Date(2_500_000).toISOString(),
+      signalDetectedAt: new Date(2_500_000).toISOString(),
+      klines: [
+        ...firstBars,
+        bar({ openTime: 3_000_000, open: 101, high: 101.2, low: 100.5, close: 101 }),
+      ],
+      signalBarIndex: 1,
+      openInterest: 1,
+      fundingRate: 0.0001,
+      provenance: live,
+      waitReasons: [],
+      evidences: ['plan-b'],
+      tradePlan: plan,
+    });
+    assert.equal(later.insertedNew, false);
+    assert.equal(later.signal?.signalId, first.signal?.signalId);
+    const rows = monitor.listTrackedSignals({ exchange: 'binance_usdm', symbol: 'TESTUSDT', limit: 10 });
+    assert.equal(rows.filter((row) => row.planVersion === 'tp-v1' && row.status !== 'BLOCKED').length, 1);
+    radar.close();
+  });
+
+  it('a fallback zone cannot be a VALID plan without a complete sequence', () => {
+    const klines = flatKlines(20, 110);
+    const plan = buildTradePlan({
+      symbol: 'GIGGLEUSDT',
+      timeframe: '15m',
+      side: 'SHORT',
+      confirmedKlines: klines,
+      eventSequence: sequence({
+        direction: 'SHORT',
+        isComplete: false,
+        completedStepCount: 1,
+        sweepExtreme: 112,
+        poi: null,
+      }),
+      fvg: {
+        ...emptyFvg(),
+        detected: true,
+        direction: 'BEAR',
+        bottom: 110.4,
+        top: 111.2,
+        zones: [
+          {
+            direction: 'BEAR',
+            bottom: 110.4,
+            top: 111.2,
+            candleTime: klines[6].openTime,
+            fillRatio: 0,
+            mitigated: false,
+          },
+        ],
+      },
+      atr14: 0.4,
+      fundingRate: 0,
+      createdAtBarCloseMs: klines.at(-1)!.closeTime,
+    });
+    assert.notEqual(plan.status, 'VALID');
+    assert.ok(plan.rejectReasons.includes('SEQUENCE_INCOMPLETE'));
+    assert.equal(plan.entry.anchor, 'FVG');
+  });
+
+  it('merges liquidity within 0.15R and ignores levels closer than 0.5R', () => {
+    assert.equal(TRADE_PLAN_PRESETS.standard.targetMergeRr, 0.15);
+    assert.equal(TRADE_PLAN_PRESETS.standard.minTp1GrossRr, 0.5);
+    assert.equal(TRADE_PLAN_PRESETS.conservative.minTp1GrossRr, TRADE_PLAN_PRESETS.aggressive.minTp1GrossRr);
+    const klines = flatKlines(30, 100);
+    klines[10].high = 103.2;
+    klines[22].high = 100.55;
+    const plan = buildTradePlan({
+      symbol: 'MERGEUSDT',
+      timeframe: '15m',
+      side: 'LONG',
+      confirmedKlines: klines,
+      eventSequence: sequence({
+        sweepExtreme: 98,
+        poi: { type: 'FVG', low: 99.6, high: 100.4, barIndex: 26 },
+      }),
+      premiumDiscount: range(103.4, 96),
+      atr14: 1,
+      fundingRate: 0,
+      createdAtBarCloseMs: klines.at(-1)!.closeTime,
+    });
+    const prices = plan.targets.map((target) => target.price);
+    assert.ok(!prices.some((price) => price < 101), `noise tp ${prices.join(',')}`);
+    const merged = plan.targets.find((target) => target.price >= 103.3 && target.price <= 103.4);
+    assert.ok(merged, `expected the farther merged level, got ${prices.join(',')}`);
+    assert.match(merged.sourceRef, /merged/);
+    assert.ok(!prices.some((price) => Math.abs(price - 103.2) < 0.05));
   });
 });

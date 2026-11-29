@@ -52,7 +52,14 @@ export interface TradePlanConfig {
   maxRiskAtr: number;
   /** Stops tighter than this are widened out to the floor. Not a reject. */
   minRiskAtr: number;
-  /** Skip a nearer liquidity level when a farther one clears this gross R. */
+  /**
+   * Levels whose gross R differs by at most this amount are one target.
+   * The farther level is kept and the nearer source is recorded on it.
+   */
+  targetMergeRr: number;
+  /** Gross R below this is noise and cannot be TP1. */
+  minTp1GrossRr: number;
+  /** Kept for presets. TP1 is the nearest level that clears minTp1GrossRr. */
   minTargetRr: number;
   /** Formal gate: net TP1 R must clear this. */
   minNetRr: number;
@@ -79,6 +86,8 @@ export const TRADE_PLAN_PRESETS: Record<SmcStructurePresetName, TradePlanConfig>
     maxRiskPct: 0.025,
     maxRiskAtr: 4,
     minRiskAtr: 0.5,
+    targetMergeRr: 0.15,
+    minTp1GrossRr: 0.5,
     minTargetRr: 1,
     minNetRr: 1.5,
     closePct: [100, 0, 0],
@@ -97,6 +106,8 @@ export const TRADE_PLAN_PRESETS: Record<SmcStructurePresetName, TradePlanConfig>
     maxRiskPct: 0.018,
     maxRiskAtr: 3,
     minRiskAtr: 0.6,
+    targetMergeRr: 0.15,
+    minTp1GrossRr: 0.5,
     minTargetRr: 1.2,
     minNetRr: 2,
     closePct: [100, 0, 0],
@@ -115,6 +126,8 @@ export const TRADE_PLAN_PRESETS: Record<SmcStructurePresetName, TradePlanConfig>
     maxRiskPct: 0.035,
     maxRiskAtr: 5,
     minRiskAtr: 0.35,
+    targetMergeRr: 0.15,
+    minTp1GrossRr: 0.5,
     minTargetRr: 0.8,
     minNetRr: 1.2,
     closePct: [100, 0, 0],
@@ -550,6 +563,51 @@ function collectTargets(params: {
   return deduped;
 }
 
+const SOURCE_RANK: Record<string, number> = {
+  HTF_SWING: 5,
+  EQUAL_LEVELS: 4,
+  SWING: 3,
+  RANGE_EDGE: 2,
+  PREMIUM_EXTREME: 2,
+  R_MULTIPLE_FALLBACK: 0,
+};
+
+function mergeLiquidityTargets(params: {
+  levels: LiquidityCandidate[];
+  side: 'LONG' | 'SHORT';
+  entry: number;
+  stop: number;
+  mergeRr: number;
+  minGrossRr: number;
+}): LiquidityCandidate[] {
+  const risk = Math.abs(params.entry - params.stop);
+  const eligible = params.levels
+    .map((level) => ({
+      ...level,
+      rr: risk > 0 ? grossR(params.side, params.entry, params.stop, level.price) : 0,
+    }))
+    .filter((level) => level.rr + 1e-12 >= params.minGrossRr)
+    .sort((a, b) => Math.abs(a.price - params.entry) - Math.abs(b.price - params.entry));
+  const merged: Array<LiquidityCandidate & { rr: number }> = [];
+  for (const level of eligible) {
+    const prev = merged[merged.length - 1];
+    const gapR = prev && risk > 0 ? Math.abs(level.price - prev.price) / risk : Infinity;
+    if (prev && gapR <= params.mergeRr + 1e-12) {
+      const farther = level;
+      const previousRef = prev.sourceRef;
+      const moreSignificant =
+        (SOURCE_RANK[farther.source] ?? 0) >= (SOURCE_RANK[prev.source] ?? 0) ? farther : prev;
+      prev.price = farther.price;
+      prev.source = moreSignificant.source;
+      prev.rr = farther.rr;
+      prev.sourceRef = `${farther.sourceRef} (merged ${previousRef})`;
+    } else {
+      merged.push({ ...level });
+    }
+  }
+  return merged.map(({ rr: _rr, ...level }) => level);
+}
+
 function grossR(
   side: 'LONG' | 'SHORT',
   entry: number,
@@ -728,6 +786,13 @@ export function buildTradePlan(
     });
   }
   if (zone.mitigated) reasons.push('POI_MITIGATED');
+  const sequenceFormal =
+    !!sequenceForSide &&
+    sequenceForSide.isComplete === true &&
+    !sequenceForSide.invalidated &&
+    !sequenceForSide.invalidationReasonZh &&
+    !zone.fallback;
+  if (!sequenceFormal) reasons.push('SEQUENCE_INCOMPLETE');
 
   const pricing: EntryPricing =
     resolved.entryPricing === 'CE_50' ? 'MID' : resolved.entryPricing;
@@ -810,7 +875,14 @@ export function buildTradePlan(
     symbol: input.symbol,
   });
 
-  const liquidity = collectTargets({ input, entry, atr });
+  const liquidity = mergeLiquidityTargets({
+    levels: collectTargets({ input, entry, atr }),
+    side: input.side,
+    entry,
+    stop,
+    mergeRr: resolved.targetMergeRr,
+    minGrossRr: resolved.minTp1GrossRr,
+  });
   const chosen = liquidity;
   const labels = ['TP1', 'TP2', 'TP3'] as const;
   const holdMs = resolved.maxBarsAfterFill * barMs;
