@@ -108,6 +108,28 @@ describe('SMC event sequence', () => {
     assert.ok((mss?.barIndex ?? 0) - (sweep?.barIndex ?? 0) <= 8);
   });
 
+  it('keeps the first close-back sweep and ignores a later pierce of the same high', () => {
+    const bars = baseBars(36);
+    bars[10] = candle(10, 120, 150, 118, 140);
+    bars[16] = candle(16, 148, 152, 145, 146);
+    bars[24] = candle(24, 147, 151, 144, 146);
+    const seq = detectBestEventSequence(bars, config);
+    const sweep = seq.steps.find((step) => step.key === 'LIQUIDITY_SWEEP');
+    assert.equal(sweep?.complete, true);
+    assert.equal(sweep?.barIndex, 16);
+  });
+
+  it('does not count a later wick after the level was already closed through', () => {
+    const bars = baseBars(36);
+    bars[10] = candle(10, 120, 150, 118, 140);
+    bars[16] = candle(16, 148, 156, 147, 155);
+    bars[24] = candle(24, 149, 154, 140, 142);
+    const seq = detectBestEventSequence(bars, config);
+    const sweep = seq.steps.find((step) => step.key === 'LIQUIDITY_SWEEP');
+    assert.notEqual(sweep?.barIndex, 24);
+    assert.notEqual(seq.sweepLevel, 150);
+  });
+
   it('invalidates a long sequence after a later candle breaks the sweep low', () => {
     const bars = orderedLong();
     const live = detectBestEventSequence(bars, config);

@@ -719,7 +719,7 @@ function fvgAtrMultiple(
   return (fvg.top - fvg.bottom) / atr14;
 }
 
-function impulseFromSequence(
+export function impulseFromSequence(
   sequence: SmcAnalysisResult['eventSequence'],
   candles: Kline[]
 ): DealingRangeImpulse | null {
@@ -728,16 +728,18 @@ function impulseFromSequence(
   if (sweepIndex == null) return null;
   const tail = candles.slice(sweepIndex);
   if (tail.length === 0) return null;
+  const wickHigh = Math.max(...tail.map((candle) => candle.high));
+  const wickLow = Math.min(...tail.map((candle) => candle.low));
   if (sequence.direction === 'LONG') {
     return {
-      low: sequence.sweepLevel,
-      high: Math.max(sequence.sweepLevel, ...tail.map((candle) => candle.high)),
+      low: Math.min(sequence.sweepLevel, wickLow),
+      high: wickHigh,
       direction: 'LONG',
     };
   }
   return {
-    high: sequence.sweepLevel,
-    low: Math.min(sequence.sweepLevel, ...tail.map((candle) => candle.low)),
+    high: Math.max(sequence.sweepLevel, wickHigh),
+    low: wickLow,
     direction: 'SHORT',
   };
 }

@@ -47,8 +47,11 @@ export interface SignalGatingConfig {
     /** Hard dust floor. Below this, relative rank and depth cannot rescue the symbol. */
     hardDustQuoteVolume24h: number;
     /**
-     * Rescue path for alt perps: volume may sit under `minQuoteVolume24h` when it is
-     * still at least this multiple of the cross-sectional 24h quote-volume median.
+     * Rescue multiple of the cross-sectional 24h quote-volume median.
+     * The binding rescue threshold is max(hardDustQuoteVolume24h, median × this).
+     * A multiple that lands under the dust floor does not admit thinner names;
+     * the dust floor is what binds. Pass when volume ≥ minQuoteVolume24h, or
+     * volume ≥ that rescue threshold.
      */
     minMedianMultiple: number;
     /** Bid+ask notional within ±1% of mid. When the book is present, this can rescue a name above the dust floor. */

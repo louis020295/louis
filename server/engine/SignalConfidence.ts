@@ -9,12 +9,13 @@
  *   long passes when zone is DISCOUNT, or IN_OTE and oteDirection is not BEAR
  *   short passes when zone is PREMIUM, or IN_OTE and oteDirection is not BULL
  *
- * Liquidity gate (d), first failure wins
+ * Liquidity gate (d). The standard absolute floor stays minQuoteVolume24h ($3M, configurable).
  *   fail if spread% > maxSpreadPercent (missing spread does not fail)
- *   fail if quoteVolume24h < hardDustQuoteVolume24h
  *   pass if quoteVolume24h >= minQuoteVolume24h
- *   pass if median > 0 and quoteVolume24h >= median × minMedianMultiple
+ *   pass if median > 0 and quoteVolume24h >= max(hardDust, median × minMedianMultiple)
+ *     A 0.35× median under the dust floor does not admit thinner names; dust binds.
  *   pass if depth within ±1% >= minDepthUsdWithin1Pct and volume >= hard dust
+ *   otherwise fail. Volume under the dust floor cannot be rescued.
  *
  * OI versus price (same windows as DerivativesStructureEngine)
  *   oiChange% = (oiEnd − oiStart) / oiStart × 100
@@ -46,7 +47,8 @@
  *   other extreme reversals → incompleteReversalPenalty
  *   a penalty soft-vetoes FORMAL only when confidence after the penalty < softVetoBelow
  *
- * Side confidence = clamp(0, 100, round(sum of that side's components))
+ * Side confidence = clamp(0, 100, round(raw / (100 − unavailable max) × 100))
+ * Formal and WATCH thresholds compare that same rounded integer.
  * Headline radar score adds smcQuality and then applies scoreCaps so WAIT / WATCH
  * cannot outrank a formal candidate without an explicit cap reason.
  */
@@ -54,6 +56,7 @@
 import type {
   CvdDivergenceType,
   Kline,
+  MarketRadarCategory,
   PremiumDiscountRange,
   SignalDecision,
   SignalScoreComponent,
@@ -172,13 +175,33 @@ function component(
   };
 }
 
+/** Rounded 0–100 score. Thresholds and the displayed confidence both use this integer. */
+export function scaleSignalConfidence(rawPoints: number, unavailableMax: number): number {
+  const denom = Math.max(1, 100 - Math.max(0, unavailableMax));
+  return clampScore((rawPoints / denom) * 100);
+}
+
 function confidenceFromComponents(rows: SignalScoreComponent[]): number {
   const raw = rows.reduce((sum, row) => sum + row.points, 0);
   const dropped = rows
     .filter((row) => row.unavailable)
     .reduce((sum, row) => sum + Math.max(0, row.maxPoints), 0);
-  const denom = Math.max(1, 100 - dropped);
-  return clampScore((raw / denom) * 100);
+  return scaleSignalConfidence(raw, dropped);
+}
+
+/**
+ * Radar labels follow the decision side for formal, WATCH, and WAIT.
+ * HIGH RISK and an existing 高風險 bucket stay put.
+ */
+export function radarCategoryForDecision(
+  current: MarketRadarCategory,
+  side: 'LONG' | 'SHORT' | 'NONE' | null | undefined,
+  actionState: string
+): MarketRadarCategory {
+  if (actionState === 'HIGH RISK' || current === '高風險') return current;
+  if (side === 'LONG') return '雷達多頭觀察';
+  if (side === 'SHORT') return '雷達空頭觀察';
+  return current;
 }
 
 export function evaluateTradableLiquidity(input: LiquidityInput): LiquidityVerdict {
@@ -196,13 +219,14 @@ export function evaluateTradableLiquidity(input: LiquidityInput): LiquidityVerdi
       reasonZh: `盤口價差 ${spread.toFixed(3)}% 寬於 ${liq.maxSpreadPercent}% ，未達可交易流動性`,
     };
   }
-  if (volume < liq.hardDustQuoteVolume24h) {
-    return {
-      passed: false,
-      path: 'DUST',
-      reasonZh: `24h 成交額 ${formatUsd(volume)} 低於硬性灰塵門檻 ${dustLabel}，深度與相對排名都不能補過`,
-    };
-  }
+  // Absolute floor stays the configured minQuoteVolume24h (standard $3M).
+  // The relative rescue is max(dust, k × median) and only exists when a median
+  // is known. A 0.35× median under the dust floor cannot admit thinner names.
+  const median = input.medianQuoteVolume24h;
+  const rescueFloor =
+    median != null && Number.isFinite(median) && median > 0
+      ? Math.max(liq.hardDustQuoteVolume24h, median * liq.minMedianMultiple)
+      : null;
   if (volume >= liq.minQuoteVolume24h) {
     return {
       passed: true,
@@ -210,29 +234,33 @@ export function evaluateTradableLiquidity(input: LiquidityInput): LiquidityVerdi
       reasonZh: `24h 成交額 ${formatUsd(volume)} 達到絕對可交易門檻 ${absLabel}`,
     };
   }
-  const median = input.medianQuoteVolume24h;
-  if (median != null && Number.isFinite(median) && median > 0) {
-    const relativeFloor = median * liq.minMedianMultiple;
-    if (volume >= relativeFloor) {
-      return {
-        passed: true,
-        path: 'RELATIVE_TO_MEDIAN',
-        reasonZh: `24h 成交額 ${formatUsd(volume)} 低於絕對門檻 ${absLabel}，但仍達全市場中位數 ${formatUsd(median)} 的 ${liq.minMedianMultiple} 倍，以相對流動性放行`,
-      };
-    }
+  if (rescueFloor != null && volume >= rescueFloor) {
+    return {
+      passed: true,
+      path: 'RELATIVE_TO_MEDIAN',
+      reasonZh: `24h 成交額 ${formatUsd(volume)} 低於絕對門檻 ${absLabel}，但達到救援門檻 ${formatUsd(rescueFloor)}（max(灰塵 ${dustLabel}, 中位數 × ${liq.minMedianMultiple})）`,
+    };
   }
   const depth = input.depthUsdWithin1Pct;
-  if (depth != null && Number.isFinite(depth) && depth >= liq.minDepthUsdWithin1Pct) {
+  if (
+    volume >= liq.hardDustQuoteVolume24h &&
+    depth != null &&
+    Number.isFinite(depth) &&
+    depth >= liq.minDepthUsdWithin1Pct
+  ) {
     return {
       passed: true,
       path: 'DEPTH',
-      reasonZh: `24h 成交額 ${formatUsd(volume)} 未達絕對門檻，但 ±1% 盤口深度 ${formatUsd(depth)} 達到 ${formatUsd(liq.minDepthUsdWithin1Pct)}`,
+      reasonZh: `24h 成交額 ${formatUsd(volume)} 未達絕對門檻 ${absLabel}，但 ±1% 盤口深度 ${formatUsd(depth)} 達到 ${formatUsd(liq.minDepthUsdWithin1Pct)}`,
     };
   }
   return {
     passed: false,
-    path: 'BELOW_FLOOR',
-    reasonZh: `24h 成交額 ${formatUsd(volume)} 同時低於絕對門檻 ${absLabel} 與相對中位數門檻，且沒有足夠的 ±1% 深度`,
+    path: volume < liq.hardDustQuoteVolume24h ? 'DUST' : 'BELOW_FLOOR',
+    reasonZh:
+      volume < liq.hardDustQuoteVolume24h
+        ? `24h 成交額 ${formatUsd(volume)} 低於硬性灰塵門檻 ${dustLabel}，深度與相對排名都不能補過`
+        : `24h 成交額 ${formatUsd(volume)} 低於絕對門檻 ${absLabel}，也低於救援門檻 ${rescueFloor == null ? '（沒有全市場中位數）' : formatUsd(rescueFloor)}，且沒有足夠的 ±1% 深度`,
   };
 }
 
@@ -1044,12 +1072,12 @@ export function resolveSignalDecision(input: ResolveSignalInput): SignalDecision
     waitReasons.push(
       ...winner.requiredPassed.filter((gate) => !gate.passed).map((gate) => gate.reasonZh)
     );
-    const blockerCount = new Set(missingGates).size;
+    // Compare the same rounded integer that is returned as confidence.
+    const requiredMisses = winner.requiredFailed.length;
     const watch =
       winner.confidence >= config.watchMinConfidence &&
-      blockerCount > 0 &&
-      blockerCount <= config.watchMaxMissingGates &&
-      (winner.structureEvidence || belowFormal || Boolean(winner.softVeto));
+      requiredMisses <= config.watchMaxMissingGates &&
+      (requiredMisses > 0 || belowFormal || Boolean(winner.softVeto));
     actionState = watch ? 'WATCH' : 'WAIT';
   }
 

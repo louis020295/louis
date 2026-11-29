@@ -10,6 +10,7 @@ import {
 } from '../server/adapters/ExchangeAdapter.ts';
 import { RadarDatabase } from '../server/db/RadarDatabase.ts';
 import { runMarketScan } from '../server/engine/MarketScanner.ts';
+import { SMC_CLOSED_BAR_RETENTION } from '../server/engine/PremiumDiscount.ts';
 import { SMC_RULE_VERSION } from '../server/engine/SmcRuleEngine.ts';
 import {
   extractPriorConfirmedBaselineWindow,
@@ -420,7 +421,7 @@ describe('Phase 9: Persistent Warm Cache Snapshot, Incremental Kline Prewarm & N
     const adapter = new Phase9MockAdapter();
     adapter.tickerCount = 4;
     adapter.anchorMs = anchorInsideFirst5mMs;
-    adapter.includeUnclosedBar = true; // Return 60 closed + 1 unclosed bar
+    adapter.includeUnclosedBar = true; // One trailing unclosed bar on top of the closed window
 
     const db = new RadarDatabase(dbPath);
     const scanner = new SmcBatchScanService({
@@ -433,7 +434,7 @@ describe('Phase 9: Persistent Warm Cache Snapshot, Incremental Kline Prewarm & N
       },
     });
 
-    // Initial fetch populates 60 confirmed bars (filtering out the unclosed bar)
+    // Initial fetch keeps the dealing-range window and drops the unclosed bar
     await scanner.priorityRefreshSymbol({
       symbol: 'BTCUSDT',
       exchange: 'binance_usdm',
@@ -451,8 +452,8 @@ describe('Phase 9: Persistent Warm Cache Snapshot, Incremental Kline Prewarm & N
     assert.ok(cached5mInitial);
     assert.equal(
       cached5mInitial.klines.length,
-      60,
-      'Must retain at most 60 confirmed klines'
+      SMC_CLOSED_BAR_RETENTION,
+      'Must retain the dealing-range window of closed klines'
     );
     assert.equal(
       cached5mInitial.klines.every((k) => k.isClosed),
@@ -513,7 +514,7 @@ describe('Phase 9: Persistent Warm Cache Snapshot, Incremental Kline Prewarm & N
       '15m cache must remain fresh until the 15m bar closes'
     );
 
-    // Boundary 3: Expire 5m TTL and trigger refresh => must use incremental limit=20 and retain 60 closed bars
+    // Boundary 3: Expire 5m TTL and trigger refresh => incremental limit stays 20, window stays retained
     db.saveSmcCandlesCache({
       ...cached5mInitial,
       expiresAt: new Date(Date.now() - 10_000).toISOString(),
@@ -535,7 +536,7 @@ describe('Phase 9: Persistent Warm Cache Snapshot, Incremental Kline Prewarm & N
     );
     const merged5m = db.getSmcCandlesCache('binance_usdm', 'BTCUSDT', '5m');
     assert.ok(merged5m);
-    assert.equal(merged5m.klines.length, 60);
+    assert.equal(merged5m.klines.length, SMC_CLOSED_BAR_RETENTION);
     assert.equal(merged5m.klines.every((k) => k.isClosed), true);
 
     // Boundary 4: OI TTL (oiExpiresAt) and Funding TTL (nextFundingTime)

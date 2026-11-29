@@ -57,6 +57,7 @@ import { resolveSignalGatingConfig } from './SignalGatingConfig.ts';
 import {
   ensureBlockedReasonsVisible,
   evaluateTradableLiquidity,
+  radarCategoryForDecision,
   smcQualityPoints,
 } from './SignalConfidence.ts';
 
@@ -566,6 +567,24 @@ export function runMarketScan(
           marketRadarCategory = '雷達空頭觀察';
           marketRadarShortCount++;
         }
+      }
+
+      const decisionSide =
+        cachedSmc.signalDecision?.side ?? cachedSmc.smcAnalysis?.signalDecision?.side;
+      const alignedCategory = radarCategoryForDecision(
+        marketRadarCategory,
+        decisionSide,
+        smcActionState
+      );
+      if (alignedCategory !== marketRadarCategory) {
+        if (marketRadarCategory === '雷達多頭觀察') {
+          marketRadarLongCount = Math.max(0, marketRadarLongCount - 1);
+        } else if (marketRadarCategory === '雷達空頭觀察') {
+          marketRadarShortCount = Math.max(0, marketRadarShortCount - 1);
+        }
+        marketRadarCategory = alignedCategory;
+        if (marketRadarCategory === '雷達多頭觀察') marketRadarLongCount++;
+        else if (marketRadarCategory === '雷達空頭觀察') marketRadarShortCount++;
       }
 
       if (smcActionState === 'WAIT') {

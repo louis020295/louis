@@ -7,7 +7,9 @@ import type {
 } from '../src/types/market.ts';
 import {
   evaluateTradableLiquidity,
+  radarCategoryForDecision,
   resolveSignalDecision,
+  scaleSignalConfidence,
   type ResolveSignalInput,
   type SideStructureFlags,
 } from '../server/engine/SignalConfidence.ts';
@@ -212,6 +214,25 @@ describe('signal gating required gates', () => {
     });
     assert.equal(relative.passed, true);
     assert.equal(relative.path, 'RELATIVE_TO_MEDIAN');
+    assert.equal(config.liquidity.minQuoteVolume24h, 3_000_000);
+
+    const belowDustButAboveNaiveMultiple = evaluateTradableLiquidity({
+      quoteVolume24h: 900_000,
+      spreadPercent: 0.02,
+      medianQuoteVolume24h: 2_250_000,
+      config,
+    });
+    assert.equal(belowDustButAboveNaiveMultiple.passed, false);
+    assert.equal(belowDustButAboveNaiveMultiple.path, 'DUST');
+
+    const rescuedByDustFloor = evaluateTradableLiquidity({
+      quoteVolume24h: 1_500_000,
+      spreadPercent: 0.02,
+      medianQuoteVolume24h: 2_250_000,
+      config,
+    });
+    assert.equal(rescuedByDustFloor.passed, true);
+    assert.equal(rescuedByDustFloor.path, 'RELATIVE_TO_MEDIAN');
 
     const blocked = resolveSignalDecision(
       baseInput({ quoteVolume24h: 800_000, medianQuoteVolume24h: 10_000_000 })
@@ -410,6 +431,61 @@ describe('live-scan gating corrections', () => {
       })
     );
     assert.equal(empty.actionState, 'WAIT');
+  });
+
+  it('uses the rounded confidence for the WATCH threshold', () => {
+    assert.equal(scaleSignalConfidence(34, 14), 40);
+    assert.ok((34 / 86) * 100 < 40);
+
+    const config = structuredClone(resolveSignalGatingConfig({ preset: 'standard' }));
+    config.weights = {
+      ...config.weights,
+      htfAgreement: 34,
+      sequenceComplete: 0,
+      sequenceLighter: 0,
+      sequencePartial: 0,
+      locationOte: 0,
+      locationZone: 0,
+      locationWrong: 0,
+      liquidityPass: 0,
+      liquidityFail: 0,
+      displacement: 0,
+      sweep: 0,
+      cvdSupport: 0,
+      cvdOppose: 0,
+      fundingHealthy: 0,
+      fundingCrowded: 0,
+    };
+    config.momentum.continuationPenalty = 0;
+    config.momentum.reversalBonus = 0;
+    config.momentum.incompleteReversalPenalty = 0;
+    config.conflict.minMeaningfulScore = 100;
+
+    const decision = resolveSignalDecision(
+      baseInput({
+        config,
+        eventSequence: sequence('LONG', false),
+        longFlags: noneFlags,
+        shortFlags: noneFlags,
+        cvdDivergence: 'NONE',
+        fundingRate: null,
+        priceChangePercent24h: 0,
+        openInterestPresent: true,
+      })
+    );
+    assert.equal(decision.confidence, 40);
+    assert.equal(decision.actionState, 'WATCH');
+    assert.equal(
+      decision.missingGates.filter((gate) => gate === 'EVENT_SEQUENCE_OR_LIGHTER_PATH').length,
+      1
+    );
+  });
+
+  it('labels WATCH and WAIT with the decision side', () => {
+    assert.equal(radarCategoryForDecision('雷達多頭觀察', 'SHORT', 'WATCH'), '雷達空頭觀察');
+    assert.equal(radarCategoryForDecision('雷達空頭觀察', 'LONG', 'WAIT'), '雷達多頭觀察');
+    assert.equal(radarCategoryForDecision('高風險', 'LONG', 'WAIT'), '高風險');
+    assert.equal(radarCategoryForDecision('雷達多頭觀察', 'SHORT', 'HIGH RISK'), '雷達多頭觀察');
   });
 
   it('scores the sweep that belongs to the sequence, not the latest opposite sweep', () => {

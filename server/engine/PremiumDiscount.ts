@@ -14,6 +14,16 @@ const OTE_SWEET = 0.705;
 /** Default closed-bar window. 59 bars missed ZEC's 676–761 range; 69 bars contained it. */
 export const DEFAULT_DEALING_RANGE_LOOKBACK = 120;
 
+/** Extra bars so a swing at the edge of the lookback can still confirm. */
+export const DEALING_RANGE_CONFIRMATION_PAD = 2;
+
+/**
+ * Closed bars the live cache and cold fetch must keep.
+ * 120 lookback + confirmation, otherwise the picker is silently cut to 60.
+ */
+export const SMC_CLOSED_BAR_RETENTION =
+  DEFAULT_DEALING_RANGE_LOOKBACK + DEALING_RANGE_CONFIRMATION_PAD;
+
 /**
  * A tiny retrace is ignored when its span is below this fraction of the largest
  * price-bracketing swing pair in the lookback. Keeps the impulse (BTW 0.936→1.199)
@@ -60,10 +70,11 @@ function bracketsPrice(low: number, high: number, price: number): boolean {
 }
 
 /**
- * Dominant dealing range inside the lookback.
- * Among swing pairs that still contain price, drop micro retraces and keep the
- * most recent pair whose span is at least 55% of the largest bracket.
- * An explicit sequence impulse wins when it is one of those dominant brackets.
+ * Dealing range inside the lookback.
+ * Drop micro retraces (span under 55% of the widest bracket that still contains
+ * price). Among the remaining valid ranges, pick the most recent one, not the widest.
+ * An explicit sequence impulse is used when it is one of those valid brackets;
+ * its high and low must already be the leg's wick extremes.
  */
 function selectDominantBracket(
   swingHighs: SwingPoint[],
@@ -109,7 +120,7 @@ function selectDominantBracket(
   if (pairs.length === 0) return null;
   const maxSpan = Math.max(...pairs.map((pair) => pair.span));
   const significant = pairs.filter((pair) => pair.span + 1e-12 >= maxSpan * DOMINANT_SPAN_FRACTION);
-  significant.sort((a, b) => b.span - a.span || b.later - a.later);
+  significant.sort((a, b) => b.later - a.later || b.span - a.span);
   const chosen = significant[0];
   return {
     highPrice: chosen.high.price,

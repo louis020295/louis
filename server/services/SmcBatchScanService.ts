@@ -14,6 +14,8 @@ import {
   evaluateSmcStructure,
   SMC_RULE_VERSION,
 } from '../engine/SmcRuleEngine.ts';
+import { SMC_CLOSED_BAR_RETENTION } from '../engine/PremiumDiscount.ts';
+import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import { fetchClosedCandleSeries } from '../market/ClosedCandleSeries.ts';
 import {
   evaluateHistoricalVolumeAnomaly,
@@ -2552,7 +2554,7 @@ export class SmcBatchScanService {
           ? cached.klines.filter((k) => k.isClosed)
           : [];
       const canUseIncrementalFetch = priorConfirmedKlines.length >= 45;
-      const targetBars = 99;
+      const targetBars = SMC_CLOSED_BAR_RETENTION;
       const fetchLimit = canUseIncrementalFetch ? 20 : targetBars;
 
       const slotWaitMs = await this.acquireHttpSlot(exchange);
@@ -2581,7 +2583,7 @@ export class SmcBatchScanService {
 
       // Merge prior confirmed klines with newly fetched confirmed klines by openTime when incremental append is active
       const closedFetched = res.klines.filter((k) => k.isClosed);
-      let mergedKlines = closedFetched.slice(-60);
+      let mergedKlines = closedFetched.slice(-SMC_CLOSED_BAR_RETENTION);
       if (priorConfirmedKlines.length > 0 && closedFetched.length > 0) {
         const byOpenTime = new Map<number, Kline>();
         for (const k of priorConfirmedKlines) {
@@ -2594,7 +2596,7 @@ export class SmcBatchScanService {
         }
         mergedKlines = Array.from(byOpenTime.values())
           .sort((a, b) => a.openTime - b.openTime)
-          .slice(-60);
+          .slice(-SMC_CLOSED_BAR_RETENTION);
       }
 
       const ttlMs =
@@ -3174,6 +3176,12 @@ export class SmcBatchScanService {
           smcAnalysis.gateEvaluation.lastBlockingGate = 'POST_EVAL_DOWNGRADE';
         }
       }
+
+      marketRadarCategory = radarCategoryForDecision(
+        marketRadarCategory,
+        smcAnalysis.signalDecision?.side,
+        smcAnalysis.actionState
+      );
 
       const smcCalculationLatencyMs = Math.max(0, Date.now() - smcCalcStartMs);
       const dbWriteStartMs = Date.now();

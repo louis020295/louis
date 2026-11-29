@@ -13,6 +13,7 @@ import {
   evaluateSmcStructure,
   SMC_RULE_VERSION,
 } from '../engine/SmcRuleEngine.ts';
+import { radarCategoryForDecision } from '../engine/SignalConfidence.ts';
 import {
   evaluateHistoricalVolumeAnomaly,
   extractPriorConfirmedBaselineWindow,
@@ -1369,6 +1370,11 @@ export class PaperShadowMonitor {
             }
             smcAnalysis.missingGates = downgradeGates;
           }
+          radarCat = radarCategoryForDecision(
+            radarCat,
+            smcAnalysis.signalDecision?.side,
+            smcAnalysis.actionState
+          );
           const isCandidateSig =
             smcAnalysis.actionState === 'LONG CANDIDATE' ||
             smcAnalysis.actionState === 'SHORT CANDIDATE' ||

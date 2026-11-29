@@ -194,13 +194,24 @@ function detectDirectionalSequence(
   let best: Attempt | null = null;
 
   for (const pool of pools) {
+    let levelAlreadyTraded = false;
     for (let i = pool.formedAtIndex + 1; i < confirmed.length; i++) {
       const candle = confirmed[i];
-      const pierced =
+      const tradedThrough =
         direction === 'LONG'
-          ? candle.low < pool.price - minPen && Math.min(candle.open, candle.close) >= pool.price
-          : candle.high > pool.price + minPen && Math.max(candle.open, candle.close) <= pool.price;
-      if (!pierced) continue;
+          ? candle.low < pool.price - minPen
+          : candle.high > pool.price + minPen;
+      if (!tradedThrough) continue;
+      const closedBackInside =
+        direction === 'LONG'
+          ? Math.min(candle.open, candle.close) >= pool.price
+          : Math.max(candle.open, candle.close) <= pool.price;
+      // A later pierce of a level that was already traded through is stale.
+      if (levelAlreadyTraded || !closedBackInside) {
+        levelAlreadyTraded = true;
+        continue;
+      }
+      levelAlreadyTraded = true;
 
       const sweepIndex = i;
       const windowEnd = sweepIndex + windowBars;

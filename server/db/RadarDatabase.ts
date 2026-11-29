@@ -142,6 +142,7 @@ import {
   EvaluatedGateDiagnosticItemInput,
   validateScopedFunnelConsistency,
 } from '../engine/SmcRuleEngine.ts';
+import { SMC_CLOSED_BAR_RETENTION } from '../engine/PremiumDiscount.ts';
 import {
   enforceProvenanceIntegrity,
   isTestFixtureSourceName,
@@ -10564,7 +10565,7 @@ export class RadarDatabase {
       return;
     }
 
-    const confirmedKlines = record.klines.filter((k) => k.isClosed).slice(-60);
+    const confirmedKlines = record.klines.filter((k) => k.isClosed).slice(-SMC_CLOSED_BAR_RETENTION);
     const latestClosed =
       confirmedKlines.length > 0
         ? confirmedKlines[confirmedKlines.length - 1]
@@ -10764,7 +10765,7 @@ export class RadarDatabase {
       }
       return null;
     }
-    const klines = rawKlines.filter((k) => k.isClosed).slice(-60);
+    const klines = rawKlines.filter((k) => k.isClosed).slice(-SMC_CLOSED_BAR_RETENTION);
     const latestClosed =
       klines.length > 0 ? klines[klines.length - 1] : null;
 
@@ -10896,7 +10897,7 @@ export class RadarDatabase {
   public getBulkCachedClosedKlinesMap(
     exchange: ExchangeId,
     timeframes: Timeframe[] = ['15m', '1h'],
-    maxBars = 60
+    maxBars = SMC_CLOSED_BAR_RETENTION
   ): Map<string, Partial<Record<Timeframe, Kline[]>>> {
     const result = new Map<string, Partial<Record<Timeframe, Kline[]>>>();
     if (timeframes.length === 0) return result;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { computePremiumDiscount } from '../server/engine/PremiumDiscount.ts';
+import { impulseFromSequence } from '../server/engine/SmcRuleEngine.ts';
 import type { Kline } from '../src/types/market.ts';
 
 function candle(index: number, open: number, high: number, low: number, close: number): Kline {
@@ -116,9 +117,27 @@ describe('premium / discount / OTE', () => {
       swingConfirmationBars: 2,
     });
     assert.equal(zone.zone, 'PREMIUM');
-    assert.ok((zone.rangeLow ?? 0) < 1);
-    assert.ok((zone.rangeHigh ?? 0) > 1.15);
+    assert.ok(Math.abs((zone.rangeLow ?? 0) - 0.936) < 1e-6);
+    assert.ok((zone.rangeHigh ?? 0) >= 1.14);
+    assert.ok((zone.rangeLow ?? 2) < 1.06);
     assert.ok((zone.pricePositionPct ?? 0) > 50);
+  });
+
+  it('picks the most recent wide-enough range, not the widest older one', () => {
+    const bars: Kline[] = [];
+    for (let i = 0; i < 36; i++) bars.push(candle(i, 140, 142, 138, 140));
+    bars[6] = candle(6, 120, 125, 100, 118);
+    bars[12] = candle(12, 180, 200, 170, 175);
+    bars[20] = candle(20, 130, 135, 110, 128);
+    bars[28] = candle(28, 165, 180, 155, 170);
+    const zone = computePremiumDiscount({
+      candles: bars,
+      price: 140,
+      swingConfirmationBars: 2,
+    });
+    assert.equal(zone.rangeHigh, 180);
+    assert.notEqual(zone.rangeHigh, 200);
+    assert.ok((zone.rangeLow ?? 0) <= 110);
   });
 
   it('reads a short on the down-leg as discount, not a tiny bounce premium', () => {
@@ -157,5 +176,52 @@ describe('premium / discount / OTE', () => {
     assert.equal(longWindow.zone, 'PREMIUM');
     assert.ok(Math.abs((longWindow.rangeLow ?? 0) - 676.64) < 1e-6);
     assert.ok(Math.abs((longWindow.rangeHigh ?? 0) - 761.49) < 1e-6);
+  });
+
+  it('sets a short dealing-range high from the leg wick, not the swept pool', () => {
+    const candles = [
+      candle(0, 0.0312, 0.03201, 0.0304, 0.0315),
+      candle(1, 0.0314, 0.0316, 0.029946, 0.0306),
+      candle(2, 0.0306, 0.031, 0.0302, 0.0307),
+      candle(3, 0.0307, 0.0311, 0.0303, 0.0308),
+      candle(4, 0.0308, 0.031, 0.0304, 0.0307),
+      candle(5, 0.0307, 0.0309, 0.0305, 0.0308),
+    ];
+    const impulse = impulseFromSequence(
+      {
+        direction: 'SHORT',
+        isComplete: false,
+        windowBars: 12,
+        completedStepCount: 1,
+        informational: true,
+        sweepLevel: 0.0318,
+        invalidated: false,
+        invalidationReasonZh: null,
+        steps: [
+          {
+            key: 'LIQUIDITY_SWEEP',
+            complete: true,
+            barIndex: 0,
+            timestamp: candles[0].openTime,
+            detail: 'sweep',
+          },
+          { key: 'MSS_CHOCH', complete: false, barIndex: null, timestamp: null, detail: '' },
+          { key: 'DISPLACEMENT', complete: false, barIndex: null, timestamp: null, detail: '' },
+          { key: 'FVG_OR_OB', complete: false, barIndex: null, timestamp: null, detail: '' },
+        ],
+      },
+      candles
+    );
+    assert.ok(impulse);
+    assert.equal(impulse?.high, 0.03201);
+    assert.equal(impulse?.low, 0.029946);
+    const priced = computePremiumDiscount({
+      candles,
+      price: 0.030893,
+      impulse: impulse ?? undefined,
+      swingConfirmationBars: 2,
+    });
+    assert.equal(priced.zone, 'DISCOUNT');
+    assert.ok(Math.abs((priced.pricePositionPct ?? 0) - 45.9) < 0.2);
   });
 });
