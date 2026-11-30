@@ -45,7 +45,6 @@ import {
   runMarketScan,
 } from './server/engine/MarketScanner.ts';
 import {
-  computeEntryZoneAnalysis,
   evaluateSmcStructure,
   normalizeSmcRuleProfile,
 } from './server/engine/SmcRuleEngine.ts';
@@ -2215,25 +2214,15 @@ export async function createApp(options: CreateAppOptions = {}) {
         evaluatedAt,
       });
 
+      // List and detail share the plan stored on the scan. VWAP / PDH / PDL stay
+      // display annotations from keyLevelsSession and are not fed back into the plan.
+      const entryZoneAnalysis = smcAnalysis.entryZoneAnalysis ?? null;
       const entryZoneDir: 'LONG' | 'SHORT' | 'NEUTRAL' =
-        candidate.intendedDirection && candidate.intendedDirection !== 'NEUTRAL'
-          ? candidate.intendedDirection
-          : smcAnalysis.intendedDirection &&
-              smcAnalysis.intendedDirection !== 'NEUTRAL'
+        entryZoneAnalysis?.direction && entryZoneAnalysis.direction !== 'NEUTRAL'
+          ? entryZoneAnalysis.direction
+          : smcAnalysis.intendedDirection && smcAnalysis.intendedDirection !== 'NEUTRAL'
             ? smcAnalysis.intendedDirection
-            : smcAnalysis.earlyInflection?.direction ?? 'NEUTRAL';
-
-      const entryZoneAnalysis = computeEntryZoneAnalysis({
-        direction: entryZoneDir,
-        currentPrice: candidate.lastPrice,
-        atr14: smcAnalysis.atr14,
-        fvg: smcAnalysis.fvg,
-        orderBlock: smcAnalysis.orderBlock,
-        liquiditySweep: smcAnalysis.liquiditySweep,
-        intradayVwap: keyLevelsSession.vwap,
-        pdh: keyLevelsSession.pdh,
-        pdl: keyLevelsSession.pdl,
-      });
+            : 'NEUTRAL';
 
       const tradeHorizon = classifyTradeHorizon({
         smcActionState: smcAnalysis.actionState,
@@ -2253,7 +2242,6 @@ export async function createApp(options: CreateAppOptions = {}) {
             : null,
       });
 
-      smcAnalysis.entryZoneAnalysis = entryZoneAnalysis;
       smcAnalysis.tradeHorizon = tradeHorizon;
       candidate.entryZoneSummary = entryZoneAnalysis;
       candidate.tradeHorizon = tradeHorizon;

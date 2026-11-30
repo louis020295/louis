@@ -48,9 +48,10 @@ import {
   type SmcStructurePresetName,
 } from './SmcStructureConfig.ts';
 import { resolveSignalDecision } from './SignalConfidence.ts';
-import type { CvdDivergenceType, SignalDecision } from '../../src/types/market.ts';
+import type { CvdDivergenceType, SignalDecision, TradePlan } from '../../src/types/market.ts';
+import { buildTradePlan, deriveEntryZoneFromPlan } from './TradePlan.ts';
 
-export const SMC_RULE_VERSION = 'v1.1.0-smc-ict-closed-bars-122';
+export const SMC_RULE_VERSION = 'v1.2.0-smc-trade-plan-122';
 
 /** Provenance gaps that must not by themselves block WAIT / formal SMC candidates. */
 export const OPTIONAL_PROVENANCE_GAPS = new Set([
@@ -687,25 +688,20 @@ function detectEarlyInflection(
   };
 }
 
-function describeEntryZone(zone: EntryZoneAnalysis | null): { valid: boolean; reasonZh: string } {
-  if (
-    !zone ||
-    zone.stopLossPrice == null ||
-    zone.targetPrice == null ||
-    !Number.isFinite(zone.stopLossPrice) ||
-    !Number.isFinite(zone.targetPrice)
-  ) {
-    return { valid: false, reasonZh: '沒有算出止損與止盈，不能當正式候選' };
+function describeTradePlan(plan: TradePlan | null): { valid: boolean; reasonZh: string } {
+  if (!plan || plan.status === 'NO_SETUP' || plan.entry.price <= 0) {
+    const reasons = plan?.rejectReasons?.join(', ') || 'NO_SETUP';
+    return { valid: false, reasonZh: `沒有可執行的交易計畫（${reasons}）` };
   }
-  if (zone.status !== 'NEAR_POI' && zone.status !== 'NEAR_PULLBACK_ZONE') {
+  if (plan.status !== 'VALID') {
     return {
       valid: false,
-      reasonZh: `進場區間 ${zone.status}，正式候選需要靠近 POI，而且止損止盈都要算得出來`,
+      reasonZh: `交易計畫未通過：${plan.rejectReasons.join(', ')}。止損 ${plan.stop.price}，TP1 ${plan.targets[0]?.price ?? '—'}，淨 R:R ${plan.rr.netTp1}`,
     };
   }
   return {
     valid: true,
-    reasonZh: `${zone.headlineZh}；止損 ${zone.stopLossPrice}、止盈 ${zone.targetPrice}`,
+    reasonZh: `限價 ${plan.entry.price}，止損 ${plan.stop.price}（風險 ${plan.stop.riskPct}%），TP1 ${plan.targets[0]?.price}，淨 R:R 1:${plan.rr.netTp1}`,
   };
 }
 
@@ -1766,19 +1762,6 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
   const priceForRange = lastConfirmed && lastConfirmed.close > 0 ? lastConfirmed.close : 0;
   const eventSequence = detectBestEventSequence(confirmedKlines, structureConfig);
   const impulse = impulseFromSequence(eventSequence, confirmedKlines);
-  const zoneFor = (direction: 'LONG' | 'SHORT') =>
-    lastConfirmed && lastConfirmed.close > 0
-      ? computeEntryZoneAnalysis({
-          direction,
-          currentPrice: lastConfirmed.close,
-          atr14,
-          fvg,
-          orderBlock,
-          liquiditySweep,
-        })
-      : null;
-  const longEntryZone = zoneFor('LONG');
-  const shortEntryZone = zoneFor('SHORT');
 
   const premiumDiscountByTimeframe: SmcAnalysisResult['premiumDiscountByTimeframe'] = {};
   for (const tf of ['5m', '15m', '1h', '4h'] as Timeframe[]) {
@@ -1804,6 +1787,34 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
       lookbackBars: DEFAULT_DEALING_RANGE_LOOKBACK,
       impulse,
     });
+
+  const closed1h = selectClosedCandles(klinesByTimeframe['1h'] ?? []);
+  const closed4h = selectClosedCandles(klinesByTimeframe['4h'] ?? []);
+  const planFor = (side: 'LONG' | 'SHORT'): TradePlan | null => {
+    if (!lastConfirmed || !(lastConfirmed.close > 0) || !(atr14 != null && atr14 > 0)) return null;
+    return buildTradePlan(
+      {
+        symbol,
+        timeframe: primaryTimeframe,
+        side,
+        confirmedKlines,
+        htfKlines: { '1h': closed1h, '4h': closed4h },
+        eventSequence,
+        fvg,
+        orderBlock,
+        premiumDiscount,
+        atr14,
+        fundingRate: input.fundingRate ?? null,
+        createdAtBarCloseMs: lastConfirmed.closeTime,
+        swingConfirmationBars: structureConfig.swingConfirmationBars,
+      },
+      { preset: structureConfig.preset }
+    );
+  };
+  const longPlan = planFor('LONG');
+  const shortPlan = planFor('SHORT');
+  const longEntryZone = deriveEntryZoneFromPlan(longPlan, priceForRange);
+  const shortEntryZone = deriveEntryZoneFromPlan(shortPlan, priceForRange);
 
   let resolvedNearMiss = nearMissStatus;
   let resolvedDirection = intendedDirection;
@@ -1851,8 +1862,8 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
       fvgAtrMultipleShort: fvgAtrMultiple('BEAR', fvg, atr14),
       distanceToPoiAtrLong: longEntryZone?.distanceToZoneAtr ?? null,
       distanceToPoiAtrShort: shortEntryZone?.distanceToZoneAtr ?? null,
-      entryZoneLong: describeEntryZone(longEntryZone),
-      entryZoneShort: describeEntryZone(shortEntryZone),
+      tradePlanLong: describeTradePlan(longPlan),
+      tradePlanShort: describeTradePlan(shortPlan),
     });
     actionState = signalDecision.actionState;
     waitReasons.length = 0;
@@ -1925,6 +1936,13 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
     intendedDirection: resolvedDirection,
     earlyInflection,
     entryZoneAnalysis,
+    tradePlan:
+      resolvedDirection === 'LONG'
+        ? longPlan
+        : resolvedDirection === 'SHORT'
+          ? shortPlan
+          : null,
+    tradePlans: { long: longPlan, short: shortPlan },
     tradeHorizon,
     structurePreset: structureConfig.preset,
     premiumDiscount,

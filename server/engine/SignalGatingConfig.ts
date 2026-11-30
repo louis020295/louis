@@ -5,7 +5,8 @@
  * Required gates (all must pass for LONG / SHORT CANDIDATE):
  *  (a) HTF/LTF direction agreement on the trigger timeframe
  *  (b) event sequence complete OR the documented lighter path
- *  (c) location: long in discount or OTE, short in premium or OTE
+ *  (c) location: long at or below formalMinLocationDepth (or OTE),
+ *      short at or above the mirror premium (or OTE)
  *  (d) minimum tradable liquidity
  * Everything else is a weighted confidence component.
  *
@@ -62,6 +63,13 @@ export interface SignalGatingConfig {
     minDepthUsdWithin1Pct: number;
     maxSpreadPercent: number;
   };
+  /**
+   * Formal location depth on the dealing range (0 = range low, 100 = range high).
+   * LONG must sit at or below this percent, or inside an OTE that is not a bear premium.
+   * SHORT must sit at or above `100 - formalMinLocationDepth`, or inside OTE.
+   * Standard is the 38.2 / 61.8 fib. Shallow discount or premium does not pass.
+   */
+  formalMinLocationDepth: number;
   conflict: {
     /** WAIT when both sides are meaningful and |longScore − shortScore| is below this. */
     minScoreMargin: number;
@@ -159,6 +167,7 @@ export const SIGNAL_GATING_PRESETS: Record<SmcStructurePresetName, SignalGatingC
       minDepthUsdWithin1Pct: 80_000,
       maxSpreadPercent: 0.15,
     },
+    formalMinLocationDepth: 38.2,
     conflict: { minScoreMargin: 8, minMeaningfulScore: 22 },
     momentum: {
       extremeAbsChangePct: 8,
@@ -194,6 +203,7 @@ export const SIGNAL_GATING_PRESETS: Record<SmcStructurePresetName, SignalGatingC
       minDepthUsdWithin1Pct: 150_000,
       maxSpreadPercent: 0.12,
     },
+    formalMinLocationDepth: 32,
     conflict: { minScoreMargin: 12, minMeaningfulScore: 28 },
     momentum: {
       extremeAbsChangePct: 6,
@@ -234,6 +244,7 @@ export const SIGNAL_GATING_PRESETS: Record<SmcStructurePresetName, SignalGatingC
       minDepthUsdWithin1Pct: 40_000,
       maxSpreadPercent: 0.2,
     },
+    formalMinLocationDepth: 45,
     conflict: { minScoreMargin: 5, minMeaningfulScore: 18 },
     momentum: {
       extremeAbsChangePct: 12,

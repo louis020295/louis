@@ -9,6 +9,7 @@ import {
   ScannedCandidate,
   SmcAnalysisResult,
 } from '../types/market.ts';
+import { formalRoundTripFeePct } from '../../server/engine/TradingCostModel.ts';
 
 interface PositionRiskPlannerCardProps {
   symbol: string;
@@ -95,7 +96,11 @@ function loadPrefs(): StoredPrefs {
   } catch {
     // ignore storage errors
   }
-  return { equityUsdt: 10000, riskPercent: 1.0, roundTripFeePct: 0.1 };
+  return {
+    equityUsdt: 10000,
+    riskPercent: 1.0,
+    roundTripFeePct: formalRoundTripFeePct(),
+  };
 }
 
 function deriveSuggestedLevels(

@@ -165,6 +165,8 @@ function detectDirectionalSequence(
       steps,
       informational: true,
       sweepLevel: null,
+      sweepExtreme: null,
+      poi: null,
       invalidated: false,
       invalidationReasonZh: null,
     };
@@ -360,6 +362,24 @@ function detectDirectionalSequence(
 
   const state = unfinished(best.steps);
   state.sweepLevel = best.sweepLevel;
+  state.sweepExtreme = sweepExtreme;
+  if (best.fvg) {
+    state.poi = {
+      type: 'FVG',
+      low: best.fvg.low,
+      high: best.fvg.high,
+      barIndex: best.displacementIndex,
+    };
+  } else if (best.ob) {
+    state.poi = {
+      type: 'OB',
+      low: best.ob.low,
+      high: best.ob.high,
+      barIndex: best.displacementIndex,
+    };
+  } else {
+    state.poi = null;
+  }
   state.invalidated = invalidationReasonZh !== null;
   state.invalidationReasonZh = invalidationReasonZh;
   if (state.invalidated) state.isComplete = false;

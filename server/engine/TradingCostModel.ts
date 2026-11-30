@@ -20,6 +20,14 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
   return Math.min(max, Math.max(min, num));
 }
 
+/** Formal limit-entry round trip in percent: maker entry + taker exit + one slippage leg. */
+export function formalRoundTripFeePct(
+  partial?: Partial<TradingCostConfig> | null
+): number {
+  const cfg = normalizeTradingCostConfig(partial);
+  return Number(((cfg.makerFeeBps + cfg.takerFeeBps + cfg.slippageBps) / 100).toFixed(4));
+}
+
 export function normalizeTradingCostConfig(
   partial?: Partial<TradingCostConfig> | null
 ): TradingCostConfig {

@@ -597,7 +597,8 @@ describe('API 整合測試 (Phase 2 Full API Integration Tests)', () => {
     assert.equal(linkTrace.finalTradeSignal, 'NONE');
     assert.equal(linkTrace.finalCategory, '準備觀察');
 
-    // ETH's 24h radar can be bullish while the structure is only a watch.
+    // ETH's gradual watch pattern has no sweep wick, so the structural plan
+    // cannot pass and the symbol stays WAIT rather than a formal candidate.
     const ethTraceRes = await fetch(
       `${baseUrl}/api/symbol/ETHUSDT/decision-trace?mode=demo&timeframe=15m`
     );
@@ -606,7 +607,7 @@ describe('API 整合測試 (Phase 2 Full API Integration Tests)', () => {
     assert.equal(ethTrace.symbol, 'ETHUSDT');
     assert.equal(ethTrace.marketRadarCategory, '雷達多頭觀察');
     assert.equal(ethTrace.smcEvaluationStatus, 'EVALUATED');
-    assert.equal(ethTrace.smcActionState, 'WATCH');
+    assert.equal(ethTrace.smcActionState, 'WAIT');
     assert.equal(ethTrace.finalTradeSignal, 'NONE');
     assert.equal(ethTrace.finalCategory, '準備觀察');
 

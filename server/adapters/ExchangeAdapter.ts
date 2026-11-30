@@ -2995,6 +2995,12 @@ export function generateDeterministicSmcKlines(params: {
     let low = Math.min(open, close) - step * 0.6;
 
     if (mode === 'BULL') {
+      // Leave an untested swing well above the post-displacement price so the
+      // unified plan has a real liquidity target with net RR >= 1.5. The
+      // current price stays in premium, so a long still fails the location gate.
+      if (relFromEnd === 55) {
+        high = Math.max(high, basePrice * 1.0305);
+      }
       if (relFromEnd === 9) {
         open = price;
         close = price - step * 1.2;
@@ -3036,6 +3042,9 @@ export function generateDeterministicSmcKlines(params: {
         high = close + step * 0.4;
       }
     } else if (mode === 'BEAR') {
+      if (relFromEnd === 55) {
+        low = Math.min(low, basePrice * 0.955);
+      }
       if (relFromEnd === 9) {
         open = price;
         close = price + step * 1.2;

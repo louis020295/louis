@@ -25,6 +25,9 @@ import {
   TRADING_SAFETY_FLAGS,
 } from '../../src/types/market.ts';
 import { resolveCandidateEvidenceType } from '../utils/provenanceQuarantine.ts';
+import type { TradePlan } from '../../src/types/market.ts';
+import { evaluateSharedTradePlanForTracker } from '../engine/TradePlan.ts';
+import { inDefaultPlanStats, isClosedTrackedOutcome, isFlatTrackedOutcome, isLosingTrackedOutcome, isOpenTrackedPosition, isPendingTrackedStatus, isWinningTrackedOutcome } from '../engine/TrackedOutcome.ts';
 
 export interface EvaluateSignalCandidateInput {
   monitorRunId: string;
@@ -73,6 +76,7 @@ export interface EvaluateSignalCandidateInput {
   overextendedBlocked?: boolean;
   btcRegimeBlockedReason?: string | null;
   tradeHorizonClass?: TradeHorizonCategory;
+  tradePlan?: TradePlan | null;
 }
 
 export interface SettleSignalKlinesInput {
@@ -249,7 +253,10 @@ export class SignalOutcomeTracker {
     const hasWaitReasons = Array.isArray(waitReasons) && waitReasons.length > 0;
     const hasMissingData = missingData.length > 0;
     const allowBacktestTracking = input.allowBacktestTracking === true;
-    const isOverextendedBlocked = !isBacktest && input.overextendedBlocked === true;
+    const formalLimitPlan =
+      input.tradePlan?.planVersion === 'tp-v1' && input.tradePlan.status === 'VALID';
+    const isOverextendedBlocked =
+      !isBacktest && input.overextendedBlocked === true && !formalLimitPlan;
     const btcRegimeBlockedReason =
       !isBacktest && input.btcRegimeBlockedReason
         ? String(input.btcRegimeBlockedReason)
@@ -492,11 +499,22 @@ export class SignalOutcomeTracker {
           isDemo: false,
           createdAt: nowIso,
           updatedAt: nowIso,
+          planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
+          tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
         };
         const res = this.paperMonitorDb.insertTrackedSignalIfAbsent(
           candidateBlockedRecord
         );
-        blockedSignal = res.record;
+        if (res.inserted) {
+          this.paperMonitorDb.updateTrackedSignalOutcome({
+            signalId,
+            status: 'BLOCKED',
+            entryStatus: 'BLOCKED',
+            planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
+            tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
+          });
+        }
+        blockedSignal = this.paperMonitorDb.getTrackedSignalById(signalId) ?? res.record;
       }
 
       const outboxRecords: NotificationOutboxRecord[] = [];
@@ -593,6 +611,42 @@ export class SignalOutcomeTracker {
       }
     }
 
+    if (input.tradePlan?.planVersion === 'tp-v1') {
+      const inflight = this.paperMonitorDb
+        .listTrackedSignals({
+          exchange,
+          symbol,
+          includeBlocked: false,
+          limit: 40,
+        })
+        .find(
+          (row) =>
+            row.direction === direction &&
+            row.planVersion === 'tp-v1' &&
+            (row.status === 'PLANNED' ||
+              row.status === 'PENDING_FILL' ||
+              row.status === 'OPEN' ||
+              row.status === 'PAPER_OPENED')
+        );
+      if (inflight) {
+        const updated = this.settleSignalWithKlines({
+          signalId: inflight.signalId,
+          klines: confirmedKlines,
+          atr14,
+          tradeHorizonClass: input.tradeHorizonClass,
+          isBacktest,
+          allowDeferredFutureBarEntry: input.allowDeferredFutureBarEntry,
+          currentTimeMs: input.currentTimeMs,
+          fundingRatePer8h: fundingRate,
+        });
+        return {
+          signal: updated ?? inflight,
+          insertedNew: false,
+          outboxRecords: [],
+        };
+      }
+    }
+
     // Check symbol + direction cooldown within cooldownMs
     const recentCooldownSignal =
       this.paperMonitorDb.findRecentTradableSignalBySymbolDirection({
@@ -659,8 +713,19 @@ export class SignalOutcomeTracker {
         isDemo: false,
         createdAt: nowIso,
         updatedAt: nowIso,
+        planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
+        tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
       };
-      this.paperMonitorDb.insertTrackedSignalIfAbsent(cooldownBlockedRecord);
+      const cooldownInsert = this.paperMonitorDb.insertTrackedSignalIfAbsent(cooldownBlockedRecord);
+      if (cooldownInsert.inserted) {
+        this.paperMonitorDb.updateTrackedSignalOutcome({
+          signalId,
+          status: 'BLOCKED',
+          entryStatus: 'BLOCKED',
+          planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
+          tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
+        });
+      }
 
       const outboxRecords: NotificationOutboxRecord[] = [];
       if (enqueueSandboxNotifications && !isBacktest) {
@@ -732,10 +797,15 @@ export class SignalOutcomeTracker {
       originalEntryWindowOpenTime !== null &&
       detectedMs >= originalEntryWindowOpenTime;
 
-    const initialStatus: PaperSignalLifecycleStatus =
-      isOriginalEntryWindowMissed ? 'ENTRY_WINDOW_MISSED' : 'CREATED';
-    const initialEntryStatus: PaperSignalLifecycleStatus =
-      isOriginalEntryWindowMissed
+    const limitPlan = Boolean(input.tradePlan && input.tradePlan.planVersion === 'tp-v1');
+    const initialStatus: PaperSignalLifecycleStatus = limitPlan
+      ? 'PENDING_FILL'
+      : isOriginalEntryWindowMissed
+        ? 'ENTRY_WINDOW_MISSED'
+        : 'CREATED';
+    const initialEntryStatus: PaperSignalLifecycleStatus = limitPlan
+      ? 'PENDING_FILL'
+      : isOriginalEntryWindowMissed
         ? 'ENTRY_WINDOW_MISSED'
         : 'PENDING_NEXT_ENTRY';
     const initialEntryWindowStatus =
@@ -811,10 +881,23 @@ export class SignalOutcomeTracker {
       evidenceType: 'LIVE_PRODUCTION',
       createdAt: nowIso,
       updatedAt: nowIso,
+      tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
+      planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
     };
 
     const { inserted, record: persistedSignal } =
       this.paperMonitorDb.insertTrackedSignalIfAbsent(initialRecord);
+    if (inserted) {
+      this.paperMonitorDb.updateTrackedSignalOutcome({
+        signalId,
+        status: initialStatus,
+        entryStatus: initialEntryStatus,
+        entryWindowStatus: initialEntryWindowStatus,
+        planVersion: input.tradePlan ? 'tp-v1' : 'no-plan',
+        tradePlanJson: input.tradePlan ? JSON.stringify(input.tradePlan) : null,
+        fillStatus: input.tradePlan ? 'PENDING_FILL' : null,
+      });
+    }
 
     const activeCycleId = this.paperMonitorDb.radarDb.getSmcScanCycleId(exchange);
     const isCurrentCycleOrExplicitLive =
@@ -942,6 +1025,172 @@ export class SignalOutcomeTracker {
    *     Only if `allowDeferredFutureBarEntry === true` and a future bar with `bar.openTime > signalDetectedAt` arrives
    *     can it open at that future bar's open price.
    */
+  /**
+   * tp-v1 signals settle only through simulateTradePlan.
+   * Rows without a plan (plan_version null or legacy-atr) keep the previous
+   * ATR market-open path so open legacy positions are not rewritten mid-trade.
+   */
+  private settleStoredTradePlan(
+    existing: PaperTrackedSignalRecord,
+    input: SettleSignalKlinesInput
+  ): PaperTrackedSignalRecord | null {
+    let plan: TradePlan;
+    try {
+      plan = JSON.parse(existing.tradePlanJson || '') as TradePlan;
+    } catch {
+      return existing;
+    }
+    if (plan.status !== 'VALID' || plan.planVersion !== 'tp-v1') {
+      return this.paperMonitorDb.updateTrackedSignalOutcome({
+        signalId: existing.signalId,
+        status: 'PLANNED',
+        entryStatus: 'PLANNED',
+        statusReason: `交易計畫未通過，不建立紙上部位（${plan.rejectReasons?.join(', ') || plan.status}）`,
+        planVersion: 'tp-v1',
+        fillStatus: 'REJECTED',
+      });
+    }
+    const outcome = evaluateSharedTradePlanForTracker(plan, input.klines);
+    const future = input.klines.filter(
+      (bar) => bar && bar.isClosed !== false && bar.openTime > plan.createdAtBarCloseMs
+    );
+    const fillBar = outcome.fillBarIdx != null ? future[outcome.fillBarIdx] : null;
+    const exitBar = outcome.exitBarIdx != null ? future[outcome.exitBarIdx] : null;
+    const status = outcome.status;
+    const netR = outcome.filled ? outcome.netR : 0;
+    const samePrice = (left: number, right: number) =>
+      Math.abs(left - right) <= Math.max(1e-8, Math.abs(right) * 1e-6);
+    const matchesPlan = (entry: { entryPrice: number; invalidationPrice: number }) =>
+      samePrice(entry.entryPrice, plan.entry.price) &&
+      samePrice(entry.invalidationPrice, plan.stop.price);
+    let ledgerId = existing.paperLedgerId;
+    const linked = ledgerId != null ? this.paperMonitorDb.radarDb.getPaperLedgerEntryById(ledgerId) : null;
+    if (!linked || !matchesPlan(linked)) {
+      const reusable = this.paperMonitorDb.radarDb
+        .listPaperLedgerEntries(80)
+        .find(
+          (entry) =>
+            entry.symbol === existing.symbol &&
+            entry.side === plan.side &&
+            entry.status === 'OPEN' &&
+            (entry.planVersion === 'tp-v1' || entry.strategyTrack === 'SMC_PULLBACK_LIMIT') &&
+            matchesPlan(entry)
+        );
+      ledgerId = reusable?.id ?? null;
+    }
+    const terminal =
+      status !== 'OPEN' && status !== 'PENDING_FILL' && outcome.exitPrice != null;
+    if (outcome.filled && fillBar && ledgerId == null) {
+      const ledger = this.paperMonitorDb.radarDb.addPaperLedgerEntry({
+        symbol: existing.symbol,
+        exchange: existing.exchange,
+        timeframe: existing.timeframe,
+        side: plan.side,
+        category: plan.side === 'LONG' ? '多頭候選' : '空頭候選',
+        actionState: existing.smcActionState,
+        strategyTrack: 'SMC_PULLBACK_LIMIT',
+        fillStatus: 'FILLED',
+        entryPrice: plan.entry.price,
+        invalidationPrice: plan.stop.price,
+        targetPrice: plan.targets.find((target) => !target.displayOnly)?.price ?? plan.entry.price,
+        ruleVersion: existing.ruleVersion,
+        evidences: existing.evidences,
+        notes: `[PAPER ONLY] tp-v1 限價計畫成交 ${plan.entry.price}`,
+        provenance: {
+          source: existing.source,
+          fetchedAt: existing.snapshotAt,
+          stale: false,
+          fallback: false,
+          missingData: [],
+          isDemo: false,
+        },
+        costConfig: { ...plan.costs, entryOrderType: 'LIMIT' },
+        planVersion: 'tp-v1',
+        tradePlanJson: existing.tradePlanJson,
+      });
+      ledgerId = ledger.id;
+      this.paperMonitorDb.radarDb.markPaperLedgerFilled(ledgerId, {
+        filledAtIso: new Date(fillBar.openTime).toISOString(),
+        entryPrice: plan.entry.price,
+      });
+    } else if (outcome.filled && fillBar && ledgerId != null) {
+      const openRow = this.paperMonitorDb.radarDb.getPaperLedgerEntryById(ledgerId);
+      if (openRow && openRow.status === 'OPEN') {
+        this.paperMonitorDb.radarDb.markPaperLedgerFilled(ledgerId, {
+          filledAtIso: new Date(fillBar.openTime).toISOString(),
+          entryPrice: plan.entry.price,
+        });
+      }
+    }
+    const cancelUnfilled =
+      !outcome.filled &&
+      (status === 'EXPIRED_UNFILLED' ||
+        status === 'CANCELLED_STOP_TOUCHED' ||
+        status === 'CANCELLED_TARGET_MISSED');
+    if (ledgerId != null && cancelUnfilled) {
+      const openRow = this.paperMonitorDb.radarDb.getPaperLedgerEntryById(ledgerId);
+      if (openRow && openRow.status === 'OPEN') {
+        this.paperMonitorDb.radarDb.closePaperLedgerEntry(
+          ledgerId,
+          openRow.currentPrice,
+          `[PAPER ONLY] tp-v1 ${status} 未成交`,
+          {
+            closedAtIso: new Date().toISOString(),
+            exitIsLimitFill: false,
+            fundingRatePer8h: plan.fundingRate,
+            fundingIntervalHours: plan.fundingIntervalHours,
+          }
+        );
+      }
+    }
+    if (ledgerId != null && terminal) {
+      const openRow = this.paperMonitorDb.radarDb.getPaperLedgerEntryById(ledgerId);
+      if (openRow && openRow.status === 'OPEN') {
+        this.paperMonitorDb.radarDb.closePaperLedgerEntry(
+          ledgerId,
+          outcome.exitPrice ?? undefined,
+          `[PAPER ONLY] tp-v1 ${status} 淨 R ${netR}`,
+          {
+            closedAtIso: exitBar
+              ? new Date(exitBar.closeTime || exitBar.openTime).toISOString()
+              : new Date().toISOString(),
+            exitIsLimitFill: outcome.exitReason === 'TP1',
+            fundingRatePer8h: plan.fundingRate,
+            fundingIntervalHours: plan.fundingIntervalHours,
+          }
+        );
+      }
+    }
+    const closed = status !== 'OPEN' && status !== 'PENDING_FILL';
+    return this.paperMonitorDb.updateTrackedSignalOutcome({
+      signalId: existing.signalId,
+      status,
+      entryStatus: outcome.filled ? 'OPEN' : status,
+      entryWindowStatus: outcome.filled ? '限價計畫已成交' : '限價計畫等待成交',
+      statusReason: `tp-v1 ${status}（${outcome.exitReason}）淨 R ${netR}`,
+      entryReferenceTime: fillBar
+        ? new Date(fillBar.openTime).toISOString()
+        : existing.entryReferenceTime,
+      entryReferencePrice: outcome.filled ? plan.entry.price : null,
+      stopLoss: plan.stop.price,
+      takeProfit: plan.targets.find((target) => !target.displayOnly)?.price ?? null,
+      riskMultiple: closed ? netR : 0,
+      netR: closed ? netR : null,
+      mfeR: outcome.mfeR,
+      maeR: outcome.maeR,
+      fillStatus: outcome.filled ? 'FILLED' : outcome.status,
+      exitTime:
+        closed && exitBar
+          ? new Date(exitBar.closeTime || exitBar.openTime).toISOString()
+          : null,
+      exitPrice: closed ? outcome.exitPrice : null,
+      holdingTimeMs:
+        fillBar && exitBar ? Math.max(0, (exitBar.closeTime || exitBar.openTime) - fillBar.openTime) : null,
+      paperLedgerId: ledgerId,
+      planVersion: 'tp-v1',
+    });
+  }
+
   public settleSignalWithKlines(
     input: SettleSignalKlinesInput
   ): PaperTrackedSignalRecord | null {
@@ -951,12 +1200,23 @@ export class SignalOutcomeTracker {
     // Terminal states are immutable
     if (
       existing.status === 'PAPER_CLOSED_WIN' ||
+      existing.status === 'CLOSED_WIN' ||
       existing.status === 'PAPER_CLOSED_LOSS' ||
+      existing.status === 'CLOSED_LOSS' ||
+      existing.status === 'BREAKEVEN' ||
+      existing.status === 'FLAT' ||
       existing.status === 'PAPER_EXPIRED' ||
+      existing.status === 'EXPIRED_UNFILLED' ||
+      existing.status === 'CANCELLED_TARGET_MISSED' ||
+      existing.status === 'CANCELLED_STOP_TOUCHED' ||
       existing.status === 'INVALIDATED' ||
       existing.status === 'BLOCKED'
     ) {
       return existing;
+    }
+
+    if (existing.planVersion === 'tp-v1' && existing.tradePlanJson) {
+      return this.settleStoredTradePlan(existing, input);
     }
 
     if (
@@ -1777,31 +2037,31 @@ export class SignalOutcomeTracker {
     ).length;
 
     const openSignals = tradableSignals.filter(
-      (s) => s.status === 'CREATED' || s.status === 'PENDING_NEXT_ENTRY'
+      (s) => inDefaultPlanStats(s.planVersion) && isPendingTrackedStatus(s.status)
     ).length;
     const entryWindowMissed = tradableSignals.filter(
       (s) => s.status === 'ENTRY_WINDOW_MISSED'
     ).length;
     const openTrades = tradableSignals.filter(
-      (s) => s.status === 'PAPER_OPENED'
+      (s) => inDefaultPlanStats(s.planVersion) && isOpenTrackedPosition(s.status)
     ).length;
 
     const paperOpened = tradableSignals.filter(
       (s) =>
-        s.status === 'PAPER_OPENED' ||
-        s.status === 'PAPER_CLOSED_WIN' ||
-        s.status === 'PAPER_CLOSED_LOSS' ||
-        s.status === 'PAPER_EXPIRED'
+        inDefaultPlanStats(s.planVersion) &&
+        (isOpenTrackedPosition(s.status) || isClosedTrackedOutcome(s.status))
     ).length;
 
     const winsList = tradableSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_WIN'
+      (s) =>
+        inDefaultPlanStats(s.planVersion) &&
+        isWinningTrackedOutcome(s.status, s.netR ?? s.riskMultiple)
     );
     const lossesList = tradableSignals.filter(
-      (s) => s.status === 'PAPER_CLOSED_LOSS'
+      (s) => inDefaultPlanStats(s.planVersion) && isLosingTrackedOutcome(s.status)
     );
     const expiredList = tradableSignals.filter(
-      (s) => s.status === 'PAPER_EXPIRED'
+      (s) => inDefaultPlanStats(s.planVersion) && isFlatTrackedOutcome(s.status)
     );
     const invalidatedList = tradableSignals.filter(
       (s) => s.status === 'INVALIDATED'
@@ -1841,10 +2101,8 @@ export class SignalOutcomeTracker {
     const trades = tradableSignals
       .filter(
         (s) =>
-          s.status === 'PAPER_OPENED' ||
-          s.status === 'PAPER_CLOSED_WIN' ||
-          s.status === 'PAPER_CLOSED_LOSS' ||
-          s.status === 'PAPER_EXPIRED'
+          inDefaultPlanStats(s.planVersion) &&
+          (isOpenTrackedPosition(s.status) || isClosedTrackedOutcome(s.status))
       )
       .map((s) => ({
         signalId: s.signalId,
@@ -1862,15 +2120,13 @@ export class SignalOutcomeTracker {
 
     if (paperClosed === 0) {
       const unsettledMetricStatus: PaperMetricStatus =
-        totalSignals === 0
+        paperOpened + openSignals + entryWindowMissed === 0
           ? 'NO_TRADES'
           : paperOpened > 0
             ? 'OPEN_TRADES_NO_CLOSED_RESULTS'
             : openSignals > 0
               ? 'SIGNALS_PENDING_ENTRY'
-              : entryWindowMissed > 0
-                ? 'ENTRY_WINDOW_MISSED'
-                : 'SIGNALS_PENDING_ENTRY';
+              : 'ENTRY_WINDOW_MISSED';
 
       const unsettledSampleNotice =
         unsettledMetricStatus === 'ENTRY_WINDOW_MISSED'
