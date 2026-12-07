@@ -12,6 +12,7 @@ import {
   NotificationOutboxRecord,
   NotificationOutboxStatus,
   NotificationPayload,
+  PaperLedgerCloseKind,
   PaperMetricStatus,
   PaperMonitorReportResponse,
   PaperMonitorReportWindow,
@@ -25,8 +26,31 @@ import {
   TRADING_SAFETY_FLAGS,
 } from '../../src/types/market.ts';
 import { resolveCandidateEvidenceType } from '../utils/provenanceQuarantine.ts';
-import type { TradePlan } from '../../src/types/market.ts';
+import type { TradePlan, TradePlanOutcomeStatus, TradePlanExitReason } from '../../src/types/market.ts';
 import { evaluateSharedTradePlanForTracker } from '../engine/TradePlan.ts';
+
+function closeKindForPlanOutcome(
+  filled: boolean,
+  status: TradePlanOutcomeStatus,
+  exitReason: TradePlanExitReason
+): PaperLedgerCloseKind {
+  if (!filled) {
+    if (status === 'CANCELLED_STOP_TOUCHED') return 'CANCELLED_STOP_TOUCHED';
+    if (status === 'CANCELLED_TARGET_MISSED') return 'CANCELLED_TARGET_MISSED';
+    return 'EXPIRED_UNFILLED';
+  }
+  if (exitReason === 'TP1') return 'TP';
+  if (exitReason === 'GAP_STOP') return 'GAP_STOP';
+  if (exitReason === 'BREAKEVEN') return 'BREAKEVEN';
+  if (exitReason === 'TIME_STOP') return 'TIME_STOP';
+  return 'STOP';
+}
+
+function reachedSkippedFromPlan(plan: TradePlan, mfeR: number): boolean | null {
+  const first = plan.skippedLevels?.[0];
+  if (!first || !(first.rr > 0)) return null;
+  return mfeR + 1e-9 >= first.rr;
+}
 import { inDefaultPlanStats, isClosedTrackedOutcome, isFlatTrackedOutcome, isLosingTrackedOutcome, isOpenTrackedPosition, isPendingTrackedStatus, isWinningTrackedOutcome } from '../engine/TrackedOutcome.ts';
 
 export interface EvaluateSignalCandidateInput {
@@ -1139,6 +1163,7 @@ export class SignalOutcomeTracker {
             exitIsLimitFill: false,
             fundingRatePer8h: plan.fundingRate,
             fundingIntervalHours: plan.fundingIntervalHours,
+            closeKind: closeKindForPlanOutcome(false, status, outcome.exitReason),
           }
         );
       }
@@ -1157,6 +1182,7 @@ export class SignalOutcomeTracker {
             exitIsLimitFill: outcome.exitReason === 'TP1',
             fundingRatePer8h: plan.fundingRate,
             fundingIntervalHours: plan.fundingIntervalHours,
+            closeKind: closeKindForPlanOutcome(true, status, outcome.exitReason),
           }
         );
       }
@@ -1178,6 +1204,7 @@ export class SignalOutcomeTracker {
       netR: closed ? netR : null,
       mfeR: outcome.mfeR,
       maeR: outcome.maeR,
+      reachedSkippedLevel: closed ? reachedSkippedFromPlan(plan, outcome.mfeR) : null,
       fillStatus: outcome.filled ? 'FILLED' : outcome.status,
       exitTime:
         closed && exitBar
@@ -1463,6 +1490,7 @@ export class SignalOutcomeTracker {
                 closedAtIso: exitTimeIso,
                 exitIsLimitFill: false,
                 fundingRatePer8h: input.fundingRatePer8h,
+                closeKind: 'STOP',
               }
             );
           }
@@ -1488,6 +1516,7 @@ export class SignalOutcomeTracker {
                 closedAtIso: exitTimeIso,
                 exitIsLimitFill: false,
                 fundingRatePer8h: input.fundingRatePer8h,
+                closeKind: 'STOP',
               }
             );
           }
@@ -1513,6 +1542,7 @@ export class SignalOutcomeTracker {
                 closedAtIso: exitTimeIso,
                 exitIsLimitFill: true,
                 fundingRatePer8h: input.fundingRatePer8h,
+                closeKind: 'TP',
               }
             );
           }
@@ -1541,6 +1571,7 @@ export class SignalOutcomeTracker {
                 closedAtIso: exitTimeIso,
                 exitIsLimitFill: false,
                 fundingRatePer8h: input.fundingRatePer8h,
+                closeKind: 'STOP',
               }
             );
           }
@@ -1566,6 +1597,7 @@ export class SignalOutcomeTracker {
                 closedAtIso: exitTimeIso,
                 exitIsLimitFill: false,
                 fundingRatePer8h: input.fundingRatePer8h,
+                closeKind: 'STOP',
               }
             );
           }
@@ -1591,6 +1623,7 @@ export class SignalOutcomeTracker {
                 closedAtIso: exitTimeIso,
                 exitIsLimitFill: true,
                 fundingRatePer8h: input.fundingRatePer8h,
+                closeKind: 'TP',
               }
             );
           }
@@ -1621,6 +1654,7 @@ export class SignalOutcomeTracker {
               closedAtIso: exitTimeIso,
               exitIsLimitFill: false,
               fundingRatePer8h: input.fundingRatePer8h,
+              closeKind: 'TIME_STOP',
             }
           );
         }

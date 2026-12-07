@@ -289,7 +289,8 @@ export class BacktestDatabase {
         this.radarDb.closePaperLedgerEntry(
           opened.id,
           trade.exitPrice,
-          opened.notes
+          opened.notes,
+          { closeKind: 'BACKTEST_RECORD' }
         ) ?? opened;
       entries.push(closed);
     }

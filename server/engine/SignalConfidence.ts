@@ -393,7 +393,12 @@ export function locationAllows(
   side: 'LONG' | 'SHORT',
   range: PremiumDiscountRange | null | undefined,
   config?: Pick<SignalGatingConfig, 'formalMinLocationDepth'> | null
-): { passed: boolean; inOte: boolean; quality: 'OTE' | 'ZONE' | 'UNAVAILABLE' | 'WRONG'; reasonZh: string } {
+): {
+  passed: boolean;
+  inOte: boolean;
+  quality: 'OTE' | 'ZONE' | 'UNAVAILABLE' | 'WRONG' | 'PROVISIONAL';
+  reasonZh: string;
+} {
   if (!range || range.zone === 'UNAVAILABLE' || range.pricePositionPct == null) {
     return {
       passed: false,
@@ -401,6 +406,20 @@ export function locationAllows(
       quality: 'UNAVAILABLE',
       reasonZh: 'location unavailable：折價／溢價區間無法測量（價格已離開所有已確認擺動），位置閘門不通過',
     };
+  }
+  if (range.provisional) {
+    const withBreakout =
+      (range.provisionalEdge === 'HIGH' && side === 'LONG') ||
+      (range.provisionalEdge === 'LOW' && side === 'SHORT');
+    if (!withBreakout) {
+      const edgeWord = range.provisionalEdge === 'LOW' ? '低點' : '高點';
+      return {
+        passed: false,
+        inOte: false,
+        quality: 'PROVISIONAL',
+        reasonZh: `突破中，暫定${edgeWord}未確認，不做逆勢`,
+      };
+    }
   }
   const depth = config?.formalMinLocationDepth ?? 38.2;
   const position = range.pricePositionPct;
@@ -413,13 +432,16 @@ export function locationAllows(
     const oteForLong = inOte && range.oteDirection !== 'BEAR' && !inPremium;
     if (oteForLong || (inDiscount && longDeepEnough)) {
       const usedOte = inOte && (inDiscount || oteForLong);
+      const quality = range.provisional ? 'PROVISIONAL' : usedOte ? 'OTE' : 'ZONE';
       return {
         passed: true,
         inOte: usedOte,
-        quality: usedOte ? 'OTE' : 'ZONE',
-        reasonZh: usedOte
-          ? `價格在折價區的 OTE（位置 ${position.toFixed(1)}%）`
-          : `價格在深折價（位置 ${position.toFixed(1)}%，正式多單需 ≤ ${depth}% 或 OTE）`,
+        quality,
+        reasonZh: range.provisional
+          ? `突破暫定區間內的深折價（位置 ${position.toFixed(1)}%，暫定高點未確認）`
+          : usedOte
+            ? `價格在折價區的 OTE（位置 ${position.toFixed(1)}%）`
+            : `價格在深折價（位置 ${position.toFixed(1)}%，正式多單需 ≤ ${depth}% 或 OTE）`,
       };
     }
     const shallow = inDiscount && !longDeepEnough;
@@ -435,13 +457,16 @@ export function locationAllows(
   const oteForShort = inOte && range.oteDirection !== 'BULL' && !inDiscount;
   if (oteForShort || (inPremium && shortDeepEnough)) {
     const usedOte = inOte && (inPremium || oteForShort);
+    const quality = range.provisional ? 'PROVISIONAL' : usedOte ? 'OTE' : 'ZONE';
     return {
       passed: true,
       inOte: usedOte,
-      quality: usedOte ? 'OTE' : 'ZONE',
-      reasonZh: usedOte
-        ? `價格在溢價區的 OTE（位置 ${position.toFixed(1)}%）`
-        : `價格在深溢價（位置 ${position.toFixed(1)}%，正式空單需 ≥ ${(100 - depth).toFixed(1)}% 或 OTE）`,
+      quality,
+      reasonZh: range.provisional
+        ? `突破暫定區間內的深溢價（位置 ${position.toFixed(1)}%，暫定低點未確認）`
+        : usedOte
+          ? `價格在溢價區的 OTE（位置 ${position.toFixed(1)}%）`
+          : `價格在深溢價（位置 ${position.toFixed(1)}%，正式空單需 ≥ ${(100 - depth).toFixed(1)}% 或 OTE）`,
     };
   }
   const shallow = inPremium && !shortDeepEnough;
@@ -915,9 +940,11 @@ function scoreSide(
   const locationPoints =
     location.quality === 'OTE'
       ? weights.locationOte
-      : location.quality === 'ZONE'
-        ? weights.locationZone
-        : weights.locationWrong;
+      : location.quality === 'PROVISIONAL' && location.passed
+        ? weights.locationZone * 0.5
+        : location.quality === 'ZONE'
+          ? weights.locationZone
+          : weights.locationWrong;
   const liquidityPoints = liquidityPassed ? weights.liquidityPass : weights.liquidityFail;
 
   const change = input.priceChangePercent24h;

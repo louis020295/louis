@@ -20,6 +20,7 @@ import type {
   TradePlanExitReason,
   TradePlanOutcomeStatus,
   TradePlanRejectReason,
+  SkippedLiquidityLevel,
   TradePlanTarget,
   TradingCostConfig,
 } from '../../src/types/market.ts';
@@ -213,6 +214,7 @@ interface LiquidityCandidate {
   price: number;
   source: TargetSource;
   sourceRef: string;
+  mergedFrom?: number[];
 }
 
 function timeframeMs(timeframe: Timeframe): number {
@@ -298,6 +300,7 @@ function emptyPlan(params: {
       widenedToMinRisk: false,
     },
     targets: [],
+    skippedLevels: [],
     rr: { tp1: 0, weighted: 0, netTp1: 0 },
     breakeven: { triggerR: params.cfg.breakevenTriggerR, price: 0, coversPct: 0 },
     timeStop: { maxBarsAfterFill: params.cfg.maxBarsAfterFill },
@@ -533,7 +536,16 @@ function collectTargets(params: {
 
   const range = input.premiumDiscount;
   const rangeEdge = side === 'LONG' ? range?.rangeHigh : range?.rangeLow;
-  if (rangeEdge != null && Number.isFinite(rangeEdge) && beyond(rangeEdge)) {
+  const edgeIsProvisional =
+    range?.provisional === true &&
+    ((side === 'LONG' && range.provisionalEdge === 'HIGH') ||
+      (side === 'SHORT' && range.provisionalEdge === 'LOW'));
+  if (
+    rangeEdge != null &&
+    Number.isFinite(rangeEdge) &&
+    beyond(rangeEdge) &&
+    !edgeIsProvisional
+  ) {
     candidates.push({
       price: rangeEdge,
       source: 'RANGE_EDGE',
@@ -572,40 +584,72 @@ const SOURCE_RANK: Record<string, number> = {
   R_MULTIPLE_FALLBACK: 0,
 };
 
-function mergeLiquidityTargets(params: {
+/**
+ * Cluster on the nearest member. A level joins only while
+ * |level − anchor| / risk ≤ targetMergeRr, so 0.1R steps cannot chain past 0.15R.
+ * The farthest member is the price. sourceRef lists members once, not nested.
+ */
+export function mergeLiquidityTargets(params: {
   levels: LiquidityCandidate[];
   side: 'LONG' | 'SHORT';
   entry: number;
   stop: number;
   mergeRr: number;
   minGrossRr: number;
-}): LiquidityCandidate[] {
+}): { targets: LiquidityCandidate[]; skippedLevels: SkippedLiquidityLevel[] } {
   const risk = Math.abs(params.entry - params.stop);
-  const eligible = params.levels
+  const annotated = params.levels.map((level) => ({
+    ...level,
+    rr: risk > 0 ? grossR(params.side, params.entry, params.stop, level.price) : 0,
+  }));
+  const skippedLevels: SkippedLiquidityLevel[] = annotated
+    .filter((level) => level.rr > 1e-12 && level.rr + 1e-12 < params.minGrossRr)
+    .sort((a, b) => a.rr - b.rr || a.price - b.price)
+    .slice(0, 3)
     .map((level) => ({
-      ...level,
-      rr: risk > 0 ? grossR(params.side, params.entry, params.stop, level.price) : 0,
-    }))
+      price: level.price,
+      rr: Number(level.rr.toFixed(4)),
+      source: level.source,
+    }));
+  const eligible = annotated
     .filter((level) => level.rr + 1e-12 >= params.minGrossRr)
     .sort((a, b) => Math.abs(a.price - params.entry) - Math.abs(b.price - params.entry));
-  const merged: Array<LiquidityCandidate & { rr: number }> = [];
+  const clusters: Array<Array<(typeof eligible)[number]>> = [];
   for (const level of eligible) {
-    const prev = merged[merged.length - 1];
-    const gapR = prev && risk > 0 ? Math.abs(level.price - prev.price) / risk : Infinity;
-    if (prev && gapR <= params.mergeRr + 1e-12) {
-      const farther = level;
-      const previousRef = prev.sourceRef;
-      const moreSignificant =
-        (SOURCE_RANK[farther.source] ?? 0) >= (SOURCE_RANK[prev.source] ?? 0) ? farther : prev;
-      prev.price = farther.price;
-      prev.source = moreSignificant.source;
-      prev.rr = farther.rr;
-      prev.sourceRef = `${farther.sourceRef} (merged ${previousRef})`;
+    const cluster = clusters[clusters.length - 1];
+    const anchor = cluster?.[0];
+    const spanR =
+      anchor && risk > 0 ? Math.abs(level.price - anchor.price) / risk : Infinity;
+    if (cluster && anchor && spanR <= params.mergeRr + 1e-12) {
+      cluster.push(level);
     } else {
-      merged.push({ ...level });
+      clusters.push([level]);
     }
   }
-  return merged.map(({ rr: _rr, ...level }) => level);
+  const targets = clusters.map((cluster) => {
+    const farthest = cluster.reduce((best, level) =>
+      Math.abs(level.price - params.entry) > Math.abs(best.price - params.entry) ? level : best
+    );
+    const moreSignificant = cluster.reduce((best, level) => {
+      const bestRank = SOURCE_RANK[best.source] ?? 0;
+      const rank = SOURCE_RANK[level.source] ?? 0;
+      if (rank > bestRank) return level;
+      if (rank < bestRank) return best;
+      return Math.abs(level.price - params.entry) >= Math.abs(best.price - params.entry)
+        ? level
+        : best;
+    });
+    const others = cluster.filter((level) => level !== farthest);
+    return {
+      price: farthest.price,
+      source: moreSignificant.source,
+      sourceRef: others.length
+        ? `${farthest.sourceRef} (merged ${others.map((level) => level.sourceRef).join('; ')})`
+        : farthest.sourceRef,
+      mergedFrom: cluster.map((level) => level.price),
+    };
+  });
+  return { targets, skippedLevels };
 }
 
 function grossR(
@@ -883,7 +927,8 @@ export function buildTradePlan(
     mergeRr: resolved.targetMergeRr,
     minGrossRr: resolved.minTp1GrossRr,
   });
-  const chosen = liquidity;
+  const chosen = liquidity.targets;
+  const skippedLevels = liquidity.skippedLevels;
   const labels = ['TP1', 'TP2', 'TP3'] as const;
   const holdMs = resolved.maxBarsAfterFill * barMs;
   let targets: TradePlanTarget[] = chosen.slice(0, 3).map((level, index) => {
@@ -908,6 +953,7 @@ export function buildTradePlan(
       rr,
       netRr: net,
       closePct: resolved.closePct[index] ?? 0,
+      mergedFrom: level.mergedFrom,
     };
   });
 
@@ -981,6 +1027,7 @@ export function buildTradePlan(
       widenedToMinRisk,
     },
     targets,
+    skippedLevels,
     rr: {
       tp1: tp1?.rr ?? 0,
       weighted,
@@ -1061,6 +1108,7 @@ function planFingerprint(
     fundingIntervalHours: plan.fundingIntervalHours,
     costs: cfg.costs,
     targets: plan.targets.map((target) => [target.price, target.source]),
+    skipped: (plan.skippedLevels ?? []).map((level) => [level.price, level.rr]),
   };
 }
 
@@ -1195,6 +1243,7 @@ export function deriveEntryZoneFromPlan(
       netRr: targetLevel.netRr,
       source: targetLevel.source,
     })),
+    skippedLevels: plan.skippedLevels ?? [],
     headlineZh: reason,
     actionAdviceZh:
       plan.status === 'VALID'
@@ -1361,7 +1410,9 @@ export function simulateTradePlan(
     }
   }
   if (fillIdx == null) {
-    if (bars.length >= expiry) return blankOutcome('EXPIRED_UNFILLED', 'UNFILLED');
+    if (bars.length >= expiry) {
+      return blankOutcome('EXPIRED_UNFILLED', 'UNFILLED', { exitBarIdx: expiry - 1 });
+    }
     return blankOutcome('PENDING_FILL', 'OPEN');
   }
 
@@ -1381,12 +1432,30 @@ export function simulateTradePlan(
       beArmed = true;
       armOnNext = false;
     }
-    const fav = side === 'LONG' ? (bar.high - entry) / risk : (entry - bar.low) / risk;
-    const adv = side === 'LONG' ? (entry - bar.low) / risk : (bar.high - entry) / risk;
-    mfeR = Math.max(mfeR, fav);
-    maeR = Math.max(maeR, adv);
-
     const onFillBar = i === fillIdx;
+    let fav: number;
+    let adv: number;
+    if (onFillBar) {
+      if (side === 'LONG') {
+        const gapFill = bar.open <= entry;
+        fav = gapFill
+          ? (bar.high - entry) / risk
+          : (Math.max(bar.close, entry) - entry) / risk;
+        adv = (entry - bar.low) / risk;
+      } else {
+        const gapFill = bar.open >= entry;
+        fav = gapFill
+          ? (entry - bar.low) / risk
+          : (entry - Math.min(bar.close, entry)) / risk;
+        adv = (bar.high - entry) / risk;
+      }
+    } else {
+      fav = side === 'LONG' ? (bar.high - entry) / risk : (entry - bar.low) / risk;
+      adv = side === 'LONG' ? (entry - bar.low) / risk : (bar.high - entry) / risk;
+    }
+    mfeR = Math.max(mfeR, Math.max(0, fav));
+    maeR = Math.max(maeR, Math.max(0, adv));
+
     if (!onFillBar) {
       const gapped =
         side === 'LONG' ? bar.open <= stop : bar.open >= stop;

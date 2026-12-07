@@ -319,6 +319,11 @@ export class PaperMonitorDatabase {
     if (!colNames.has('mae_r')) {
       this.rawDb.exec(`ALTER TABLE paper_tracked_signals ADD COLUMN mae_r REAL`);
     }
+    if (!colNames.has('reached_skipped_level')) {
+      this.rawDb.exec(
+        `ALTER TABLE paper_tracked_signals ADD COLUMN reached_skipped_level INTEGER`
+      );
+    }
     if (!colNames.has('original_entry_window_open_time')) {
       this.rawDb.exec(
         `ALTER TABLE paper_tracked_signals ADD COLUMN original_entry_window_open_time INTEGER`
@@ -1096,6 +1101,7 @@ export class PaperMonitorDatabase {
     netR?: number | null;
     mfeR?: number | null;
     maeR?: number | null;
+    reachedSkippedLevel?: boolean | null;
     fillStatus?: string | null;
     planVersion?: string | null;
     tradePlanJson?: string | null;
@@ -1181,6 +1187,7 @@ export class PaperMonitorDatabase {
           net_r = ?,
           mfe_r = ?,
           mae_r = ?,
+          reached_skipped_level = ?,
           fill_status = ?,
           plan_version = COALESCE(?, plan_version),
           trade_plan_json = COALESCE(?, trade_plan_json)
@@ -1213,6 +1220,17 @@ export class PaperMonitorDatabase {
       params.netR !== undefined ? params.netR : existing.netR ?? null,
       params.mfeR !== undefined ? params.mfeR : existing.mfeR ?? null,
       params.maeR !== undefined ? params.maeR : existing.maeR ?? null,
+      params.reachedSkippedLevel !== undefined
+        ? params.reachedSkippedLevel == null
+          ? null
+          : params.reachedSkippedLevel
+            ? 1
+            : 0
+        : existing.reachedSkippedLevel == null
+          ? null
+          : existing.reachedSkippedLevel
+            ? 1
+            : 0,
       params.fillStatus !== undefined ? params.fillStatus : existing.fillStatus ?? null,
       params.planVersion !== undefined ? params.planVersion : null,
       params.tradePlanJson !== undefined ? params.tradePlanJson : null,
@@ -1487,6 +1505,10 @@ export class PaperMonitorDatabase {
         row.mfe_r !== null && row.mfe_r !== undefined ? Number(row.mfe_r) : null,
       maeR:
         row.mae_r !== null && row.mae_r !== undefined ? Number(row.mae_r) : null,
+      reachedSkippedLevel:
+        row.reached_skipped_level === null || row.reached_skipped_level === undefined
+          ? null
+          : Number(row.reached_skipped_level) === 1,
       resultR:
         isClosedTrackedOutcome(status) &&
         row.risk_multiple !== null &&

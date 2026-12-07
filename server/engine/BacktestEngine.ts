@@ -39,7 +39,60 @@ import {
 import {
   evaluateSharedTradePlanForBacktest,
 } from './TradePlan.ts';
-import type { TradePlan } from '../../src/types/market.ts';
+import type { TradePlan, TradePlanExitReason } from '../../src/types/market.ts';
+
+export interface BacktestSideOccupancy {
+  filledUntilIndex: number;
+  untilBySide: { LONG: number; SHORT: number };
+}
+
+/** Same-side live plan blocks a new candidate. A filled position blocks both sides. */
+export function backtestPlanBlock(
+  barIndex: number,
+  side: 'LONG' | 'SHORT',
+  occupancy: BacktestSideOccupancy
+): 'CONCURRENT_POSITION_ACTIVE' | 'IN_FLIGHT_PLAN' | null {
+  if (barIndex <= occupancy.filledUntilIndex) return 'CONCURRENT_POSITION_ACTIVE';
+  if (barIndex <= occupancy.untilBySide[side]) return 'IN_FLIGHT_PLAN';
+  return null;
+}
+
+export const IN_FLIGHT_PLAN_REASON = 'IN_FLIGHT_PLAN: 同方向已有未結束之 tp-v1 計畫';
+
+export function labelBacktestOutcome(
+  status: string
+): 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' | 'BREAKEVEN' {
+  if (status === 'CLOSED_WIN') return 'WIN';
+  if (status === 'CLOSED_LOSS') return 'LOSS';
+  if (status === 'BREAKEVEN') return 'BREAKEVEN';
+  return 'TIMEOUT_FLAT';
+}
+
+export function summarizeSkippedLevelStats(
+  trades: Array<{ reachedSkippedLevel?: boolean; outcome: string }>
+): {
+  trades: number;
+  reachedSkipped: number;
+  winRateWhenSkipped: number | null;
+} {
+  const withSkipped = trades.filter((trade) => trade.reachedSkippedLevel != null);
+  const reached = withSkipped.filter((trade) => trade.reachedSkippedLevel === true);
+  const wins = reached.filter((trade) => trade.outcome === 'WIN');
+  return {
+    trades: withSkipped.length,
+    reachedSkipped: reached.length,
+    winRateWhenSkipped:
+      reached.length > 0
+        ? Number(((wins.length / reached.length) * 100).toFixed(1))
+        : null,
+  };
+}
+
+export const EMPTY_SKIPPED_LEVEL_STATS = {
+  trades: 0,
+  reachedSkipped: 0,
+  winRateWhenSkipped: null as number | null,
+};
 import {
   DEFAULT_AGGREGATION_WINDOWS,
   evaluateHistoricalVolumeAnomaly,
@@ -466,9 +519,14 @@ export class BacktestEngine {
     let highRiskCount = 0;
     let missingPointInTimeOiOrFundingBars = 0;
 
-    let activeUntilIndex = -1;
-    let shadow1ActiveUntilIndex = -1;
-    let shadow2ActiveUntilIndex = -1;
+    let filledUntilIndex = -1;
+    const activeUntilIndexBySide: { LONG: number; SHORT: number } = { LONG: -1, SHORT: -1 };
+    const shadow1UntilBySide: { LONG: number; SHORT: number } = { LONG: -1, SHORT: -1 };
+    const shadow2UntilBySide: { LONG: number; SHORT: number } = { LONG: -1, SHORT: -1 };
+    let shadow1FilledUntil = -1;
+    let shadow2FilledUntil = -1;
+    let inFlightBlockedCount = 0;
+    let breakevenCount = 0;
     let nearMissOneGateBarCount = 0;
     let nearMissTwoGatesBarCount = 0;
     let shadow1CandidateCount = 0;
@@ -505,7 +563,8 @@ export class BacktestEngine {
       stopPrice: number;
       targetPrice: number;
       exitPrice: number;
-      outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT';
+      outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' | 'BREAKEVEN';
+      exitReason: TradePlanExitReason;
       holdingBars: number;
       entryBarTime: number;
       exitBarTime: number;
@@ -517,47 +576,65 @@ export class BacktestEngine {
       fundingIntervalFallback: boolean;
       mfeR: number;
       maeR: number;
-    } | { kind: 'unfilled'; status: string } | null => {
+      resolvedIdx: number;
+      reachedSkippedLevel?: boolean;
+      kind: 'filled';
+    } | { kind: 'unfilled'; status: string; resolvedIdx: number } | null => {
       if (!plan || plan.status !== 'VALID') return null;
       const priced = pointInTimeFundingRate == null
         ? plan
         : { ...plan, fundingRate: pointInTimeFundingRate };
       const outcome = evaluateSharedTradePlanForBacktest(priced, confirmedKlines);
+      const future = confirmedKlines.filter(
+        (bar) => bar.openTime > priced.createdAtBarCloseMs
+      );
+      const resolvedIdxOf = (futureIdx: number | null): number => {
+        if (futureIdx == null || futureIdx < 0) {
+          return Math.max(0, confirmedKlines.length - 1);
+        }
+        const futureBar = future[futureIdx];
+        if (!futureBar) return Math.max(0, confirmedKlines.length - 1);
+        const idx = confirmedKlines.findIndex((bar) => bar.openTime === futureBar.openTime);
+        return idx >= 0 ? idx : Math.max(0, confirmedKlines.length - 1);
+      };
+      const fillFutureIdx = outcome.fillBarIdx;
+      const exitFutureIdx = outcome.exitBarIdx;
       if (
         !outcome.filled ||
-        outcome.fillBarIdx == null ||
-        outcome.exitBarIdx == null ||
+        fillFutureIdx == null ||
+        exitFutureIdx == null ||
         outcome.status === 'OPEN' ||
         outcome.status === 'EXPIRED_UNFILLED' ||
         outcome.status === 'CANCELLED_STOP_TOUCHED' ||
         outcome.status === 'CANCELLED_TARGET_MISSED'
       ) {
-        return { kind: 'unfilled', status: outcome.status };
+        return {
+          kind: 'unfilled',
+          status: outcome.status,
+          resolvedIdx: resolvedIdxOf(exitFutureIdx),
+        };
       }
-      const future = confirmedKlines.filter(
-        (bar) => bar.openTime > priced.createdAtBarCloseMs
-      );
-      const fillBar = future[outcome.fillBarIdx];
-      const exitBar = future[outcome.exitBarIdx];
-      if (!fillBar || !exitBar) return { kind: 'unfilled', status: outcome.status };
+      const fillBar = future[fillFutureIdx];
+      const exitBar = future[exitFutureIdx];
+      if (!fillBar || !exitBar) {
+        return { kind: 'unfilled', status: outcome.status, resolvedIdx: resolvedIdxOf(exitFutureIdx) };
+      }
       const exitIdx = confirmedKlines.findIndex((bar) => bar.openTime === exitBar.openTime);
-      const outcomeLabel: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' =
-        outcome.status === 'CLOSED_WIN'
-          ? 'WIN'
-          : outcome.status === 'CLOSED_LOSS'
-            ? 'LOSS'
-            : 'TIMEOUT_FLAT';
+      const firstSkipped = priced.skippedLevels?.[0];
       return {
+        kind: 'filled',
         rMultiple: outcome.grossR,
         netRMultiple: outcome.netR,
         totalCostR: outcome.costs?.totalCostR ?? 0,
-        exitIdx: exitIdx >= 0 ? exitIdx : outcome.exitBarIdx,
+        exitIdx: exitIdx >= 0 ? exitIdx : exitFutureIdx,
+        resolvedIdx: exitIdx >= 0 ? exitIdx : resolvedIdxOf(exitFutureIdx),
         entryPrice: priced.entry.price,
         stopPrice: priced.stop.price,
         targetPrice: priced.targets[0]?.price ?? priced.entry.price,
         exitPrice: outcome.exitPrice ?? exitBar.close,
-        outcome: outcomeLabel,
-        holdingBars: outcome.exitBarIdx - outcome.fillBarIdx + 1,
+        outcome: labelBacktestOutcome(outcome.status),
+        exitReason: outcome.exitReason,
+        holdingBars: exitFutureIdx - fillFutureIdx + 1,
         entryBarTime: fillBar.openTime,
         exitBarTime: exitBar.closeTime,
         feeCostR: outcome.costs?.feeCostR ?? 0,
@@ -569,6 +646,9 @@ export class BacktestEngine {
         fundingIntervalFallback: outcome.costs?.fundingIntervalFallback ?? false,
         mfeR: outcome.mfeR,
         maeR: outcome.maeR,
+        ...(firstSkipped
+          ? { reachedSkippedLevel: outcome.mfeR + 1e-9 >= firstSkipped.rr }
+          : {}),
       };
     };
 
@@ -933,13 +1013,23 @@ export class BacktestEngine {
             : 'SHORT'
           : barIntendedDir;
         const shadowPlan = planForDirection(shadowDir);
-        if (i > shadow1ActiveUntilIndex && shadowPlan?.status === 'VALID') {
+        const shadowSide = shadowDir === 'LONG' || shadowDir === 'SHORT' ? shadowDir : null;
+        const shadow1Blocked =
+          shadowSide != null &&
+          backtestPlanBlock(i, shadowSide, {
+            filledUntilIndex: shadow1FilledUntil,
+            untilBySide: shadow1UntilBySide,
+          });
+        if (!shadow1Blocked && shadowSide && shadowPlan?.status === 'VALID') {
           const sim1 = simulatePlanTrade(shadowPlan, pointInTimeFunding);
-          if (sim1 && !('kind' in sim1)) {
-            shadow1ActiveUntilIndex = sim1.exitIdx;
-            shadow1RMultiples.push(sim1.rMultiple);
-            shadow1NetRMultiples.push(sim1.netRMultiple);
-            shadow1CostDrags.push(sim1.totalCostR);
+          if (sim1) {
+            shadow1UntilBySide[shadowSide] = sim1.resolvedIdx;
+            if (sim1.kind === 'filled') {
+              shadow1FilledUntil = sim1.resolvedIdx;
+              shadow1RMultiples.push(sim1.rMultiple);
+              shadow1NetRMultiples.push(sim1.netRMultiple);
+              shadow1CostDrags.push(sim1.totalCostR);
+            }
           }
         }
       }
@@ -952,13 +1042,23 @@ export class BacktestEngine {
             : 'SHORT'
           : barIntendedDir;
         const shadowPlan = planForDirection(shadowDir);
-        if (i > shadow2ActiveUntilIndex && shadowPlan?.status === 'VALID') {
+        const shadowSide = shadowDir === 'LONG' || shadowDir === 'SHORT' ? shadowDir : null;
+        const shadow2Blocked =
+          shadowSide != null &&
+          backtestPlanBlock(i, shadowSide, {
+            filledUntilIndex: shadow2FilledUntil,
+            untilBySide: shadow2UntilBySide,
+          });
+        if (!shadow2Blocked && shadowSide && shadowPlan?.status === 'VALID') {
           const sim2 = simulatePlanTrade(shadowPlan, pointInTimeFunding);
-          if (sim2 && !('kind' in sim2)) {
-            shadow2ActiveUntilIndex = sim2.exitIdx;
-            shadow2RMultiples.push(sim2.rMultiple);
-            shadow2NetRMultiples.push(sim2.netRMultiple);
-            shadow2CostDrags.push(sim2.totalCostR);
+          if (sim2) {
+            shadow2UntilBySide[shadowSide] = sim2.resolvedIdx;
+            if (sim2.kind === 'filled') {
+              shadow2FilledUntil = sim2.resolvedIdx;
+              shadow2RMultiples.push(sim2.rMultiple);
+              shadow2NetRMultiples.push(sim2.netRMultiple);
+              shadow2CostDrags.push(sim2.totalCostR);
+            }
           }
         }
       }
@@ -970,15 +1070,26 @@ export class BacktestEngine {
 
       signalCount++;
 
-      if (i <= activeUntilIndex) {
+      const direction = smcState === 'LONG CANDIDATE' ? 'LONG' : 'SHORT';
+      const occupancyBlock = backtestPlanBlock(i, direction, {
+        filledUntilIndex,
+        untilBySide: activeUntilIndexBySide,
+      });
+      if (occupancyBlock === 'CONCURRENT_POSITION_ACTIVE') {
         decisionEvidence.blockReason =
           'CONCURRENT_POSITION_ACTIVE: 同一標的已有進行中之紙上部位，不重疊開倉';
         decisionEvidence.blockedReason = decisionEvidence.blockReason;
         blockedCount++;
         continue;
       }
+      if (occupancyBlock === 'IN_FLIGHT_PLAN') {
+        decisionEvidence.blockReason = IN_FLIGHT_PLAN_REASON;
+        decisionEvidence.blockedReason = decisionEvidence.blockReason;
+        inFlightBlockedCount++;
+        blockedCount++;
+        continue;
+      }
 
-      const direction = smcState === 'LONG CANDIDATE' ? 'LONG' : 'SHORT';
       const tradePlan = planForDirection(direction);
       if (!tradePlan || tradePlan.status !== 'VALID') {
         notePlanRejection(tradePlan);
@@ -989,8 +1100,11 @@ export class BacktestEngine {
       }
 
       const simulated = simulatePlanTrade(tradePlan, pointInTimeFunding);
-      if (!simulated || 'kind' in simulated) {
-        const unfilledStatus = simulated && 'kind' in simulated ? simulated.status : 'OPEN';
+      if (!simulated || simulated.kind === 'unfilled') {
+        if (simulated && simulated.kind === 'unfilled') {
+          activeUntilIndexBySide[direction] = simulated.resolvedIdx;
+        }
+        const unfilledStatus = simulated && simulated.kind === 'unfilled' ? simulated.status : 'OPEN';
         if (unfilledStatus === 'EXPIRED_UNFILLED') expiredUnfilledCount++;
         else if (String(unfilledStatus).startsWith('CANCELLED')) cancelledBeforeFillCount++;
         decisionEvidence.blockReason = `PLAN_${unfilledStatus}: 限價計畫未成交`;
@@ -1008,10 +1122,14 @@ export class BacktestEngine {
       const outcome = simulated.outcome;
       const holdingBars = simulated.holdingBars;
       const netRMultiple = simulated.netRMultiple;
-      activeUntilIndex = simulated.exitIdx;
+      activeUntilIndexBySide[direction] = simulated.resolvedIdx;
+      filledUntilIndex = simulated.resolvedIdx;
 
-      if (outcome === 'TIMEOUT_FLAT') {
+      if (simulated.exitReason === 'TIME_STOP') {
         expiredCount++;
+      }
+      if (outcome === 'BREAKEVEN') {
+        breakevenCount++;
       }
 
       executedPaperCount++;
@@ -1062,6 +1180,9 @@ export class BacktestEngine {
         fundingIntervalHoursUsed: simulated.fundingIntervalHoursUsed,
         fundingIntervalFallback: simulated.fundingIntervalFallback,
         outcome,
+        ...(simulated.reachedSkippedLevel != null
+          ? { reachedSkippedLevel: simulated.reachedSkippedLevel }
+          : {}),
         evidencesSummary:
           `${scanTag} ${passedLabels || 'SMC 結構共振'} · ${volTag}`.trim(),
         pointInTimeEvidence: decisionEvidence,
@@ -1381,6 +1502,9 @@ export class BacktestEngine {
         planRejectedByReason,
         expiredUnfilledCount,
         cancelledBeforeFillCount,
+        inFlightBlockedCount,
+        breakevenCount,
+        skippedLevelStats: summarizeSkippedLevelStats(trades),
         fillRate:
           executedPaperCount + expiredUnfilledCount + cancelledBeforeFillCount > 0
             ? Number(
@@ -1528,6 +1652,9 @@ export class BacktestEngine {
       planRejectedByReason,
       expiredUnfilledCount,
       cancelledBeforeFillCount,
+      inFlightBlockedCount,
+      breakevenCount,
+      skippedLevelStats: summarizeSkippedLevelStats(trades),
       fillRate:
         executedPaperCount + expiredUnfilledCount + cancelledBeforeFillCount > 0
           ? Number(

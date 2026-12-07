@@ -21,7 +21,9 @@ import {
   MarketRadarCategory,
   MarketTicker,
   PaperFillStatus,
+  PaperLedgerCloseKind,
   PaperLedgerEntry,
+  PaperLedgerExitReason,
   PaperLimitExpiredReason,
   PaperStrategyTrack,
   PaperTrackComparisonStats,
@@ -137,9 +139,11 @@ import {
 } from '../engine/TradingCostModel.ts';
 import { breakevenPrice } from '../engine/TradePlan.ts';
 import {
+  classifyNetR,
   inDefaultPlanStats,
   isClosedTrackedOutcome,
   isOpenTrackedPosition,
+  ledgerOutcome,
 } from '../engine/TrackedOutcome.ts';
 import { DEFAULT_AGGREGATION_WINDOWS } from '../engine/VolumeAnomalyEngine.ts';
 import {
@@ -1187,7 +1191,8 @@ export class RadarDatabase {
         total_cost_r REAL NOT NULL DEFAULT 0,
         cost_config_json TEXT,
         trailing_stop_price REAL,
-        breakeven_armed INTEGER NOT NULL DEFAULT 0
+        breakeven_armed INTEGER NOT NULL DEFAULT 0,
+        exit_reason TEXT
       );
 
       CREATE TABLE IF NOT EXISTS backtest_reports (
@@ -1679,6 +1684,9 @@ export class RadarDatabase {
       this.db.exec(
         `UPDATE paper_trading_ledger SET plan_version = 'legacy-atr' WHERE plan_version IS NULL`
       );
+    }
+    if (!existingLedgerColNames.has('exit_reason')) {
+      this.db.exec('ALTER TABLE paper_trading_ledger ADD COLUMN exit_reason TEXT;');
     }
 
     const resColumns = this.db
@@ -4111,18 +4119,29 @@ export class RadarDatabase {
       fundingIntervalHours?: number | null;
       exitIsLimitFill?: boolean;
       closedAtIso?: string;
+      /**
+       * Why the row is closing. Defaults to MANUAL so only the API close
+       * keeps CLOSED_MANUAL / MANUAL_CANCEL. Automatic callers must pass a kind.
+       */
+      closeKind?: PaperLedgerCloseKind;
     }
   ): PaperLedgerEntry | null {
     const existing = this.getPaperLedgerEntryById(id);
     if (!existing) return null;
     if (existing.status !== 'OPEN') return existing;
 
+    const closeKind: PaperLedgerCloseKind = options?.closeKind ?? 'MANUAL';
     const finalPrice =
       exitPrice !== undefined && Number.isFinite(exitPrice) && exitPrice > 0
         ? exitPrice
         : existing.currentPrice;
 
-    const isUnfilledLimit = existing.fillStatus === 'WAITING_LIMIT';
+    const unfilledKind =
+      closeKind === 'EXPIRED_UNFILLED' ||
+      closeKind === 'CANCELLED_STOP_TOUCHED' ||
+      closeKind === 'CANCELLED_TARGET_MISSED' ||
+      (closeKind === 'MANUAL' && existing.fillStatus === 'WAITING_LIMIT');
+    const isUnfilledLimit = existing.fillStatus === 'WAITING_LIMIT' || unfilledKind;
     const closedAt = options?.closedAtIso ?? new Date().toISOString();
     const closedAtMs = Date.parse(closedAt) || Date.now();
     const entryTimeMs =
@@ -4150,7 +4169,7 @@ export class RadarDatabase {
             (existing.strategyTrack === 'SMC_PULLBACK_LIMIT'
               ? 'LIMIT'
               : 'MARKET'),
-          exitIsLimitFill: options?.exitIsLimitFill ?? false,
+          exitIsLimitFill: options?.exitIsLimitFill ?? closeKind === 'TP',
           fundingRatePer8h: options?.fundingRatePer8h,
           fundingIntervalHours: options?.fundingIntervalHours,
           symbol: existing.symbol,
@@ -4159,32 +4178,86 @@ export class RadarDatabase {
 
     const pnlR = costBreakdown.grossRMultiple;
     const pnlPercent = costBreakdown.grossPnlPercent;
+    const netR = costBreakdown.netRMultiple;
+    const flatBand = 0.05;
+
+    let status: PaperLedgerEntry['status'];
+    let expiredReason: PaperLimitExpiredReason | null = null;
+    let exitReason: PaperLedgerExitReason | null = null;
+    if (isUnfilledLimit) {
+      status = 'CLOSED_EXPIRED';
+      if (closeKind === 'CANCELLED_TARGET_MISSED') expiredReason = 'TARGET_MISSED';
+      else if (closeKind === 'CANCELLED_STOP_TOUCHED') expiredReason = 'INVALIDATED_BEFORE_FILL';
+      else if (closeKind === 'MANUAL') expiredReason = 'MANUAL_CANCEL';
+      else expiredReason = 'TTL_TIMEOUT';
+    } else if (closeKind === 'MANUAL') {
+      status = 'CLOSED_MANUAL';
+      exitReason = 'MANUAL';
+    } else {
+      const klass = classifyNetR(netR, flatBand);
+      status =
+        klass === 'WIN' ? 'CLOSED_WIN' : klass === 'LOSS' ? 'CLOSED_LOSS' : 'CLOSED_BREAKEVEN';
+      exitReason =
+        closeKind === 'TP'
+          ? 'TP1'
+          : closeKind === 'STOP'
+            ? 'STOP'
+            : closeKind === 'GAP_STOP'
+              ? 'GAP_STOP'
+              : closeKind === 'BREAKEVEN'
+                ? 'BREAKEVEN'
+                : closeKind === 'TIME_STOP'
+                  ? 'TIME_STOP'
+                  : null;
+    }
+
+    const callerNotes = typeof notes === 'string' && notes.trim().length > 0 ? notes : null;
+    const netLabel = Number(netR.toFixed(2));
+    const generatedNote = isUnfilledLimit
+      ? closeKind === 'MANUAL'
+        ? '[PAPER ONLY] 未觸價前手動撤銷待回踩限價單 (0R)'
+        : closeKind === 'CANCELLED_TARGET_MISSED'
+          ? '[PAPER ONLY] 限價單未成交前已達標 (0R)'
+          : closeKind === 'CANCELLED_STOP_TOUCHED'
+            ? '[PAPER ONLY] 限價單未成交即失效 (0R)'
+            : '[PAPER ONLY] 限價單逾時未成交 (0R)'
+      : closeKind === 'TP'
+        ? `[PAPER ONLY] 觸及止盈 淨 R ${netLabel}`
+        : closeKind === 'STOP' || closeKind === 'GAP_STOP'
+          ? `[PAPER ONLY] 觸及止損 淨 R ${netLabel}`
+          : closeKind === 'BREAKEVEN'
+            ? `[PAPER ONLY] 保本出場 淨 R ${netLabel}`
+            : closeKind === 'TIME_STOP'
+              ? `[PAPER ONLY] 時間止損 淨 R ${netLabel}`
+              : closeKind === 'BACKTEST_RECORD'
+                ? `[PAPER ONLY] BACKTEST_PAPER_RECORD 淨 R ${netLabel}`
+                : `[PAPER ONLY] 手動平倉 淨 R ${netLabel}`;
 
     const stmt = this.db.prepare(`
       UPDATE paper_trading_ledger
       SET current_price = ?, exit_price = ?, status = ?,
           pnl_r = ?, pnl_percent = ?, closed_at = ?, expired_reason = ?, notes = ?,
-          gross_pnl_r = ?, net_pnl_r = ?, fee_cost_r = ?, slippage_cost_r = ?, funding_cost_r = ?, total_cost_r = ?
+          gross_pnl_r = ?, net_pnl_r = ?, fee_cost_r = ?, slippage_cost_r = ?, funding_cost_r = ?, total_cost_r = ?,
+          exit_reason = ?
       WHERE id = ?
     `);
 
     stmt.run(
       finalPrice,
       finalPrice,
-      isUnfilledLimit ? 'CLOSED_EXPIRED' : 'CLOSED_MANUAL',
+      status,
       pnlR,
       pnlPercent,
       closedAt,
-      isUnfilledLimit ? 'MANUAL_CANCEL' : null,
-      isUnfilledLimit
-        ? '[PAPER ONLY] 未觸價前手動撤銷待回踩限價單 (0R)'
-        : notes || existing.notes,
+      expiredReason,
+      callerNotes ?? generatedNote,
       costBreakdown.grossRMultiple,
       costBreakdown.netRMultiple,
       costBreakdown.feeCostR,
       costBreakdown.slippageCostR,
       costBreakdown.fundingCostR,
       costBreakdown.totalCostR,
+      exitReason,
       id
     );
 
@@ -4209,12 +4282,30 @@ export class RadarDatabase {
   }
 
   public getPaperTrackComparisonStats(
-    includeDemo = false
+    includeDemo = false,
+    opts?: { planVersion?: string | 'all' }
   ): PaperTrackComparisonStats {
-    const allEntries = this.listPaperLedgerEntries(500);
+    const allEntries = (
+      this.db
+        .prepare(`SELECT * FROM paper_trading_ledger ORDER BY id ASC`)
+        .all() as Array<Record<string, unknown>>
+    ).map((row) => this.mapPaperLedgerRow(row));
     const liveEntries = allEntries.filter((e) => !e.isDemo);
     const totalDemoExcluded = allEntries.length - liveEntries.length;
     const scopedEntries = includeDemo ? allEntries : liveEntries;
+    const requestedVersion = opts?.planVersion;
+    const planVersionScope = requestedVersion === 'all' ? 'all' : (requestedVersion ?? 'tp-v1');
+    const excludedLegacyCount =
+      requestedVersion === 'all'
+        ? 0
+        : scopedEntries.filter((entry) => entry.planVersion === 'legacy-atr').length;
+    const versionAllows = (entry: PaperLedgerEntry, track: PaperStrategyTrack): boolean => {
+      const version = entry.planVersion ?? null;
+      if (requestedVersion === 'all') return true;
+      if (version === 'legacy-atr') return false;
+      if (track === 'SMC_PULLBACK_LIMIT') return version === planVersionScope;
+      return version == null;
+    };
 
     const trackDefs: Array<{ track: PaperStrategyTrack; labelZh: string }> = [
       { track: 'EARLY_IGNITION', labelZh: '早鳥起漲進場 (Early Ignition)' },
@@ -4226,19 +4317,17 @@ export class RadarDatabase {
     const tracks: PaperTrackMetricSummary[] = trackDefs.map(
       ({ track, labelZh }) => {
         const entries = scopedEntries.filter(
-          (e) => (e.strategyTrack ?? 'MANUAL_OBSERVATION') === track
+          (e) =>
+            (e.strategyTrack ?? 'MANUAL_OBSERVATION') === track &&
+            versionAllows(e, track)
         );
         const waitingLimitCount = entries.filter(
           (e) => e.status === 'OPEN' && e.fillStatus === 'WAITING_LIMIT'
         ).length;
         const expiredLimitCount = entries.filter(
-          (e) =>
-            e.status === 'CLOSED_EXPIRED' ||
-            (e.fillStatus === 'WAITING_LIMIT' && e.status !== 'OPEN')
+          (e) => e.status === 'CLOSED_EXPIRED' && e.fillStatus === 'WAITING_LIMIT'
         ).length;
-        const filledEntries = entries.filter(
-          (e) => (e.fillStatus ?? 'FILLED') === 'FILLED'
-        );
+        const filledEntries = entries.filter((e) => e.fillStatus === 'FILLED');
         const fillDenom = filledEntries.length + expiredLimitCount;
         const fillRatePercent =
           fillDenom > 0
@@ -4247,26 +4336,24 @@ export class RadarDatabase {
         const openFilledCount = filledEntries.filter(
           (e) => e.status === 'OPEN'
         ).length;
-        const closedFilled = filledEntries.filter((e) => e.status !== 'OPEN');
+        const closedFilled = filledEntries.filter((e) => {
+          const outcome = ledgerOutcome(e);
+          return outcome === 'WIN' || outcome === 'LOSS' || outcome === 'FLAT';
+        });
 
-        const getNetR = (e: PaperLedgerEntry) => e.netPnlR ?? e.pnlR;
+        const getNetR = (e: PaperLedgerEntry) =>
+          e.netPnlR != null && Number.isFinite(e.netPnlR) ? e.netPnlR : e.pnlR;
+        const getGrossR = (e: PaperLedgerEntry) => e.grossPnlR ?? e.pnlR;
         const getCostR = (e: PaperLedgerEntry) => e.totalCostR ?? 0;
+        const outcomeOf = (e: PaperLedgerEntry) => ledgerOutcome(e);
 
-        const winCount = closedFilled.filter(
-          (e) =>
-            e.status === 'CLOSED_WIN' ||
-            (e.status === 'CLOSED_MANUAL' && e.pnlR > 0)
-        ).length;
-        const lossCount = closedFilled.filter(
-          (e) =>
-            e.status === 'CLOSED_LOSS' ||
-            (e.status === 'CLOSED_MANUAL' && e.pnlR < 0)
-        ).length;
-        const netWinCount = closedFilled.filter((e) => getNetR(e) > 0).length;
+        const winCount = closedFilled.filter((e) => outcomeOf(e) === 'WIN').length;
+        const lossCount = closedFilled.filter((e) => outcomeOf(e) === 'LOSS').length;
+        const flatCount = closedFilled.filter((e) => outcomeOf(e) === 'FLAT').length;
 
-        const closedCount = closedFilled.length;
+        const closedCount = winCount + lossCount + flatCount;
         const totalPnlR = Number(
-          closedFilled.reduce((acc, e) => acc + e.pnlR, 0).toFixed(2)
+          closedFilled.reduce((acc, e) => acc + getNetR(e), 0).toFixed(2)
         );
         const avgPnlR =
           closedCount > 0 ? Number((totalPnlR / closedCount).toFixed(2)) : null;
@@ -4275,16 +4362,18 @@ export class RadarDatabase {
             ? Number(((winCount / closedCount) * 100).toFixed(1))
             : null;
 
-        const netTotalPnlR = Number(
-          closedFilled.reduce((acc, e) => acc + getNetR(e), 0).toFixed(2)
+        const netTotalPnlR = totalPnlR;
+        const netAvgPnlR = avgPnlR;
+        const netWinRatePercent = winRatePercent;
+        const grossTotalPnlR = Number(
+          closedFilled.reduce((acc, e) => acc + getGrossR(e), 0).toFixed(2)
         );
-        const netAvgPnlR =
+        const grossAvgPnlR =
+          closedCount > 0 ? Number((grossTotalPnlR / closedCount).toFixed(2)) : null;
+        const grossWinCount = closedFilled.filter((e) => getGrossR(e) > 0).length;
+        const grossWinRatePercent =
           closedCount > 0
-            ? Number((netTotalPnlR / closedCount).toFixed(2))
-            : null;
-        const netWinRatePercent =
-          closedCount > 0
-            ? Number(((netWinCount / closedCount) * 100).toFixed(1))
+            ? Number(((grossWinCount / closedCount) * 100).toFixed(1))
             : null;
         const totalCostDrag = closedFilled.reduce(
           (acc, e) => acc + getCostR(e),
@@ -4295,32 +4384,15 @@ export class RadarDatabase {
             ? Number((totalCostDrag / closedCount).toFixed(3))
             : null;
 
-        const grossWinR = closedFilled
-          .filter((e) => e.pnlR > 0)
-          .reduce((acc, e) => acc + e.pnlR, 0);
-        const grossLossR = Math.abs(
-          closedFilled
-            .filter((e) => e.pnlR < 0)
-            .reduce((acc, e) => acc + e.pnlR, 0)
-        );
-        const profitFactor =
-          closedCount === 0
-            ? null
-            : grossLossR > 0
-              ? Number((grossWinR / grossLossR).toFixed(2))
-              : grossWinR > 0
-                ? 99.9
-                : null;
-
         const netWinR = closedFilled
-          .filter((e) => getNetR(e) > 0)
+          .filter((e) => outcomeOf(e) === 'WIN')
           .reduce((acc, e) => acc + getNetR(e), 0);
         const netLossR = Math.abs(
           closedFilled
-            .filter((e) => getNetR(e) <= 0)
+            .filter((e) => outcomeOf(e) === 'LOSS')
             .reduce((acc, e) => acc + getNetR(e), 0)
         );
-        const netProfitFactor =
+        const profitFactor =
           closedCount === 0
             ? null
             : netLossR > 0
@@ -4328,6 +4400,7 @@ export class RadarDatabase {
               : netWinR > 0
                 ? 99.9
                 : null;
+        const netProfitFactor = profitFactor;
 
         const bestR =
           closedCount > 0
@@ -4350,10 +4423,14 @@ export class RadarDatabase {
           closedCount,
           winCount,
           lossCount,
+          flatCount,
           winRatePercent,
           avgPnlR,
           totalPnlR,
           profitFactor,
+          grossWinRatePercent,
+          grossTotalPnlR,
+          grossAvgPnlR,
           netWinRatePercent,
           netAvgPnlR,
           netTotalPnlR,
@@ -4383,11 +4460,11 @@ export class RadarDatabase {
     const smcMarket = tracks.find((t) => t.track === 'FORMAL_SMC_MARKET');
     const pullback = tracks.find((t) => t.track === 'SMC_PULLBACK_LIMIT');
     const pullbackVsChaseDeltaR =
-      smcMarket?.avgPnlR !== null &&
-      smcMarket?.avgPnlR !== undefined &&
-      pullback?.avgPnlR !== null &&
-      pullback?.avgPnlR !== undefined
-        ? Number((pullback.avgPnlR - smcMarket.avgPnlR).toFixed(2))
+      smcMarket?.grossAvgPnlR !== null &&
+      smcMarket?.grossAvgPnlR !== undefined &&
+      pullback?.grossAvgPnlR !== null &&
+      pullback?.grossAvgPnlR !== undefined
+        ? Number((pullback.grossAvgPnlR - smcMarket.grossAvgPnlR).toFixed(2))
         : null;
     const netPullbackVsChaseDeltaR =
       smcMarket?.netAvgPnlR !== null &&
@@ -4401,6 +4478,8 @@ export class RadarDatabase {
       scope: includeDemo ? 'ALL_INCLUDING_DEMO' : 'LIVE_ONLY',
       totalIncludedEntries: scopedEntries.length,
       totalDemoExcluded: includeDemo ? 0 : totalDemoExcluded,
+      planVersionScope,
+      excludedLegacyCount,
       tracks,
       leaderTrack,
       pullbackVsChaseDeltaR,
@@ -4484,6 +4563,15 @@ export class RadarDatabase {
         : null,
       expiresAt: r.expires_at ? String(r.expires_at) : null,
       expiredReason,
+      exitReason:
+        r.exit_reason === 'TP1' ||
+        r.exit_reason === 'STOP' ||
+        r.exit_reason === 'GAP_STOP' ||
+        r.exit_reason === 'BREAKEVEN' ||
+        r.exit_reason === 'TIME_STOP' ||
+        r.exit_reason === 'MANUAL'
+          ? r.exit_reason
+          : null,
       entryPrice: Number(r.entry_price),
       invalidationPrice: Number(r.invalidation_price),
       trailingStopPrice:

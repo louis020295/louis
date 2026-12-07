@@ -875,7 +875,8 @@ export type DealingRangeLabel =
   | 'IN_DISCOUNT'
   | 'IN_PREMIUM'
   | 'IN_OTE'
-  | 'AT_EQUILIBRIUM';
+  | 'AT_EQUILIBRIUM'
+  | 'PROVISIONAL_EDGE';
 
 export interface PremiumDiscountRange {
   timeframe?: Timeframe;
@@ -896,6 +897,11 @@ export interface PremiumDiscountRange {
   swingLowIndex?: number | null;
   swingHighTime?: number | null;
   swingLowTime?: number | null;
+  /** Price left every confirmed swing. The far edge is not a confirmed pivot. */
+  provisional?: boolean;
+  provisionalEdge?: 'HIGH' | 'LOW' | null;
+  /** Open time of the confirmed swing the provisional range is anchored on. */
+  provisionalSinceTime?: number | null;
 }
 
 export interface SmcEventSequenceStep {
@@ -969,6 +975,13 @@ export type TargetSource =
   | 'HTF_SWING'
   | 'R_MULTIPLE_FALLBACK';
 
+/** A liquidity level the 0.5R TP1 floor dropped. Nearest first, at most three. */
+export interface SkippedLiquidityLevel {
+  price: number;
+  rr: number;
+  source: TargetSource;
+}
+
 export interface TradePlanTarget {
   label: 'TP1' | 'TP2' | 'TP3';
   price: number;
@@ -982,6 +995,8 @@ export interface TradePlanTarget {
   closePct: number;
   /** True when this level is the 2R display fallback, not a liquidity pool. */
   displayOnly?: boolean;
+  /** Member prices when this target is a cluster. Span stays within targetMergeRr. */
+  mergedFrom?: number[];
 }
 
 export interface TradePlan {
@@ -1016,6 +1031,11 @@ export interface TradePlan {
     widenedToMinRisk: boolean;
   };
   targets: TradePlanTarget[];
+  /**
+   * Levels below minTp1GrossRr, nearest first, at most three.
+   * Empty when nothing was dropped. The 0.5R floor itself is unchanged.
+   */
+  skippedLevels?: SkippedLiquidityLevel[];
   rr: { tp1: number; weighted: number; netTp1: number };
   breakeven: { triggerR: number; price: number; coversPct: number };
   timeStop: { maxBarsAfterFill: number };
@@ -1076,6 +1096,7 @@ export interface EntryZoneAnalysis {
     netRr: number;
     source: TargetSource;
   }>;
+  skippedLevels?: SkippedLiquidityLevel[];
   headlineZh: string;
   actionAdviceZh: string;
 }
@@ -1458,7 +1479,12 @@ export interface BacktestTradeRecord {
   fundingRateUsed?: number;
   fundingIntervalHoursUsed?: number;
   fundingIntervalFallback?: boolean;
-  outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT';
+  outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' | 'BREAKEVEN';
+  /**
+   * Set only when the plan skipped a level under the TP1 floor.
+   * True when MFE reached that nearest skipped level.
+   */
+  reachedSkippedLevel?: boolean;
   evidencesSummary: string;
   pointInTimeEvidence?: BacktestPointInTimeSignalEvidence;
 }
@@ -1565,6 +1591,10 @@ export interface BacktestResult {
   executedPaperCount: number;
   blockedCount: number;
   expiredCount: number;
+  /** Time-stop exits only. A breakeven stop is breakevenCount. */
+  breakevenCount?: number;
+  /** Same-side candidates blocked by a still-live tp-v1 plan. */
+  inFlightBlockedCount?: number;
   insufficientDataCount: number;
   waitCount: number;
   watchCount: number;
@@ -1602,6 +1632,16 @@ export interface BacktestResult {
   expiredUnfilledCount?: number;
   cancelledBeforeFillCount?: number;
   fillRate?: number | null;
+  /**
+   * Closed trades whose plan skipped a level under the TP1 floor.
+   * Present even when there are zero trades.
+   * winRateWhenSkipped is the win rate among trades whose MFE reached that level.
+   */
+  skippedLevelStats?: {
+    trades: number;
+    reachedSkipped: number;
+    winRateWhenSkipped: number | null;
+  };
   trades: BacktestTradeRecord[];
   pointInTimeVolumeSnapshots?: BacktestPointInTimeVolumeSnapshot[];
   pointInTimeDecisions?: BacktestPointInTimeSignalEvidence[];
@@ -1690,6 +1730,28 @@ export type PaperLimitExpiredReason =
   | 'INVALIDATED_BEFORE_FILL'
   | 'MANUAL_CANCEL';
 
+/** Why a paper ledger row was closed. MANUAL is only the API close. */
+export type PaperLedgerCloseKind =
+  | 'TP'
+  | 'STOP'
+  | 'GAP_STOP'
+  | 'BREAKEVEN'
+  | 'TIME_STOP'
+  | 'EXPIRED_UNFILLED'
+  | 'CANCELLED_STOP_TOUCHED'
+  | 'CANCELLED_TARGET_MISSED'
+  | 'BACKTEST_RECORD'
+  | 'MANUAL';
+
+/** Filled-exit label. Unfilled rows and legacy rows leave this null. */
+export type PaperLedgerExitReason =
+  | 'TP1'
+  | 'STOP'
+  | 'GAP_STOP'
+  | 'BREAKEVEN'
+  | 'TIME_STOP'
+  | 'MANUAL';
+
 export interface PaperLedgerEntry {
   id: number;
   symbol: string;
@@ -1704,6 +1766,8 @@ export interface PaperLedgerEntry {
   entryAnchorLabel?: string | null;
   expiresAt?: string | null;
   expiredReason?: PaperLimitExpiredReason | null;
+  /** Filled exit label. Null on legacy rows and on unfilled cancels. */
+  exitReason?: PaperLedgerExitReason | null;
   entryPrice: number;
   invalidationPrice: number;
   trailingStopPrice?: number | null;
@@ -1751,10 +1815,16 @@ export interface PaperTrackMetricSummary {
   closedCount: number;
   winCount: number;
   lossCount: number;
+  /** Net-R flats inside the 0.05 band. Not wins. */
+  flatCount?: number;
   winRatePercent: number | null;
   avgPnlR: number | null;
   totalPnlR: number;
   profitFactor: number | null;
+  /** Gross R figures. The headline win rate and PnL above are net. */
+  grossWinRatePercent?: number | null;
+  grossTotalPnlR?: number;
+  grossAvgPnlR?: number | null;
   netWinRatePercent?: number | null;
   netAvgPnlR?: number | null;
   netTotalPnlR?: number;
@@ -1768,6 +1838,10 @@ export interface PaperTrackComparisonStats {
   scope: 'LIVE_ONLY' | 'ALL_INCLUDING_DEMO';
   totalIncludedEntries: number;
   totalDemoExcluded: number;
+  /** tp-v1 by default. 'all' includes legacy-atr. */
+  planVersionScope?: string;
+  /** legacy-atr rows left out of the headline tracks. */
+  excludedLegacyCount?: number;
   tracks: PaperTrackMetricSummary[];
   leaderTrack: PaperStrategyTrack | null;
   pullbackVsChaseDeltaR: number | null;
@@ -2744,6 +2818,11 @@ export interface PaperTrackedSignalRecord {
   fillStatus?: string | null;
   mfeR?: number | null;
   maeR?: number | null;
+  /**
+   * Closed tp-v1 trades only. True when MFE reached the nearest skipped level.
+   * Null when the plan had no skipped level.
+   */
+  reachedSkippedLevel?: boolean | null;
   exitTime: string | null;
   paperOpenedAt?: string | null;
   paperClosedAt?: string | null;
