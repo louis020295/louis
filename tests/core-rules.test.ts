@@ -27,6 +27,7 @@ import {
 } from '../server/engine/BtcCorrelationEngine.ts';
 import { evaluateCrossExchangeDivergence } from '../server/engine/CrossExchangeDivergenceEngine.ts';
 import { computeDerivativesStructure } from '../server/engine/DerivativesStructureEngine.ts';
+import { classifyCvdFromKlines } from '../server/engine/SignalConfidence.ts';
 import {
   classifyUtcTradingSession,
   computeKeyLevelsAndSession,
@@ -2957,16 +2958,18 @@ describe('12. 第一層市場雷達與第二層 SMC/ICT 分類分離與 finalTra
   it('11. DerivativesStructureEngine：驗證 OI×價格四象限、真實 Taker CVD 買賣背離、資金費率擠壓與清算池估算，以及資料缺失誠實回報 UNAVAILABLE', () => {
     const baseOpen = 1_700_000_000_000;
     const stepMs = 15 * 60_000;
-    const klines = Array.from({ length: 20 }, (_, i) => {
-      // Price drifts down overall while second half has strong taker buy absorption
-      const close = i < 10 ? 105 - i * 0.6 : 99 - (i - 10) * 0.25;
-      const buyRatio = i < 10 ? 0.42 : 0.68;
+    // 32-bar window, price −2%, taker imbalance +12% (buy ratio 0.56).
+    // Legal BULLISH_ABSORPTION under the 1% / 8% rule. atr14 1.5 keeps the
+    // price floor at 1% so the card and classifyCvdFromKlines agree.
+    const klines = Array.from({ length: 32 }, (_, i) => {
+      const close = 100 - (i / 31) * 2;
+      const buyRatio = 0.56;
       const quoteVolume = 1_000_000;
       return {
         openTime: baseOpen + i * stepMs,
-        open: close + 0.2,
-        high: i === 5 ? 108 : close + 1.1,
-        low: i === 14 ? 93 : close - 1.0,
+        open: close + 0.05,
+        high: i === 8 ? close + 1.2 : close + 0.35,
+        low: i === 20 ? close - 2.2 : close - 0.35,
         close,
         volume: 10_000,
         closeTime: baseOpen + i * stepMs + stepMs - 1,
@@ -3009,7 +3012,7 @@ describe('12. 第一層市場雷達與第二層 SMC/ICT 分類分離與 finalTra
     const res = computeDerivativesStructure({
       symbol: 'SOLUSDT',
       timeframe: '15m',
-      lastPrice: 97,
+      lastPrice: 98,
       atr14: 1.5,
       klines,
       oiSeries,
@@ -3022,6 +3025,10 @@ describe('12. 第一層市場雷達與第二層 SMC/ICT 分類分離與 finalTra
     assert.equal(res.oiRegime.regime, 'SHORT_BUILDUP');
     assert.equal(res.cvd.status, 'READY');
     assert.equal(res.cvd.divergence, 'BULLISH_ABSORPTION');
+    assert.equal(classifyCvdFromKlines(klines, { atr14: 1.5 }), res.cvd.divergence);
+    assert.match(res.cvd.interpretationZh, /窗口價格/);
+    assert.match(res.cvd.interpretationZh, /失衡/);
+    assert.match(res.cvd.interpretationZh, /門檻/);
     assert.equal(res.funding.status, 'READY');
     assert.equal(res.funding.squeezeBias, 'SHORT_SQUEEZE_RISK');
     assert.ok(res.liquidityClusters.some((c) => c.side === 'BUY_SIDE_LIQ'));

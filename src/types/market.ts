@@ -1485,6 +1485,12 @@ export interface BacktestTradeRecord {
    * True when MFE reached that nearest skipped level.
    */
   reachedSkippedLevel?: boolean;
+  /**
+   * Fill-bar favourable / adverse excursion in R, copied from the shared
+   * plan simulator. Present on filled trades only; unfilled rows are not trades.
+   */
+  mfeR?: number;
+  maeR?: number;
   evidencesSummary: string;
   pointInTimeEvidence?: BacktestPointInTimeSignalEvidence;
 }

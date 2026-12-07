@@ -11,6 +11,7 @@ import {
   IN_FLIGHT_PLAN_REASON,
   backtestPlanBlock,
   labelBacktestOutcome,
+  simulateBacktestPlanTrade,
   summarizeSkippedLevelStats,
 } from '../server/engine/BacktestEngine.ts';
 import { computePremiumDiscount } from '../server/engine/PremiumDiscount.ts';
@@ -505,6 +506,8 @@ describe('step 4 trade-plan hardening', () => {
     assert.equal(smc.winCount, 1);
     assert.equal(smc.lossCount, 1);
     assert.equal(smc.flatCount, 1);
+    assert.equal(smc.bestR, 1.4);
+    assert.equal(smc.worstR, -1.1);
     assert.equal(smc.fillRatePercent, 75);
     assert.equal(smc.totalEntries, 604);
     assert.ok((smc.grossWinRatePercent ?? 0) > (smc.winRatePercent ?? 0));
@@ -832,6 +835,119 @@ describe('step 4 trade-plan hardening', () => {
     });
     assert.ok(!built.targets.some((target) => Math.abs(target.price - provisionalHigh) < 1e-6));
     assert.ok(!built.targets.some((target) => target.source === 'RANGE_EDGE' && target.sourceRef.includes('high')));
-    assert.equal(SMC_RULE_VERSION, 'v1.3.0-smc-trade-plan-step4');
+    assert.equal(SMC_RULE_VERSION, 'v1.3.0-smc-trade-plan-step5');
+  });
+
+  it('H. a filled backtest trade copies mfeR and maeR, and an unfilled plan does not invent them', () => {
+    const entry = 0.6438;
+    const low = 0.6362;
+    const risk = (entry - low) / 1.37;
+    const akt = plan({
+      symbol: 'AKTUSDT',
+      createdAtBarCloseMs: 500,
+      entry: {
+        anchor: 'FVG',
+        zoneLow: entry - 0.001,
+        zoneHigh: entry + 0.001,
+        pricing: 'MID',
+        price: entry,
+        orderType: 'LIMIT',
+        expiresAfterBars: 4,
+        cancelIf: { stopTouchedBeforeFill: true, tp1TouchedBeforeFill: true },
+      },
+      stop: {
+        anchor: 'SWEEP_WICK',
+        anchorPrice: entry - risk,
+        bufferAtr: 0,
+        price: entry - risk,
+        riskPct: 1,
+        riskAtr: 1,
+        widenedToMinRisk: false,
+      },
+      targets: [
+        { label: 'TP1', price: entry + risk * 3, source: 'SWING', sourceRef: 'far', rr: 3, netRr: 2, closePct: 100 },
+      ],
+    });
+    const fill = bar({
+      openTime: 1_000,
+      open: 0.6488,
+      high: 0.6488,
+      low,
+      close: 0.6416,
+    });
+    const direct = evaluateSharedTradePlanForBacktest(akt, [fill]);
+    const simulated = simulateBacktestPlanTrade(akt, [fill], null);
+    assert.ok(simulated && simulated.kind === 'filled');
+    assert.equal(simulated.mfeR, direct.mfeR);
+    assert.equal(simulated.maeR, direct.maeR);
+    assert.equal(simulated.mfeR, 0);
+    assert.ok(simulated.maeR > 0);
+    const report = {
+      trades: [
+        {
+          netRMultiple: simulated.netRMultiple,
+          mfeR: simulated.mfeR,
+          maeR: simulated.maeR,
+          reachedSkippedLevel: simulated.reachedSkippedLevel,
+        },
+      ],
+    };
+    assert.equal(report.trades[0].mfeR, direct.mfeR);
+    assert.equal(report.trades[0].maeR, direct.maeR);
+    assert.equal(report.trades[0].reachedSkippedLevel, undefined);
+    const engineSrc = fs.readFileSync(
+      new URL('../server/engine/BacktestEngine.ts', import.meta.url),
+      'utf8'
+    );
+    assert.match(engineSrc, /mfeR:\s*simulated\.mfeR/);
+    assert.match(engineSrc, /maeR:\s*simulated\.maeR/);
+
+    const untouched = simulateBacktestPlanTrade(
+      plan({ createdAtBarCloseMs: 500 }),
+      [bar({ openTime: 1_000, open: 110, high: 111, low: 109, close: 110 })],
+      null
+    );
+    assert.equal(untouched?.kind, 'unfilled');
+    assert.equal(untouched != null && 'mfeR' in untouched, false);
+    assert.equal(untouched != null && 'maeR' in untouched, false);
+  });
+
+  it('I. skipped-level reach on the filled backtest trade matches mfeR', () => {
+    const withSkip = plan({
+      createdAtBarCloseMs: 500,
+      skippedLevels: [{ price: 101, rr: 0.5, source: 'SWING' }],
+      targets: [
+        { label: 'TP1', price: 110, source: 'HTF_SWING', sourceRef: '1h', rr: 5, netRr: 4, closePct: 100 },
+      ],
+    });
+    const missedBars = [bar({ openTime: 1_000, open: 101, high: 101.2, low: 99.2, close: 99.4 })];
+    const reachedBars = [bar({ openTime: 1_000, open: 99.5, high: 101.2, low: 99.2, close: 101 })];
+    const missed = simulateBacktestPlanTrade(withSkip, missedBars, null);
+    const reached = simulateBacktestPlanTrade(withSkip, reachedBars, null);
+    const missedDirect = evaluateSharedTradePlanForBacktest(withSkip, missedBars);
+    const reachedDirect = evaluateSharedTradePlanForBacktest(withSkip, reachedBars);
+    assert.ok(missed && missed.kind === 'filled');
+    assert.ok(reached && reached.kind === 'filled');
+    assert.equal(missed.mfeR, missedDirect.mfeR);
+    assert.equal(missed.maeR, missedDirect.maeR);
+    assert.equal(reached.mfeR, reachedDirect.mfeR);
+    assert.equal(reached.maeR, reachedDirect.maeR);
+    const firstSkipped = withSkip.skippedLevels![0];
+    assert.equal(missed.reachedSkippedLevel, false);
+    assert.equal(missed.mfeR + 1e-9 >= firstSkipped.rr, false);
+    const report = {
+      trades: [
+        {
+          mfeR: reached.mfeR,
+          maeR: reached.maeR,
+          reachedSkippedLevel: reached.reachedSkippedLevel,
+          netRMultiple: reached.netRMultiple,
+        },
+      ],
+    };
+    assert.equal(report.trades[0].mfeR, reachedDirect.mfeR);
+    assert.equal(report.trades[0].maeR, reachedDirect.maeR);
+    assert.equal(report.trades[0].reachedSkippedLevel, report.trades[0].mfeR + 1e-9 >= firstSkipped.rr);
+    assert.equal(report.trades[0].reachedSkippedLevel, true);
   });
 });

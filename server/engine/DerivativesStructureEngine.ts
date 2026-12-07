@@ -10,6 +10,7 @@ import {
   Timeframe,
 } from '../../src/types/market.ts';
 import { calculateConfirmedAtr14 } from './SmcRuleEngine.ts';
+import { analyseCvdFromKlines, describeCvdAnalysis } from './SignalConfidence.ts';
 import {
   annualizedFundingPercent,
   DEFAULT_FUNDING_INTERVAL_HOURS,
@@ -287,48 +288,16 @@ export function computeDerivativesStructure(params: {
     };
   });
 
-  if (cvdValidKlines.length >= 8 && barDeltas.length >= 8 && totalQuoteVol > 0) {
+  const cvdAnalysis = analyseCvdFromKlines(closedKlines, { atr14 });
+  const cvdDescribed = describeCvdAnalysis(cvdAnalysis);
+  divergence = cvdAnalysis.divergence;
+  divergenceLabelZh = cvdDescribed.divergenceLabelZh;
+  cvdInterpretationZh = cvdDescribed.interpretationZh;
+  if (cvdAnalysis.divergence !== 'UNAVAILABLE' && barDeltas.length > 0 && totalQuoteVol > 0) {
     cvdStatus = 'READY';
     netDeltaUsd = roundTo(runningCvd, 2);
     latestBarDeltaUsd = barDeltas[barDeltas.length - 1].barDelta;
     takerBuyRatioPct = roundTo((totalTakerBuy / totalQuoteVol) * 100, 1);
-
-    const split = Math.floor(barDeltas.length / 2);
-    const firstClose = barDeltas[0].close;
-    const midClose = barDeltas[split - 1].close;
-    const lastClose = barDeltas[barDeltas.length - 1].close;
-    const periodPricePct = ((lastClose - firstClose) / firstClose) * 100;
-    const secondHalfPricePct = ((lastClose - midClose) / midClose) * 100;
-    const secondHalfDelta = barDeltas
-      .slice(split)
-      .reduce((acc, x) => acc + x.barDelta, 0);
-
-    if (
-      (periodPricePct <= -0.35 || secondHalfPricePct <= -0.35) &&
-      secondHalfDelta > 0
-    ) {
-      divergence = 'BULLISH_ABSORPTION';
-      divergenceLabelZh = '看漲吸收背離 (Bullish Absorption)';
-      cvdInterpretationZh = `價格區間回落但後半段主動買盤淨流入 +$${Math.abs(Math.round(secondHalfDelta)).toLocaleString()}，顯示低檔有主動買單承接。`;
-    } else if (
-      (periodPricePct >= 0.35 || secondHalfPricePct >= 0.35) &&
-      secondHalfDelta < 0
-    ) {
-      divergence = 'BEARISH_EXHAUSTION';
-      divergenceLabelZh = '看跌派發背離 (Bearish Exhaustion)';
-      cvdInterpretationZh = `價格區間墊高但後半段主動賣盤淨流出 -$${Math.abs(Math.round(secondHalfDelta)).toLocaleString()}，追高買盤動能減弱。`;
-    } else if (
-      (periodPricePct >= 0.35 && netDeltaUsd > 0) ||
-      (periodPricePct <= -0.35 && netDeltaUsd < 0)
-    ) {
-      divergence = 'CONFIRMED_TREND';
-      divergenceLabelZh = '主動流量順勢確認 (Confirmed Trend)';
-      cvdInterpretationZh = `近 ${barDeltas.length} 根主動買盤佔比 ${takerBuyRatioPct}%，CVD 與價格趨勢同向共振。`;
-    } else {
-      divergence = 'NONE';
-      divergenceLabelZh = '買賣盤大致均衡 (無背離)';
-      cvdInterpretationZh = `近 ${barDeltas.length} 根 Taker 主動買盤佔比 ${takerBuyRatioPct}%，多空主動單力道接近平衡。`;
-    }
   }
 
   // ========================================================================
