@@ -23,10 +23,12 @@
  *   confirm: price in the trade direction by >= 0.25% AND oiChange >= +0.5% → +oiConfirm
  *   weaker: |price| >= 0.25% AND oiChange <= −0.5% → oiFalling (falling OI is not new positioning)
  *
- * CVD (taker buy quote − taker sell quote, same 0.35% split as DerivativesStructureEngine)
- *   bullish absorption (price down, second-half delta > 0) supports long
- *   bearish exhaustion (price up, second-half delta < 0) supports short
- *   confirmed trend supports the side matching the net price change
+ * CVD (last 32 closed primary bars, same window for price and imbalance; confidence only)
+ *   priceThresholdPct = max(1.0, 0.5 × atrPercent), atrPercent = atr14 / lastClose × 100
+ *   imbalance = netDelta / quoteVolume on that window; minimum absolute imbalance 0.08
+ *   bullish absorption: price ≤ −threshold and imbalance ≥ +0.08, supports long
+ *   bearish exhaustion: price ≥ +threshold and imbalance ≤ −0.08, supports short
+ *   confirmed trend: same sign past both thresholds, aligned to this window's price
  *
  * OBI at ±0.5% / ±1% / ±2% of mid
  *   OBI(band) = (bidNotional − askNotional) / (bidNotional + askNotional) × 100
@@ -124,6 +126,12 @@ export interface ResolveSignalInput {
   obi200bpsPct?: number | null;
   /** Closed candles used only when cvdDivergence was not supplied. */
   klinesForCvd?: Kline[] | null;
+  /**
+   * Confirmed ATR14 (analysis.atr14). CVD's price floor is
+   * max(1%, 0.5 × atr14 / lastClose × 100). Omitted values are computed
+   * from the confirmed series ending at the last window bar.
+   */
+  atr14?: number | null;
   openInterestPresent?: boolean;
   /** Body/ATR of the displacement that belongs to this side. Continuous, not a boolean. */
   displacementBodyToAtrLong?: number | null;
@@ -558,44 +566,219 @@ function sequenceForSide(
   };
 }
 
-/**
- * CVD classifier. Thresholds match DerivativesStructureEngine
- * (period or second-half price move of 0.35%, second-half taker delta sign).
- */
-export function classifyCvdFromKlines(klines: Kline[] | null | undefined): CvdDivergenceType {
-  const closed = (klines ?? []).filter(
-    (k) =>
-      k &&
-      k.isClosed !== false &&
-      typeof k.takerBuyQuoteVolume === 'number' &&
-      Number.isFinite(k.takerBuyQuoteVolume) &&
-      Number.isFinite(k.quoteVolume) &&
-      k.quoteVolume > 0
+/** Last closed primary bars used for CVD. On 15m this is 8 hours. */
+export const CVD_WINDOW_BARS = 32;
+/** Fewer valid taker-buy bars than this is UNAVAILABLE. 16–31 use every valid bar. */
+export const CVD_MIN_VALID_BARS = 16;
+/** Minimum absolute window price move, in percent, before ATR can raise it. */
+export const CVD_PRICE_PCT_MIN = 1.0;
+/** priceThresholdPct = max(CVD_PRICE_PCT_MIN, CVD_PRICE_ATR_MULT × atrPercent). */
+export const CVD_PRICE_ATR_MULT = 0.5;
+/** Minimum |netDelta / quoteVolume| on the same window. 0.08 is a 54/46 taker split. */
+export const CVD_IMBALANCE_MIN = 0.08;
+/** Confirmed-trend support / oppose. Absorption still uses the config weights (+6 / −4). */
+export const CVD_CONFIRMED_SUPPORT = 4;
+export const CVD_CONFIRMED_OPPOSE = -3;
+
+export interface AnalyseCvdOptions {
+  /** Caller-confirmed ATR14. Computed from the series when omitted or not positive. */
+  atr14?: number | null;
+}
+
+export interface CvdKlineAnalysis {
+  divergence: CvdDivergenceType;
+  /** Closed bars in the capped window (at most CVD_WINDOW_BARS). */
+  windowBars: number;
+  /** Bars inside that window with usable taker-buy quote volume. */
+  validBars: number;
+  periodPricePct: number | null;
+  /** netDelta / quoteVolume over the same valid bars. */
+  imbalance: number | null;
+  netDelta: number | null;
+  quoteVolume: number | null;
+  priceThresholdPct: number | null;
+  imbalanceMin: number;
+  atr14: number | null;
+  atrPercent: number | null;
+}
+
+function unavailableCvd(windowBars: number, validBars: number): CvdKlineAnalysis {
+  return {
+    divergence: 'UNAVAILABLE',
+    windowBars,
+    validBars,
+    periodPricePct: null,
+    imbalance: null,
+    netDelta: null,
+    quoteVolume: null,
+    priceThresholdPct: null,
+    imbalanceMin: CVD_IMBALANCE_MIN,
+    atr14: null,
+    atrPercent: null,
+  };
+}
+
+function isValidCvdBar(k: Kline): boolean {
+  return (
+    typeof k.takerBuyQuoteVolume === 'number' &&
+    Number.isFinite(k.takerBuyQuoteVolume) &&
+    Number.isFinite(k.quoteVolume) &&
+    k.quoteVolume > 0 &&
+    Number.isFinite(k.close) &&
+    k.close > 0
   );
-  if (closed.length < 8) return 'UNAVAILABLE';
-  const deltas = closed.map((k) => {
-    const buy = Math.max(0, Math.min(k.quoteVolume, k.takerBuyQuoteVolume as number));
-    return { close: k.close, barDelta: buy - (k.quoteVolume - buy) };
-  });
-  const split = Math.floor(deltas.length / 2);
-  const firstClose = deltas[0].close;
-  const midClose = deltas[split - 1].close;
-  const lastClose = deltas[deltas.length - 1].close;
-  if (!(firstClose > 0) || !(midClose > 0)) return 'UNAVAILABLE';
+}
+
+/** Same 14-bar mean true range as SmcRuleEngine.calculateConfirmedAtr14. */
+function confirmedAtr14(series: Kline[]): number | null {
+  if (series.length < 15) return null;
+  const trs: number[] = [];
+  for (let i = 1; i < series.length; i++) {
+    const curr = series[i];
+    const prev = series[i - 1];
+    if (
+      !Number.isFinite(curr.high) ||
+      !Number.isFinite(curr.low) ||
+      !Number.isFinite(curr.close) ||
+      !Number.isFinite(prev.close)
+    ) {
+      continue;
+    }
+    trs.push(
+      Math.max(
+        curr.high - curr.low,
+        Math.abs(curr.high - prev.close),
+        Math.abs(curr.low - prev.close)
+      )
+    );
+  }
+  const recent14 = trs.slice(-14);
+  if (recent14.length < 14) return null;
+  return recent14.reduce((acc, value) => acc + value, 0) / recent14.length;
+}
+
+/**
+ * One CVD reading for the score and the derivatives card.
+ * The window is applied here, so a caller that passes 122 bars cannot widen it.
+ * Price and imbalance are measured on that same window. There is no
+ * period-or-second-half rule and no any-sign second-half delta.
+ */
+export function analyseCvdFromKlines(
+  klines: Kline[] | null | undefined,
+  opts?: AnalyseCvdOptions
+): CvdKlineAnalysis {
+  const closed = (klines ?? [])
+    .filter((k) => k && k.isClosed !== false && Number.isFinite(k.openTime))
+    .sort((a, b) => a.openTime - b.openTime);
+  const window = closed.slice(-CVD_WINDOW_BARS);
+  const valid = window.filter(isValidCvdBar);
+  if (valid.length < CVD_MIN_VALID_BARS) {
+    return unavailableCvd(window.length, valid.length);
+  }
+
+  const firstClose = valid[0].close;
+  const lastClose = valid[valid.length - 1].close;
+  let netDelta = 0;
+  let quoteVolume = 0;
+  for (const bar of valid) {
+    const buy = Math.max(0, Math.min(bar.quoteVolume, bar.takerBuyQuoteVolume as number));
+    netDelta += buy - (bar.quoteVolume - buy);
+    quoteVolume += bar.quoteVolume;
+  }
+  if (!(firstClose > 0) || !(lastClose > 0) || !(quoteVolume > 0)) {
+    return unavailableCvd(window.length, valid.length);
+  }
+
   const periodPricePct = ((lastClose - firstClose) / firstClose) * 100;
-  const secondHalfPricePct = ((lastClose - midClose) / midClose) * 100;
-  const secondHalfDelta = deltas.slice(split).reduce((acc, row) => acc + row.barDelta, 0);
-  const net = deltas.reduce((acc, row) => acc + row.barDelta, 0);
-  if ((periodPricePct <= -0.35 || secondHalfPricePct <= -0.35) && secondHalfDelta > 0) {
-    return 'BULLISH_ABSORPTION';
+  const imbalance = netDelta / quoteVolume;
+  const callerAtr =
+    opts?.atr14 != null && Number.isFinite(opts.atr14) && opts.atr14 > 0 ? opts.atr14 : null;
+  const atr14 = callerAtr ?? confirmedAtr14(closed);
+  const atrPercent = atr14 != null && lastClose > 0 ? (atr14 / lastClose) * 100 : null;
+  const atrFloor =
+    atrPercent != null && Number.isFinite(atrPercent) ? CVD_PRICE_ATR_MULT * atrPercent : 0;
+  const priceThresholdPct = Math.max(CVD_PRICE_PCT_MIN, atrFloor);
+
+  const priceDown = periodPricePct <= -priceThresholdPct;
+  const priceUp = periodPricePct >= priceThresholdPct;
+  const imbBuy = imbalance >= CVD_IMBALANCE_MIN;
+  const imbSell = imbalance <= -CVD_IMBALANCE_MIN;
+  let divergence: CvdDivergenceType = 'NONE';
+  if (priceDown && imbBuy) divergence = 'BULLISH_ABSORPTION';
+  else if (priceUp && imbSell) divergence = 'BEARISH_EXHAUSTION';
+  else if ((priceUp && imbBuy) || (priceDown && imbSell)) divergence = 'CONFIRMED_TREND';
+
+  return {
+    divergence,
+    windowBars: window.length,
+    validBars: valid.length,
+    periodPricePct,
+    imbalance,
+    netDelta,
+    quoteVolume,
+    priceThresholdPct,
+    imbalanceMin: CVD_IMBALANCE_MIN,
+    atr14,
+    atrPercent,
+  };
+}
+
+export function classifyCvdFromKlines(
+  klines: Kline[] | null | undefined,
+  opts?: AnalyseCvdOptions
+): CvdDivergenceType {
+  return analyseCvdFromKlines(klines, opts).divergence;
+}
+
+function signedPct(value: number): string {
+  const text = value.toFixed(2);
+  return value > 0 ? `+${text}` : text;
+}
+
+/** Window, price %, imbalance %, and thresholds for score reasons and the card. */
+export function formatCvdDiagnostics(analysis: CvdKlineAnalysis): string {
+  if (
+    analysis.periodPricePct == null ||
+    analysis.imbalance == null ||
+    analysis.priceThresholdPct == null
+  ) {
+    return `窗口 ${analysis.windowBars} 根、有效 ${analysis.validBars} 根，少於 ${CVD_MIN_VALID_BARS} 根有效 takerBuyQuoteVolume，不推估主動買賣盤`;
   }
-  if ((periodPricePct >= 0.35 || secondHalfPricePct >= 0.35) && secondHalfDelta < 0) {
-    return 'BEARISH_EXHAUSTION';
+  return `近 ${analysis.validBars} 根窗口價格 ${signedPct(analysis.periodPricePct)}%（門檻 ${analysis.priceThresholdPct.toFixed(2)}%），失衡 ${signedPct(analysis.imbalance * 100)}%（門檻 ${(analysis.imbalanceMin * 100).toFixed(2)}%）`;
+}
+
+export function describeCvdAnalysis(analysis: CvdKlineAnalysis): {
+  divergenceLabelZh: string;
+  interpretationZh: string;
+} {
+  const facts = formatCvdDiagnostics(analysis);
+  switch (analysis.divergence) {
+    case 'UNAVAILABLE':
+      return {
+        divergenceLabelZh: '主動買賣量 (Taker Buy) 資料不可用',
+        interpretationZh: `未計分：${facts}`,
+      };
+    case 'BULLISH_ABSORPTION':
+      return {
+        divergenceLabelZh: '看漲吸收背離 (Bullish Absorption)',
+        interpretationZh: `${facts}。價格回落且主動買盤失衡達標（看漲吸收）`,
+      };
+    case 'BEARISH_EXHAUSTION':
+      return {
+        divergenceLabelZh: '看跌派發背離 (Bearish Exhaustion)',
+        interpretationZh: `${facts}。價格墊高且主動賣盤失衡達標（看跌派發）`,
+      };
+    case 'CONFIRMED_TREND':
+      return {
+        divergenceLabelZh: '主動流量順勢確認 (Confirmed Trend)',
+        interpretationZh: `${facts}。CVD 與窗口價格同向`,
+      };
+    default:
+      return {
+        divergenceLabelZh: '買賣盤大致均衡 (無背離)',
+        interpretationZh: `${facts}。CVD 與價格沒有達標背離，這項不加不減`,
+      };
   }
-  if ((periodPricePct >= 0.35 && net > 0) || (periodPricePct <= -0.35 && net < 0)) {
-    return 'CONFIRMED_TREND';
-  }
-  return 'NONE';
 }
 
 export function computeObiPct(
@@ -729,32 +912,40 @@ function oiComponent(
 function cvdComponent(
   side: 'LONG' | 'SHORT',
   divergence: CvdDivergenceType,
-  priceChangePct: number | null | undefined,
+  analysis: CvdKlineAnalysis,
   config: SignalGatingConfig
 ): SignalScoreComponent {
   const max = config.weights.cvdSupport;
+  const described = describeCvdAnalysis(
+    divergence === analysis.divergence ? analysis : { ...analysis, divergence }
+  );
   if (divergence === 'UNAVAILABLE') {
-    return component('cvd', 'CVD 背離', 0, max, '未計分：K 線沒有 takerBuyQuoteVolume，不推估主動買賣盤');
+    // Stay in the denominator (unavailable stays false), same as before step 5.
+    // NONE is also zero and still available.
+    return component('cvd', 'CVD 背離', 0, max, described.interpretationZh);
   }
   if (divergence === 'NONE') {
-    return component('cvd', 'CVD 背離', 0, max, 'CVD 與價格沒有背離，這項不加不減');
+    return component('cvd', 'CVD 背離', 0, max, described.interpretationZh);
   }
   if (divergence === 'BULLISH_ABSORPTION') {
     const points = side === 'LONG' ? max : config.weights.cvdOppose;
-    return component('cvd', 'CVD 背離', points, max, '價格回落但後半段主動買盤轉正（看漲吸收）');
+    return component('cvd', 'CVD 背離', points, max, described.interpretationZh);
   }
   if (divergence === 'BEARISH_EXHAUSTION') {
     const points = side === 'SHORT' ? max : config.weights.cvdOppose;
-    return component('cvd', 'CVD 背離', points, max, '價格墊高但後半段主動賣盤轉負（看跌派發）');
+    return component('cvd', 'CVD 背離', points, max, described.interpretationZh);
   }
-  const price = priceChangePct ?? 0;
-  const trendSupports = side === 'LONG' ? price >= 0 : price < 0;
+  // Confirmed trend follows this window's price, not the 24h or OI price change.
+  const windowPrice = analysis.periodPricePct ?? 0;
+  const trendSupports = side === 'LONG' ? windowPrice >= 0 : windowPrice < 0;
   return component(
     'cvd',
     'CVD 背離',
-    trendSupports ? Math.min(4, max) : -3,
+    trendSupports ? Math.min(CVD_CONFIRMED_SUPPORT, max) : CVD_CONFIRMED_OPPOSE,
     max,
-    trendSupports ? 'CVD 與價格同向，順勢確認' : 'CVD 順勢方向與本筆相反'
+    trendSupports
+      ? `${described.interpretationZh}，順勢確認本筆${side === 'LONG' ? '多' : '空'}單`
+      : `${described.interpretationZh}，順勢方向與本筆相反`
   );
 }
 
@@ -973,10 +1164,11 @@ function scoreSide(
     momentumReason = `24h ${change?.toFixed(2)}% 是反向極端，但序列未在溢價／折價極端完成，先減分`;
   }
 
+  const cvdAnalysis = analyseCvdFromKlines(input.klinesForCvd, { atr14: input.atr14 });
   const cvd =
     input.cvdDivergence && input.cvdDivergence !== 'UNAVAILABLE'
       ? input.cvdDivergence
-      : classifyCvdFromKlines(input.klinesForCvd);
+      : cvdAnalysis.divergence;
 
   const funding = fundingComponent(side, input.fundingRate, config);
   const components: SignalScoreComponent[] = [
@@ -1009,7 +1201,7 @@ function scoreSide(
       config,
       input.openInterestPresent !== false
     ),
-    cvdComponent(side, cvd, input.oiPriceChangePct ?? input.priceChangePercent24h, config),
+    cvdComponent(side, cvd, cvdAnalysis, config),
     obiPoints(side, input.obi50bpsPct, input.obi100bpsPct, input.obi200bpsPct, weights.obiStrong),
     funding.component,
     component('momentum24h', '24h 動能背景', momentumPoints, config.momentum.reversalBonus, momentumReason),

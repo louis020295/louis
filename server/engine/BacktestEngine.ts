@@ -68,6 +68,116 @@ export function labelBacktestOutcome(
   return 'TIMEOUT_FLAT';
 }
 
+export type BacktestPlanSimulation =
+  | {
+      rMultiple: number;
+      netRMultiple: number;
+      totalCostR: number;
+      exitIdx: number;
+      entryPrice: number;
+      stopPrice: number;
+      targetPrice: number;
+      exitPrice: number;
+      outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' | 'BREAKEVEN';
+      exitReason: TradePlanExitReason;
+      holdingBars: number;
+      entryBarTime: number;
+      exitBarTime: number;
+      feeCostR: number;
+      slippageCostR: number;
+      fundingCostR: number;
+      fundingRateUsed: number;
+      fundingIntervalHoursUsed: number;
+      fundingIntervalFallback: boolean;
+      mfeR: number;
+      maeR: number;
+      resolvedIdx: number;
+      reachedSkippedLevel?: boolean;
+      kind: 'filled';
+    }
+  | { kind: 'unfilled'; status: string; resolvedIdx: number };
+
+/**
+ * Shared plan simulation used by the backtest report. Filled results carry
+ * mfeR / maeR so trades.push can copy them; unfilled plans are not trades.
+ */
+export function simulateBacktestPlanTrade(
+  plan: TradePlan | null | undefined,
+  confirmedKlines: Kline[],
+  pointInTimeFundingRate: number | null
+): BacktestPlanSimulation | null {
+  if (!plan || plan.status !== 'VALID') return null;
+  const priced = pointInTimeFundingRate == null
+    ? plan
+    : { ...plan, fundingRate: pointInTimeFundingRate };
+  const outcome = evaluateSharedTradePlanForBacktest(priced, confirmedKlines);
+  const future = confirmedKlines.filter(
+    (bar) => bar.openTime > priced.createdAtBarCloseMs
+  );
+  const resolvedIdxOf = (futureIdx: number | null): number => {
+    if (futureIdx == null || futureIdx < 0) {
+      return Math.max(0, confirmedKlines.length - 1);
+    }
+    const futureBar = future[futureIdx];
+    if (!futureBar) return Math.max(0, confirmedKlines.length - 1);
+    const idx = confirmedKlines.findIndex((bar) => bar.openTime === futureBar.openTime);
+    return idx >= 0 ? idx : Math.max(0, confirmedKlines.length - 1);
+  };
+  const fillFutureIdx = outcome.fillBarIdx;
+  const exitFutureIdx = outcome.exitBarIdx;
+  if (
+    !outcome.filled ||
+    fillFutureIdx == null ||
+    exitFutureIdx == null ||
+    outcome.status === 'OPEN' ||
+    outcome.status === 'EXPIRED_UNFILLED' ||
+    outcome.status === 'CANCELLED_STOP_TOUCHED' ||
+    outcome.status === 'CANCELLED_TARGET_MISSED'
+  ) {
+    return {
+      kind: 'unfilled',
+      status: outcome.status,
+      resolvedIdx: resolvedIdxOf(exitFutureIdx),
+    };
+  }
+  const fillBar = future[fillFutureIdx];
+  const exitBar = future[exitFutureIdx];
+  if (!fillBar || !exitBar) {
+    return { kind: 'unfilled', status: outcome.status, resolvedIdx: resolvedIdxOf(exitFutureIdx) };
+  }
+  const exitIdx = confirmedKlines.findIndex((bar) => bar.openTime === exitBar.openTime);
+  const firstSkipped = priced.skippedLevels?.[0];
+  return {
+    kind: 'filled',
+    rMultiple: outcome.grossR,
+    netRMultiple: outcome.netR,
+    totalCostR: outcome.costs?.totalCostR ?? 0,
+    exitIdx: exitIdx >= 0 ? exitIdx : exitFutureIdx,
+    resolvedIdx: exitIdx >= 0 ? exitIdx : resolvedIdxOf(exitFutureIdx),
+    entryPrice: priced.entry.price,
+    stopPrice: priced.stop.price,
+    targetPrice: priced.targets[0]?.price ?? priced.entry.price,
+    exitPrice: outcome.exitPrice ?? exitBar.close,
+    outcome: labelBacktestOutcome(outcome.status),
+    exitReason: outcome.exitReason,
+    holdingBars: exitFutureIdx - fillFutureIdx + 1,
+    entryBarTime: fillBar.openTime,
+    exitBarTime: exitBar.closeTime,
+    feeCostR: outcome.costs?.feeCostR ?? 0,
+    slippageCostR: outcome.costs?.slippageCostR ?? 0,
+    fundingCostR: outcome.costs?.fundingCostR ?? 0,
+    fundingRateUsed: outcome.costs?.fundingRateUsed ?? priced.fundingRate,
+    fundingIntervalHoursUsed:
+      outcome.costs?.fundingIntervalHoursUsed ?? priced.fundingIntervalHours,
+    fundingIntervalFallback: outcome.costs?.fundingIntervalFallback ?? false,
+    mfeR: outcome.mfeR,
+    maeR: outcome.maeR,
+    ...(firstSkipped
+      ? { reachedSkippedLevel: outcome.mfeR + 1e-9 >= firstSkipped.rr }
+      : {}),
+  };
+}
+
 export function summarizeSkippedLevelStats(
   trades: Array<{ reachedSkippedLevel?: boolean; outcome: string }>
 ): {
@@ -554,103 +664,7 @@ export class BacktestEngine {
     const simulatePlanTrade = (
       plan: TradePlan | null | undefined,
       pointInTimeFundingRate: number | null
-    ): {
-      rMultiple: number;
-      netRMultiple: number;
-      totalCostR: number;
-      exitIdx: number;
-      entryPrice: number;
-      stopPrice: number;
-      targetPrice: number;
-      exitPrice: number;
-      outcome: 'WIN' | 'LOSS' | 'TIMEOUT_FLAT' | 'BREAKEVEN';
-      exitReason: TradePlanExitReason;
-      holdingBars: number;
-      entryBarTime: number;
-      exitBarTime: number;
-      feeCostR: number;
-      slippageCostR: number;
-      fundingCostR: number;
-      fundingRateUsed: number;
-      fundingIntervalHoursUsed: number;
-      fundingIntervalFallback: boolean;
-      mfeR: number;
-      maeR: number;
-      resolvedIdx: number;
-      reachedSkippedLevel?: boolean;
-      kind: 'filled';
-    } | { kind: 'unfilled'; status: string; resolvedIdx: number } | null => {
-      if (!plan || plan.status !== 'VALID') return null;
-      const priced = pointInTimeFundingRate == null
-        ? plan
-        : { ...plan, fundingRate: pointInTimeFundingRate };
-      const outcome = evaluateSharedTradePlanForBacktest(priced, confirmedKlines);
-      const future = confirmedKlines.filter(
-        (bar) => bar.openTime > priced.createdAtBarCloseMs
-      );
-      const resolvedIdxOf = (futureIdx: number | null): number => {
-        if (futureIdx == null || futureIdx < 0) {
-          return Math.max(0, confirmedKlines.length - 1);
-        }
-        const futureBar = future[futureIdx];
-        if (!futureBar) return Math.max(0, confirmedKlines.length - 1);
-        const idx = confirmedKlines.findIndex((bar) => bar.openTime === futureBar.openTime);
-        return idx >= 0 ? idx : Math.max(0, confirmedKlines.length - 1);
-      };
-      const fillFutureIdx = outcome.fillBarIdx;
-      const exitFutureIdx = outcome.exitBarIdx;
-      if (
-        !outcome.filled ||
-        fillFutureIdx == null ||
-        exitFutureIdx == null ||
-        outcome.status === 'OPEN' ||
-        outcome.status === 'EXPIRED_UNFILLED' ||
-        outcome.status === 'CANCELLED_STOP_TOUCHED' ||
-        outcome.status === 'CANCELLED_TARGET_MISSED'
-      ) {
-        return {
-          kind: 'unfilled',
-          status: outcome.status,
-          resolvedIdx: resolvedIdxOf(exitFutureIdx),
-        };
-      }
-      const fillBar = future[fillFutureIdx];
-      const exitBar = future[exitFutureIdx];
-      if (!fillBar || !exitBar) {
-        return { kind: 'unfilled', status: outcome.status, resolvedIdx: resolvedIdxOf(exitFutureIdx) };
-      }
-      const exitIdx = confirmedKlines.findIndex((bar) => bar.openTime === exitBar.openTime);
-      const firstSkipped = priced.skippedLevels?.[0];
-      return {
-        kind: 'filled',
-        rMultiple: outcome.grossR,
-        netRMultiple: outcome.netR,
-        totalCostR: outcome.costs?.totalCostR ?? 0,
-        exitIdx: exitIdx >= 0 ? exitIdx : exitFutureIdx,
-        resolvedIdx: exitIdx >= 0 ? exitIdx : resolvedIdxOf(exitFutureIdx),
-        entryPrice: priced.entry.price,
-        stopPrice: priced.stop.price,
-        targetPrice: priced.targets[0]?.price ?? priced.entry.price,
-        exitPrice: outcome.exitPrice ?? exitBar.close,
-        outcome: labelBacktestOutcome(outcome.status),
-        exitReason: outcome.exitReason,
-        holdingBars: exitFutureIdx - fillFutureIdx + 1,
-        entryBarTime: fillBar.openTime,
-        exitBarTime: exitBar.closeTime,
-        feeCostR: outcome.costs?.feeCostR ?? 0,
-        slippageCostR: outcome.costs?.slippageCostR ?? 0,
-        fundingCostR: outcome.costs?.fundingCostR ?? 0,
-        fundingRateUsed: outcome.costs?.fundingRateUsed ?? priced.fundingRate,
-        fundingIntervalHoursUsed:
-          outcome.costs?.fundingIntervalHoursUsed ?? priced.fundingIntervalHours,
-        fundingIntervalFallback: outcome.costs?.fundingIntervalFallback ?? false,
-        mfeR: outcome.mfeR,
-        maeR: outcome.maeR,
-        ...(firstSkipped
-          ? { reachedSkippedLevel: outcome.mfeR + 1e-9 >= firstSkipped.rr }
-          : {}),
-      };
-    };
+    ) => simulateBacktestPlanTrade(plan, confirmedKlines, pointInTimeFundingRate);
 
     // Walk forward bar-by-bar strictly without lookahead
     // At any evaluated index i >= 30, historical baseline MUST strictly use ONLY the 30 confirmed bars BEFORE bar i: [i - 30, i)
@@ -1180,6 +1194,8 @@ export class BacktestEngine {
         fundingIntervalHoursUsed: simulated.fundingIntervalHoursUsed,
         fundingIntervalFallback: simulated.fundingIntervalFallback,
         outcome,
+        mfeR: simulated.mfeR,
+        maeR: simulated.maeR,
         ...(simulated.reachedSkippedLevel != null
           ? { reachedSkippedLevel: simulated.reachedSkippedLevel }
           : {}),

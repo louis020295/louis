@@ -4404,11 +4404,11 @@ export class RadarDatabase {
 
         const bestR =
           closedCount > 0
-            ? Math.max(...closedFilled.map((e) => e.pnlR))
+            ? Math.max(...closedFilled.map((e) => getNetR(e)))
             : null;
         const worstR =
           closedCount > 0
-            ? Math.min(...closedFilled.map((e) => e.pnlR))
+            ? Math.min(...closedFilled.map((e) => getNetR(e)))
             : null;
 
         return {
