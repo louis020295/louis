@@ -183,6 +183,98 @@ function selectDominantBracket(
   };
 }
 
+function mostRecentSwing<T extends { index: number }>(points: T[]): T {
+  return points.reduce((best, point) => (point.index > best.index ? point : best));
+}
+
+function extremeSinceAnchor(
+  confirmed: Kline[],
+  allCandles: Kline[],
+  anchorIndex: number,
+  side: 'HIGH' | 'LOW'
+): number {
+  let extreme = side === 'HIGH' ? confirmed[anchorIndex].high : confirmed[anchorIndex].low;
+  for (let i = anchorIndex; i < confirmed.length; i++) {
+    extreme =
+      side === 'HIGH'
+        ? Math.max(extreme, confirmed[i].high)
+        : Math.min(extreme, confirmed[i].low);
+  }
+  const anchorTime = confirmed[anchorIndex]?.openTime ?? 0;
+  for (const bar of allCandles) {
+    if (!bar || bar.isClosed !== false) continue;
+    if (bar.openTime < anchorTime) continue;
+    extreme = side === 'HIGH' ? Math.max(extreme, bar.high) : Math.min(extreme, bar.low);
+  }
+  return extreme;
+}
+
+/**
+ * When price has left every confirmed swing, anchor the range on the last
+ * confirmed swing before the impulse and take the extreme since that anchor,
+ * including bars that are not yet a confirmed pivot.
+ */
+function buildProvisionalRange(
+  swingHighs: SwingPoint[],
+  swingLows: SwingPoint[],
+  confirmed: Kline[],
+  allCandles: Kline[],
+  price: number
+): {
+  highPrice: number;
+  lowPrice: number;
+  highIndex: number | null;
+  lowIndex: number | null;
+  highTime: number | null;
+  lowTime: number | null;
+  laterIsHigh: boolean;
+  provisionalEdge: 'HIGH' | 'LOW';
+  provisionalSinceTime: number | null;
+} | null {
+  if (swingHighs.length === 0 || swingLows.length === 0 || confirmed.length === 0) return null;
+  const maxHigh = Math.max(...swingHighs.map((swing) => swing.price));
+  const minLow = Math.min(...swingLows.map((swing) => swing.price));
+  const upside = price > maxHigh;
+  const downside = price < minLow;
+  if (upside === downside) return null;
+
+  if (upside) {
+    const broken = mostRecentSwing(swingHighs);
+    const priorLows = swingLows.filter((swing) => swing.index < broken.index);
+    const anchor = mostRecentSwing(priorLows.length > 0 ? priorLows : swingLows);
+    const edge = extremeSinceAnchor(confirmed, allCandles, anchor.index, 'HIGH');
+    if (!(edge > anchor.price)) return null;
+    return {
+      highPrice: edge,
+      lowPrice: anchor.price,
+      highIndex: null,
+      lowIndex: anchor.index,
+      highTime: null,
+      lowTime: anchor.time,
+      laterIsHigh: true,
+      provisionalEdge: 'HIGH',
+      provisionalSinceTime: anchor.time,
+    };
+  }
+
+  const broken = mostRecentSwing(swingLows);
+  const priorHighs = swingHighs.filter((swing) => swing.index < broken.index);
+  const anchor = mostRecentSwing(priorHighs.length > 0 ? priorHighs : swingHighs);
+  const edge = extremeSinceAnchor(confirmed, allCandles, anchor.index, 'LOW');
+  if (!(anchor.price > edge)) return null;
+  return {
+    highPrice: anchor.price,
+    lowPrice: edge,
+    highIndex: anchor.index,
+    lowIndex: null,
+    highTime: anchor.time,
+    lowTime: null,
+    laterIsHigh: false,
+    provisionalEdge: 'LOW',
+    provisionalSinceTime: anchor.time,
+  };
+}
+
 /**
  * Dealing range = the dominant swing leg that still contains price, not the
  * tightest recent 15m retrace. Position 0 is the range low, 100 is the range high.
@@ -191,8 +283,8 @@ function selectDominantBracket(
  * - later swing is the high → bullish retracement (OTE sits in discount)
  * - later swing is the low → bearish retracement (OTE sits in premium)
  *
- * Price outside every confirmed swing in the lookback is UNAVAILABLE.
- * That is a failed location gate, not a free pass.
+ * Price outside every confirmed swing becomes a provisional range. The far
+ * edge is unconfirmed and is not a trade target. Too few bars stay UNAVAILABLE.
  */
 export function computePremiumDiscount(input: PremiumDiscountInput): PremiumDiscountRange {
   const timeframe = input.timeframe;
@@ -214,18 +306,24 @@ export function computePremiumDiscount(input: PremiumDiscountInput): PremiumDisc
   const price = input.price;
   if (!Number.isFinite(price) || price <= 0) return empty('UNAVAILABLE');
 
-  const confirmedAll = (input.candles ?? []).filter((k) => k && k.isClosed !== false);
+  const allCandles = input.candles ?? [];
+  const confirmedAll = allCandles.filter((k) => k && k.isClosed !== false);
   const lookback = Math.max(8, Math.round(input.lookbackBars ?? DEFAULT_DEALING_RANGE_LOOKBACK));
   const confirmed = confirmedAll.slice(-lookback);
   if (confirmed.length < 5) return empty('UNAVAILABLE');
 
   const bars = input.swingConfirmationBars ?? 2;
   const { swingHighs, swingLows } = findConfirmedSwingPoints(confirmed, bars);
-  const chosen = selectDominantBracket(swingHighs, swingLows, price, input.impulse);
+  const confirmedBracket = selectDominantBracket(swingHighs, swingLows, price, input.impulse);
+  const provisionalRange = confirmedBracket
+    ? null
+    : buildProvisionalRange(swingHighs, swingLows, confirmed, allCandles, price);
+  const chosen = confirmedBracket ?? provisionalRange;
   if (!chosen) return empty('UNAVAILABLE');
+  const provisional = provisionalRange != null;
   let highPrice = chosen.highPrice;
   let lowPrice = chosen.lowPrice;
-  if (chosen.highIndex != null && chosen.lowIndex != null) {
+  if (!provisional && chosen.highIndex != null && chosen.lowIndex != null) {
     const from = Math.min(chosen.highIndex, chosen.lowIndex);
     const to = Math.max(chosen.highIndex, chosen.lowIndex);
     for (let i = from; i <= to && i < confirmed.length; i++) {
@@ -265,6 +363,7 @@ export function computePremiumDiscount(input: PremiumDiscountInput): PremiumDisc
   else if (zone === 'PREMIUM') labels.push('IN_PREMIUM');
   else labels.push('AT_EQUILIBRIUM');
   if (inOte) labels.push('IN_OTE');
+  if (provisional) labels.push('PROVISIONAL_EDGE');
 
   return {
     timeframe,
@@ -283,5 +382,8 @@ export function computePremiumDiscount(input: PremiumDiscountInput): PremiumDisc
     swingLowIndex: low.index,
     swingHighTime: high.time,
     swingLowTime: low.time,
+    provisional,
+    provisionalEdge: provisional ? provisionalRange?.provisionalEdge ?? null : null,
+    provisionalSinceTime: provisional ? provisionalRange?.provisionalSinceTime ?? null : null,
   };
 }

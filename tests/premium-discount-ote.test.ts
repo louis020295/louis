@@ -84,7 +84,7 @@ describe('premium / discount / OTE', () => {
     assert.ok(zone.labels.includes('IN_OTE'));
   });
 
-  it('marks equilibrium at 50% and leaves a breakout without a bounding range', () => {
+  it('marks equilibrium at 50% and treats a breakout as a provisional range', () => {
     const candles = dealingRange();
     const mid = computePremiumDiscount({
       candles,
@@ -100,9 +100,12 @@ describe('premium / discount / OTE', () => {
       price: 250,
       swingConfirmationBars: 2,
     });
-    assert.equal(outside.zone, 'UNAVAILABLE');
-    assert.equal(outside.rangeHigh, null);
-    assert.deepEqual(outside.labels, []);
+    assert.equal(outside.provisional, true);
+    assert.equal(outside.provisionalEdge, 'HIGH');
+    assert.equal(outside.rangeLow, 100);
+    assert.equal(outside.rangeHigh, 200);
+    assert.equal(outside.zone, 'PREMIUM');
+    assert.ok(outside.labels.includes('PROVISIONAL_EDGE'));
   });
 
   it('uses the dominant impulse instead of the last tiny 15m leg', () => {

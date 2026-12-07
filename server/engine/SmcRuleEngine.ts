@@ -51,7 +51,7 @@ import { resolveSignalDecision } from './SignalConfidence.ts';
 import type { CvdDivergenceType, SignalDecision, TradePlan } from '../../src/types/market.ts';
 import { buildTradePlan, deriveEntryZoneFromPlan } from './TradePlan.ts';
 
-export const SMC_RULE_VERSION = 'v1.2.0-smc-trade-plan-122';
+export const SMC_RULE_VERSION = 'v1.3.0-smc-trade-plan-step4';
 
 /** Provenance gaps that must not by themselves block WAIT / formal SMC candidates. */
 export const OPTIONAL_PROVENANCE_GAPS = new Set([

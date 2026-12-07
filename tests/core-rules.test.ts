@@ -3425,6 +3425,7 @@ describe('早鳥起漲偵測 (Early Ignition) 與 防追高回踩區間評估 (E
         actionState: 'LONG CANDIDATE',
         strategyTrack: 'SMC_PULLBACK_LIMIT',
         fillStatus: 'WAITING_LIMIT',
+        planVersion: 'tp-v1',
         entryAnchorLabel: '未回補多頭 FVG 折價區',
         entryPrice: 100,
         invalidationPrice: 95,
@@ -3534,7 +3535,8 @@ describe('早鳥起漲偵測 (Early Ignition) 與 防追高回踩區間評估 (E
         (t) => t.track === 'EARLY_IGNITION'
       )!;
       assert.equal(earlyTrack.winRatePercent, 100);
-      assert.equal(earlyTrack.avgPnlR, 1.5);
+      assert.equal(earlyTrack.grossAvgPnlR, 1.5);
+      assert.ok((earlyTrack.avgPnlR ?? 0) > 1);
 
       const allStats = db.getPaperTrackComparisonStats(true);
       assert.equal(allStats.totalIncludedEntries, 4);
@@ -3569,6 +3571,7 @@ describe('早鳥起漲偵測 (Early Ignition) 與 防追高回踩區間評估 (E
         actionState: 'LONG CANDIDATE',
         strategyTrack: 'SMC_PULLBACK_LIMIT',
         fillStatus: 'WAITING_LIMIT',
+        planVersion: 'tp-v1',
         entryAnchorLabel: 'FVG 回踩',
         ttlMinutes: 60,
         expiresAt: new Date(nowMs + 60 * 60_000).toISOString(),
@@ -3614,6 +3617,7 @@ describe('早鳥起漲偵測 (Early Ignition) 與 防追高回踩區間評估 (E
         actionState: 'LONG CANDIDATE',
         strategyTrack: 'SMC_PULLBACK_LIMIT',
         fillStatus: 'WAITING_LIMIT',
+        planVersion: 'tp-v1',
         entryAnchorLabel: 'OB 回踩',
         ttlMinutes: 240,
         entryPrice: 100,
@@ -3643,6 +3647,7 @@ describe('早鳥起漲偵測 (Early Ignition) 與 防追高回踩區間評估 (E
         actionState: 'LONG CANDIDATE',
         strategyTrack: 'SMC_PULLBACK_LIMIT',
         fillStatus: 'WAITING_LIMIT',
+        planVersion: 'tp-v1',
         ttlMinutes: 240,
         entryPrice: 3000,
         invalidationPrice: 2900,
@@ -3673,6 +3678,7 @@ describe('早鳥起漲偵測 (Early Ignition) 與 防追高回踩區間評估 (E
         actionState: 'LONG CANDIDATE',
         strategyTrack: 'SMC_PULLBACK_LIMIT',
         fillStatus: 'WAITING_LIMIT',
+        planVersion: 'tp-v1',
         ttlMinutes: 240,
         entryPrice: 40,
         invalidationPrice: 38,

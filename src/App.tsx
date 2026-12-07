@@ -6701,6 +6701,9 @@ export default function App() {
                                           .map((target) => `${target.label} ${target.price}`)
                                           .join(' / ')}`
                                       : ''}
+                                    {ez.skippedLevels && ez.skippedLevels.length > 0
+                                      ? ` · TP1 前有近端流動性 (${ez.skippedLevels[0].rr}R)`
+                                      : ''}
                                     {ez.rejectReasons && ez.rejectReasons.length > 0
                                       ? ` · ${ez.rejectReasons.join(', ')}`
                                       : ''}
@@ -8856,11 +8859,22 @@ export default function App() {
               const formatExpiredReasonZh = (
                 reason?: PaperLedgerEntry['expiredReason']
               ) => {
-                if (reason === 'TARGET_MISSED') return '未回踩即達標作廢';
-                if (reason === 'INVALIDATED_BEFORE_FILL') return '結構提前失效作廢';
-                if (reason === 'TTL_TIMEOUT') return 'TTL 逾時過期作廢';
+                if (reason === 'TARGET_MISSED') return '未成交前已達標';
+                if (reason === 'INVALIDATED_BEFORE_FILL') return '未成交即失效';
+                if (reason === 'TTL_TIMEOUT') return '逾時未成交';
                 if (reason === 'MANUAL_CANCEL') return '手動撤銷掛單';
                 return '已過期作廢';
+              };
+
+              const formatExitReasonZh = (
+                reason?: PaperLedgerEntry['exitReason']
+              ) => {
+                if (reason === 'TP1') return '觸及止盈';
+                if (reason === 'STOP' || reason === 'GAP_STOP') return '觸及止損';
+                if (reason === 'BREAKEVEN') return '保本出場';
+                if (reason === 'TIME_STOP') return '時間止損';
+                if (reason === 'MANUAL') return '手動平倉';
+                return null;
               };
 
               const formatTtlRemaining = (expiresAt?: string | null) => {
@@ -9204,6 +9218,9 @@ export default function App() {
                                     ) : (
                                       <span className="text-slate-400">
                                         已成交 (FILLED)
+                                        {formatExitReasonZh(entry.exitReason)
+                                          ? ` · ${formatExitReasonZh(entry.exitReason)}`
+                                          : ''}
                                       </span>
                                     )}
                                   </div>
