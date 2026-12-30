@@ -2105,7 +2105,11 @@ export class SignalOutcomeTracker {
       ...winsList,
       ...lossesList,
       ...expiredList,
-    ];
+    ].sort((a, b) => {
+      const ta = Date.parse(a.exitTime ?? a.updatedAt ?? a.evaluatedAt) || a.signalBarCloseTime || 0;
+      const tb = Date.parse(b.exitTime ?? b.updatedAt ?? b.evaluatedAt) || b.signalBarCloseTime || 0;
+      return ta - tb;
+    });
     const paperClosed = closedList.length;
     const wins = winsList.length;
     const losses = lossesList.length;

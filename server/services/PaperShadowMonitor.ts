@@ -829,14 +829,23 @@ export class PaperShadowMonitor {
     return this.getStatus();
   }
 
-  private scheduleNextTick(): void {
+  private scheduleNextTick(delayOverrideMs?: number): void {
     if (this.loopTimer) {
       clearTimeout(this.loopTimer);
       this.loopTimer = null;
     }
-    if (this.workerState !== 'RUNNING' && this.workerState !== 'STARTED') {
+    if (
+      this.workerState !== 'RUNNING' &&
+      this.workerState !== 'STARTED' &&
+      this.workerState !== 'ERROR'
+    ) {
       return;
     }
+    const waitMs =
+      delayOverrideMs ??
+      (this.workerState === 'ERROR'
+        ? Math.min(this.intervalMs * 3, 180_000)
+        : this.intervalMs);
     this.loopTimer = setTimeout(() => {
       void this.runSingleCycle({ maxSymbolsToEvaluate: 6 })
         .catch((err) => {
@@ -846,11 +855,16 @@ export class PaperShadowMonitor {
           console.error('[PaperShadowMonitor] Scheduled cycle error:', err);
         })
         .finally(() => {
-          if (this.workerState === 'RUNNING' || this.workerState === 'STARTED') {
+          if (
+            this.workerState === 'RUNNING' ||
+            this.workerState === 'STARTED' ||
+            this.workerState === 'ERROR'
+          ) {
             this.scheduleNextTick();
           }
         });
-    }, this.intervalMs);
+    }, waitMs);
+    this.loopTimer.unref?.();
   }
 
   /**
@@ -1159,10 +1173,10 @@ export class PaperShadowMonitor {
               ]
             : await Promise.all([
                 adapter.fetchOpenInterest(symbol, ticker.lastPrice),
-                adapter.fetchKlines(symbol, '5m', 90),
-                adapter.fetchKlines(symbol, '15m', 90),
-                adapter.fetchKlines(symbol, '1h', 90),
-                adapter.fetchKlines(symbol, '4h', 90),
+                adapter.fetchKlines(symbol, '5m', 125),
+                adapter.fetchKlines(symbol, '15m', 125),
+                adapter.fetchKlines(symbol, '1h', 125),
+                adapter.fetchKlines(symbol, '4h', 125),
               ]);
           const httpRequestLatencyMs = allCacheHit
             ? 0
@@ -1196,7 +1210,7 @@ export class PaperShadowMonitor {
                 symbol,
                 exchange: this.activeExchange,
                 timeframe: tf,
-                klines: closed.slice(-90),
+                klines: closed.slice(-122),
                 openInterest: resolvedOi,
                 openInterestValue: resolvedOiValue,
                 fundingRate: ticker.fundingRate,
@@ -1737,8 +1751,8 @@ export class PaperShadowMonitor {
           resultRecord.candidateDetectedAt ?? resultRecord.evaluatedAt,
         klines: klinesForEval.length > 0 ? klinesForEval : klines,
         atr14: analysis.atr14,
-        openInterest: cached15m?.openInterest ?? 500_000,
-        fundingRate: 0.0001,
+        openInterest: cached15m?.openInterest ?? null,
+        fundingRate: cached15m?.fundingRate ?? null,
         provenance: {
           source: resultRecord.source,
           fetchedAt: resultRecord.dataFetchedAt,

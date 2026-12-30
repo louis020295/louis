@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import crypto from 'crypto';
+import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -11,6 +12,7 @@ import {
   DemoExchangeAdapter,
   ExchangeAdapter,
   ExchangeApiUnavailableError,
+  SlidingWindowRateLimiter,
 } from './server/adapters/ExchangeAdapter.ts';
 import {
   NotificationGuardEngine,
@@ -34,6 +36,9 @@ import {
 import { computeDerivativesStructure } from './server/engine/DerivativesStructureEngine.ts';
 import { computeKeyLevelsAndSession } from './server/engine/KeyLevelsSessionEngine.ts';
 import { computeMarketMicrostructure } from './server/engine/MicrostructureEngine.ts';
+import { analyzeOrderFlow } from './server/engine/OrderFlowEngine.ts';
+import { detectInverseFairValueGaps } from './server/engine/IfvgDetector.ts';
+import { evaluatePlaybookDecision } from './server/engine/PlaybookDecisionEngine.ts';
 import {
   classifySymbolSector,
   computeMarketBreadthAndSectors,
@@ -148,18 +153,124 @@ export function getRegisteredRoutes(
   return routes;
 }
 
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+function isFaultInjectionAllowed(): boolean {
+  return (
+    process.env.NODE_ENV === 'test' ||
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    process.env.ALLOW_TEST_FAULT_INJECTION === 'true'
+  );
+}
+
+function timingSafeSecretEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export async function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+    const orig = app[method].bind(app) as (...args: unknown[]) => unknown;
+    (app as unknown as Record<string, (...args: unknown[]) => unknown>)[method] = (
+      ...args: unknown[]
+    ) => {
+      if (args.length <= 1) return orig(...args);
+      const [routePath, ...handlers] = args;
+      const wrapped = handlers.map((h) =>
+        typeof h === 'function' && (h as (...a: unknown[]) => unknown).length <= 3
+          ? asyncHandler(h as (req: Request, res: Response, next: NextFunction) => Promise<void> | void)
+          : h
+      );
+      return orig(routePath, ...wrapped);
+    };
+  }
   app.use(express.json({ limit: '2mb' }));
+
+  // Baseline security headers & configurable CORS allowlist
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.length > 0) {
+      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Api-Key');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  // Optional production admin/mutation auth middleware when RADAR_ADMIN_API_KEY is configured
+  const protectedMutationPrefixes = [
+    '/api/system/',
+    '/api/notify/external/',
+    '/api/position-sentinel/',
+    '/api/paper-ledger',
+    '/api/scheduler/control',
+    '/api/smc-scan/',
+    '/api/paper-monitor/',
+    '/api/auto-backtest/',
+  ];
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const adminKey = (process.env.RADAR_ADMIN_API_KEY || '').trim();
+    if (!adminKey) {
+      next();
+      return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+    const requiresAuth = protectedMutationPrefixes.some((p) => req.path.startsWith(p));
+    if (!requiresAuth) {
+      next();
+      return;
+    }
+    const authHeader = String(req.headers.authorization || '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const headerKey = String(req.headers['x-api-key'] || '').trim();
+    const candidateKey = bearer || headerKey;
+    if (!candidateKey || !timingSafeSecretEquals(candidateKey, adminKey)) {
+      res.status(401).json({
+        error: 'UNAUTHORIZED: 需要有效的 RADAR_ADMIN_API_KEY (Authorization: Bearer 或 x-api-key)',
+      });
+      return;
+    }
+    next();
+  });
 
   const db = new RadarDatabase(options.customDbPath);
 
   const adapters: Record<ExchangeId, ExchangeAdapter> = {
     binance_usdm:
-      options.customAdapters?.binance_usdm ?? new BinanceFuturesAdapter(),
+      options.customAdapters?.binance_usdm ??
+      new BinanceFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(600, 60_000) }),
     bybit_linear:
-      options.customAdapters?.bybit_linear ?? new BybitFuturesAdapter(),
-    bingx_swap: options.customAdapters?.bingx_swap ?? new BingXFuturesAdapter(),
+      options.customAdapters?.bybit_linear ??
+      new BybitFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(500, 60_000) }),
+    bingx_swap:
+      options.customAdapters?.bingx_swap ??
+      new BingXFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(300, 60_000) }),
     demo_synthetic:
       options.customAdapters?.demo_synthetic ?? new DemoExchangeAdapter(),
   };
@@ -415,6 +526,7 @@ export async function createApp(options: CreateAppOptions = {}) {
 
     try {
       if (
+        isFaultInjectionAllowed() &&
         resolvedMode === 'live' &&
         req.headers['x-simulate-exchange-failure'] === '1'
       ) {
@@ -1120,7 +1232,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         };
       }
 
-      // Attach informational BTC K-line overlap summary using preloaded cached/demo K-lines — zero extra HTTP calls
+      // Attach informational BTC K-line overlap summary + 4-Playbook Traffic-Light decision using preloaded cached/demo K-lines — zero extra HTTP calls
       for (const candidateItem of scanResult.candidates) {
         const symKlines = cachedKlinesMap.get(candidateItem.symbol);
         const hasCached =
@@ -1133,6 +1245,46 @@ export async function createApp(options: CreateAppOptions = {}) {
           btcKlines15m: btcK15,
           btcKlines1h: btcK1h,
           hasCachedData: hasCached,
+        });
+
+        const k15mCached = symKlines?.['15m'] ?? [];
+        const cachedSmcEntry = atomicSmcMap.get(candidateItem.symbol) as
+          | Partial<SmcAnalysisResult>
+          | undefined;
+        const cachedAtr =
+          typeof cachedSmcEntry?.atr14 === 'number' && cachedSmcEntry.atr14 > 0
+            ? cachedSmcEntry.atr14
+            : null;
+        const cachedIfvg =
+          k15mCached.length >= 6
+            ? detectInverseFairValueGaps(k15mCached, { atr14: cachedAtr })
+            : cachedSmcEntry?.ifvgAnalysis ?? null;
+        const cachedOf =
+          k15mCached.length >= 8
+            ? analyzeOrderFlow({
+                symbol: candidateItem.symbol,
+                timeframe: '15m',
+                klines: k15mCached,
+                atr14: cachedAtr,
+              })
+            : null;
+        const lightSmc = cachedSmcEntry
+          ? ({
+              ...cachedSmcEntry,
+              actionState: candidateItem.smcActionState,
+              intendedDirection: candidateItem.intendedDirection,
+              tradePlan: cachedSmcEntry.tradePlan ?? null,
+            } as SmcAnalysisResult)
+          : null;
+        candidateItem.playbookDecision = evaluatePlaybookDecision({
+          symbol: candidateItem.symbol,
+          lastPrice: candidateItem.lastPrice,
+          smcAnalysis: lightSmc,
+          ifvgAnalysis: cachedIfvg,
+          orderFlow: cachedOf,
+          earlyIgnition: candidateItem.earlyIgnition ?? null,
+          isLowLiquidity: candidateItem.isLowLiquidity,
+          stale: candidateItem.provenance?.stale ?? false,
         });
       }
 
@@ -1189,6 +1341,7 @@ export async function createApp(options: CreateAppOptions = {}) {
           entryZoneSummary: c.entryZoneSummary,
           tradeHorizon: c.tradeHorizon,
           missingGates: c.missingGates,
+          playbookDecision: c.playbookDecision,
         }));
         const compactSmcStatus = scanResult.smcScanStatus
           ? {
@@ -2255,6 +2408,36 @@ export async function createApp(options: CreateAppOptions = {}) {
         }
       });
 
+      const primaryTfKlines =
+        primaryTimeframe === '5m'
+          ? k5m.klines
+          : primaryTimeframe === '1h'
+            ? k1h.klines
+            : primaryTimeframe === '4h'
+              ? k4h.klines
+              : k15m.klines;
+      const ifvgAnalysis =
+        smcAnalysis.ifvgAnalysis ??
+        detectInverseFairValueGaps(primaryTfKlines, { atr14: smcAnalysis.atr14 });
+      const orderFlowAnalysis = analyzeOrderFlow({
+        symbol,
+        timeframe: primaryTimeframe,
+        klines: primaryTfKlines,
+        atr14: smcAnalysis.atr14,
+        microstructure,
+      });
+      const playbookDecision = evaluatePlaybookDecision({
+        symbol,
+        lastPrice: candidate.lastPrice,
+        smcAnalysis,
+        ifvgAnalysis,
+        orderFlow: orderFlowAnalysis,
+        earlyIgnition: candidate.earlyIgnition ?? null,
+        isLowLiquidity: candidate.isLowLiquidity,
+        stale: detailProvenance.stale,
+      });
+      candidate.playbookDecision = playbookDecision;
+
       const responsePayload: SymbolDetailResponse = {
         safety: TRADING_SAFETY_FLAGS,
         mode: resolvedMode,
@@ -2297,6 +2480,9 @@ export async function createApp(options: CreateAppOptions = {}) {
           },
         },
         smcAnalysis,
+        ifvgAnalysis,
+        orderFlowAnalysis,
+        playbookDecision,
         entryZoneAnalysis,
         tradeHorizon,
         btcCorrelation,
@@ -3470,6 +3656,7 @@ export async function createApp(options: CreateAppOptions = {}) {
 
     try {
       if (
+        isFaultInjectionAllowed() &&
         resolvedMode === 'live' &&
         req.headers['x-simulate-exchange-failure'] === '1'
       ) {
@@ -3854,9 +4041,10 @@ export async function createApp(options: CreateAppOptions = {}) {
     );
     const createBackup = req.body?.createBackup !== false;
     const simulateBusyRetries =
+      isFaultInjectionAllowed() &&
       typeof req.body?.simulateBusyRetries === 'number' &&
       req.body.simulateBusyRetries > 0
-        ? req.body.simulateBusyRetries
+        ? Math.min(20, Math.floor(req.body.simulateBusyRetries))
         : 0;
     res.json(
       smcBatchScanner.runDatabaseCheck({
@@ -4323,7 +4511,10 @@ export async function createApp(options: CreateAppOptions = {}) {
         return;
       }
 
-      if (simulateHttpStatus === 429 || simulateHttpStatus === 503) {
+      if (
+        isFaultInjectionAllowed() &&
+        (simulateHttpStatus === 429 || simulateHttpStatus === 503)
+      ) {
         await paperShadowMonitor.start({
           exchange,
           runImmediateCycle: false,
@@ -4909,6 +5100,13 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
   );
 
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({
+      error: `API_NOT_FOUND: ${req.method} ${req.originalUrl}`,
+      safety: TRADING_SAFETY_FLAGS,
+    });
+  });
+
   if (!options.skipViteMiddleware) {
     if (process.env.NODE_ENV !== 'production') {
       process.env.DISABLE_HMR = 'true';
@@ -4952,11 +5150,13 @@ export async function createApp(options: CreateAppOptions = {}) {
 
   app.locals.paperShadowMonitor = paperShadowMonitor;
   app.locals.smcBatchScanner = smcBatchScanner;
+  app.locals.scheduler = scheduler;
   app.locals.autoBacktestScheduler = autoBacktestScheduler;
   app.locals.externalNotificationService = externalNotificationService;
   app.locals.positionSentinel = positionSentinel;
   app.locals.systemWatchdog = systemWatchdog;
   app.locals.backtestService = backtestService;
+  app.locals.paperMonitorDb = paperMonitorDb;
   app.locals.radarDb = db;
   return app;
 }
@@ -5042,7 +5242,7 @@ if (
     });
 
     let shuttingDown = false;
-    const handleGracefulProcessShutdown = (signal: string) => {
+    const handleGracefulProcessShutdown = (signal: string, exitCode = 0) => {
       if (shuttingDown) return;
       shuttingDown = true;
       const watchdog = app.locals.systemWatchdog as
@@ -5056,6 +5256,12 @@ if (
         | undefined;
       if (sentinel) {
         sentinel.stop();
+      }
+      const bgScheduler = app.locals.scheduler as
+        | BackgroundScannerScheduler
+        | undefined;
+      if (bgScheduler) {
+        bgScheduler.stop();
       }
       const autoBt = app.locals.autoBacktestScheduler as
         | AutoBacktestScheduler
@@ -5073,9 +5279,23 @@ if (
         | SmcBatchScanService
         | undefined;
       if (scanner) {
-        scanner.gracefulShutdown('binance_usdm', `process_${signal}`);
+        for (const ex of ['binance_usdm', 'bybit_linear', 'bingx_swap'] as const) {
+          try {
+            scanner.gracefulShutdown(ex, `process_${signal}`);
+          } catch {
+            // ignore non-active exchange shutdown error
+          }
+        }
       }
       const closeDbAndExit = () => {
+        const pmDb = app.locals.paperMonitorDb as PaperMonitorDatabase | undefined;
+        if (pmDb) {
+          try {
+            pmDb.flushCheckpointToDisk();
+          } catch {
+            // ignore checkpoint flush error
+          }
+        }
         const radarDb = app.locals.radarDb as RadarDatabase | undefined;
         if (radarDb) {
           try {
@@ -5084,7 +5304,7 @@ if (
             // ignore shutdown close error
           }
         }
-        process.exit(0);
+        process.exit(exitCode);
       };
       const forceTimer = setTimeout(() => {
         server.closeAllConnections?.();
@@ -5098,13 +5318,14 @@ if (
       });
     };
 
-    process.once('SIGTERM', () => handleGracefulProcessShutdown('SIGTERM'));
-    process.once('SIGINT', () => handleGracefulProcessShutdown('SIGINT'));
+    process.once('SIGTERM', () => handleGracefulProcessShutdown('SIGTERM', 0));
+    process.once('SIGINT', () => handleGracefulProcessShutdown('SIGINT', 0));
     process.on('unhandledRejection', (reason) => {
       console.error('[CryptoMarketRadar Phase 2] Unhandled Rejection:', reason);
     });
     process.on('uncaughtException', (err) => {
-      console.error('[CryptoMarketRadar Phase 2] Uncaught Exception:', err);
+      console.error('[CryptoMarketRadar Phase 2] Fatal Uncaught Exception:', err);
+      handleGracefulProcessShutdown('uncaughtException', 1);
     });
   });
 }

@@ -135,20 +135,30 @@ export async function fetchWithResilience<T>(
         });
         clearTimeout(timer);
 
-        if (res.status === 429) {
+        if (res.status === 429 || res.status === 418) {
           sawRateLimit = true;
-          lastStatusCode = 429;
+          lastStatusCode = res.status;
+          const retryAfterRaw = res.headers?.get?.('retry-after');
+          const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
           const text = await res.text().catch(() => '');
           lastError = new ExchangeApiUnavailableError(
-            `${sourceLabel} HTTP 429 Rate Limited: ${text.slice(0, 120) || 'Too Many Requests'}`,
+            `${sourceLabel} HTTP ${res.status} Rate Limited: ${text.slice(0, 120) || 'Too Many Requests'}`,
             base,
-            429,
+            res.status,
             {
               retryAttempts: totalRetries,
               isRateLimited: true,
               isTimeout: false,
             }
           );
+          if (res.status === 418) {
+            // IP ban / hard backoff — do not hammer sibling mirrors sharing the same IP bucket
+            throw lastError;
+          }
+          if (Number.isFinite(retryAfterSec) && retryAfterSec > 0 && attempt < maxRetriesPerEndpoint) {
+            const boundedWaitMs = Math.min(15_000, Math.max(100, Math.round(retryAfterSec * 1000)));
+            await new Promise((r) => setTimeout(r, boundedWaitMs));
+          }
           // Retry on 429 if attempts remain
           continue;
         }

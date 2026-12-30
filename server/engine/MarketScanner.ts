@@ -851,19 +851,22 @@ export function runMarketScan(
     const rawScoreBeforeCap = Math.max(0, Math.min(96, rawSum));
     let totalScore = rawScoreBeforeCap;
     let scoreCapApplied = false;
+    let scoreCap48Applied = false;
     let scoreCapRule: string | null = null;
 
-    if (
+    const hardRiskCap48 =
       category === '高風險' ||
       isLowLiquidity ||
       extremeFunding ||
       hasCoreMissingOrStale ||
       historicalVolume.status !== 'READY' ||
       historicalVolume.baselineUnstable ||
-      isExtremeZScoreOutlier
-    ) {
+      isExtremeZScoreOutlier;
+
+    if (hardRiskCap48) {
       if (totalScore > 48) {
         scoreCapApplied = true;
+        scoreCap48Applied = true;
       }
       totalScore = Math.min(totalScore, 48);
 
@@ -915,9 +918,16 @@ export function runMarketScan(
       totalScore = confidenceHeadline;
       if (smcActionState === 'WAIT') totalScore = Math.min(totalScore, stateCap.wait);
       if (smcActionState === 'WATCH') totalScore = Math.min(totalScore, stateCap.watch);
-      if (smcActionState === 'HIGH RISK') totalScore = Math.min(totalScore, 48);
+      if (smcActionState === 'HIGH RISK' || hardRiskCap48) {
+        if (totalScore > 48) {
+          scoreCap48Applied = true;
+        }
+        totalScore = Math.min(totalScore, 48);
+      }
       scoreCapApplied = true;
-      scoreCapRule = `SMC_CONFIDENCE_HEADLINE: 標題分數改為 SMC 信心 ${confidenceHeadline}`;
+      if (!scoreCap48Applied) {
+        scoreCapRule = `SMC_CONFIDENCE_HEADLINE: 標題分數改為 SMC 信心 ${confidenceHeadline}`;
+      }
     }
 
     // Build complete downgradeReasons trace
@@ -1022,7 +1032,7 @@ export function runMarketScan(
       }
     }
 
-    if (scoreCapApplied && scoreCapRule) {
+    if (scoreCap48Applied && scoreCapRule) {
       downgradeReasons.push(
         `SCORE_CAP_48_APPLIED: 原始加總分數 ${rawScoreBeforeCap} 被限制在 48 分 (${scoreCapRule})`
       );

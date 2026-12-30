@@ -1630,11 +1630,11 @@ export class SmcBatchScanService {
                 totalCacheHits++;
                 return;
               }
-              if (!this.canIssueRequest(1)) {
+              if (!this.canIssueRequest(1, Date.now(), exchange)) {
                 return;
               }
               try {
-                oiSlotWaitMs = await this.acquireHttpSlot();
+                oiSlotWaitMs = await this.acquireHttpSlot(exchange);
                 const oiStart = Date.now();
                 this.recordRequestIssued(oiStart, exchange);
                 try {
@@ -1654,7 +1654,7 @@ export class SmcBatchScanService {
                     }
                   }
                 } finally {
-                  this.releaseHttpSlot();
+                  this.releaseHttpSlot(exchange);
                 }
               } catch {
                 // OI optional on prewarm failure
@@ -2459,26 +2459,23 @@ export class SmcBatchScanService {
       queue!.push(resolve);
     });
     const waitedMs = Math.max(0, Date.now() - waitStart);
-    const nextAfterWait =
-      (this.inFlightRequestCountByExchange.get(exchange) ?? 0) + 1;
-    this.inFlightRequestCountByExchange.set(exchange, nextAfterWait);
-    if (nextAfterWait > this.maxInFlightRequestCountObserved) {
-      this.maxInFlightRequestCountObserved = nextAfterWait;
-    }
+    // Slot ownership was transferred directly by releaseHttpSlot() so inFlight count is already accounted for.
     return waitedMs;
   }
 
   private releaseHttpSlot(exchange: ExchangeId = this.activeExchange): void {
+    const queue = this.httpWaitQueueByExchange.get(exchange);
+    const waiter = queue?.shift();
+    if (waiter) {
+      // Hand off this in-flight slot directly to the next queued caller without a microtask race window.
+      waiter();
+      return;
+    }
     const next = Math.max(
       0,
       (this.inFlightRequestCountByExchange.get(exchange) ?? 0) - 1
     );
     this.inFlightRequestCountByExchange.set(exchange, next);
-    const queue = this.httpWaitQueueByExchange.get(exchange);
-    const waiter = queue?.shift();
-    if (waiter) {
-      waiter();
-    }
   }
 
   private async fetchOrGetCachedTimeframe(

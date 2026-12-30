@@ -152,103 +152,132 @@ export class BacktestDatabase {
       ON CONFLICT(backtest_run_id) DO UPDATE SET
         status = excluded.status,
         metric_status = excluded.metric_status,
+        insufficient_reason = excluded.insufficient_reason,
         lookahead_free = excluded.lookahead_free,
         data_classification = excluded.data_classification,
+        signal_count = excluded.signal_count,
+        executed_paper_count = excluded.executed_paper_count,
+        blocked_count = excluded.blocked_count,
+        expired_count = excluded.expired_count,
+        insufficient_data_count = excluded.insufficient_data_count,
+        trade_count = excluded.trade_count,
+        win_rate = excluded.win_rate,
+        average_r = excluded.average_r,
+        profit_factor = excluded.profit_factor,
+        max_drawdown_r = excluded.max_drawdown_r,
+        expectancy_r = excluded.expectancy_r,
+        average_holding_time = excluded.average_holding_time,
+        long_count = excluded.long_count,
+        short_count = excluded.short_count,
         report_json = excluded.report_json,
         walk_forward_json = excluded.walk_forward_json,
         trigger_source = excluded.trigger_source,
         auto_batch_id = excluded.auto_batch_id
     `);
 
-    insertRunStmt.run(
-      runId,
-      saved.symbol,
-      exchange,
-      saved.ruleVersion,
-      saved.timeframe,
-      saved.startTime ?? null,
-      saved.endTime ?? null,
-      saved.dataSource ?? safeProv.source,
-      saved.fetchedAt ?? safeProv.fetchedAt,
-      safeProv.isDemo ? 1 : 0,
-      saved.lookaheadFree ? 1 : 0,
-      saved.dataClassification ?? (safeProv.isDemo ? 'DEMO' : 'REAL'),
-      saved.status,
-      saved.metricStatus ??
-        (saved.status === 'INSUFFICIENT_DATA'
-          ? 'INSUFFICIENT_DATA'
-          : (saved.executedPaperCount ?? 0) === 0
-            ? 'NO_TRADES'
-            : 'READY'),
-      saved.insufficientReason ?? null,
-      saved.signalCount ?? 0,
-      saved.executedPaperCount ?? 0,
-      saved.blockedCount ?? 0,
-      saved.expiredCount ?? 0,
-      saved.insufficientDataCount ?? 0,
-      saved.tradeCount ?? saved.totalTrades ?? null,
-      saved.winRate ?? saved.winRatePercent ?? null,
-      saved.averageR ?? null,
-      saved.profitFactor ?? null,
-      saved.maxDrawdownR ?? null,
-      saved.expectancyR ?? null,
-      saved.averageHoldingTime ?? null,
-      saved.longCount ?? null,
-      saved.shortCount ?? null,
-      saved.walkForward ? JSON.stringify(saved.walkForward) : null,
-      JSON.stringify(saved),
-      createdAt,
-      saved.triggerSource ?? 'MANUAL',
-      saved.autoBatchId ?? null
-    );
-
-    if (
-      saved.pointInTimeDecisions &&
-      saved.pointInTimeDecisions.length > 0
-    ) {
-      const insertSigStmt = this.rawDb.prepare(`
-        INSERT INTO backtest_signal_evidences (
-          backtest_run_id, symbol, bar_index, bar_open_time, bar_close_time,
-          confirmed_bars_count, volume_baseline_bars, smc_evidence_json,
-          oi, funding, oi_value, oi_fetched_at, oi_data_timestamp,
-          funding_rate, funding_data_timestamp, oi_funding_point_in_time,
-          decision_at, smc_evaluation_status, smc_action_state,
-          final_trade_signal, counted_as_trade_signal, block_reason, decision_trace_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `);
-
-      // Persist candidate signals + up to 40 representative point-in-time decisions
-      const decisionsToSave = saved.pointInTimeDecisions.filter(
-        (d, idx, arr) =>
-          d.countedAsTradeSignal || idx >= arr.length - 25
+    this.rawDb.exec('BEGIN IMMEDIATE;');
+    try {
+      insertRunStmt.run(
+        runId,
+        saved.symbol,
+        exchange,
+        saved.ruleVersion,
+        saved.timeframe,
+        saved.startTime ?? null,
+        saved.endTime ?? null,
+        saved.dataSource ?? safeProv.source,
+        saved.fetchedAt ?? safeProv.fetchedAt,
+        safeProv.isDemo ? 1 : 0,
+        saved.lookaheadFree ? 1 : 0,
+        saved.dataClassification ?? (safeProv.isDemo ? 'DEMO' : 'REAL'),
+        saved.status,
+        saved.metricStatus ??
+          (saved.status === 'INSUFFICIENT_DATA'
+            ? 'INSUFFICIENT_DATA'
+            : (saved.executedPaperCount ?? 0) === 0
+              ? 'NO_TRADES'
+              : 'READY'),
+        saved.insufficientReason ?? null,
+        saved.signalCount ?? 0,
+        saved.executedPaperCount ?? 0,
+        saved.blockedCount ?? 0,
+        saved.expiredCount ?? 0,
+        saved.insufficientDataCount ?? 0,
+        saved.tradeCount ?? saved.totalTrades ?? null,
+        saved.winRate ?? saved.winRatePercent ?? null,
+        saved.averageR ?? null,
+        saved.profitFactor ?? null,
+        saved.maxDrawdownR ?? null,
+        saved.expectancyR ?? null,
+        saved.averageHoldingTime ?? null,
+        saved.longCount ?? null,
+        saved.shortCount ?? null,
+        saved.walkForward ? JSON.stringify(saved.walkForward) : null,
+        JSON.stringify(saved),
+        createdAt,
+        saved.triggerSource ?? 'MANUAL',
+        saved.autoBatchId ?? null
       );
-      for (const dec of decisionsToSave) {
-        insertSigStmt.run(
-          runId,
-          saved.symbol,
-          dec.barIndex,
-          dec.barOpenTime,
-          dec.barCloseTime,
-          dec.confirmedBarsCount,
-          dec.volumeBaselineBars,
-          JSON.stringify(dec.smcEvidence),
-          dec.oiValue ?? dec.oi ?? null,
-          dec.fundingRate ?? dec.funding ?? null,
-          dec.oiValue ?? dec.oi ?? null,
-          dec.oiFetchedAt ?? null,
-          dec.oiDataTimestamp ?? null,
-          dec.fundingRate ?? dec.funding ?? null,
-          dec.fundingDataTimestamp ?? null,
-          dec.oiFundingPointInTime ? 1 : 0,
-          dec.decisionAt,
-          dec.smcEvaluationStatus,
-          dec.smcActionState,
-          dec.finalTradeSignal,
-          dec.countedAsTradeSignal ? 1 : 0,
-          dec.blockReason ?? null,
-          dec.decisionTrace ? JSON.stringify(dec.decisionTrace) : null
+
+      if (
+        saved.pointInTimeDecisions &&
+        saved.pointInTimeDecisions.length > 0
+      ) {
+        this.rawDb
+          .prepare(`DELETE FROM backtest_signal_evidences WHERE backtest_run_id = ?`)
+          .run(runId);
+        const insertSigStmt = this.rawDb.prepare(`
+          INSERT INTO backtest_signal_evidences (
+            backtest_run_id, symbol, bar_index, bar_open_time, bar_close_time,
+            confirmed_bars_count, volume_baseline_bars, smc_evidence_json,
+            oi, funding, oi_value, oi_fetched_at, oi_data_timestamp,
+            funding_rate, funding_data_timestamp, oi_funding_point_in_time,
+            decision_at, smc_evaluation_status, smc_action_state,
+            final_trade_signal, counted_as_trade_signal, block_reason, decision_trace_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+
+        // Persist candidate signals + up to 40 representative point-in-time decisions
+        const decisionsToSave = saved.pointInTimeDecisions.filter(
+          (d, idx, arr) =>
+            d.countedAsTradeSignal || idx >= arr.length - 25
         );
+        for (const dec of decisionsToSave) {
+          insertSigStmt.run(
+            runId,
+            saved.symbol,
+            dec.barIndex,
+            dec.barOpenTime,
+            dec.barCloseTime,
+            dec.confirmedBarsCount,
+            dec.volumeBaselineBars,
+            JSON.stringify(dec.smcEvidence),
+            dec.oiValue ?? dec.oi ?? null,
+            dec.fundingRate ?? dec.funding ?? null,
+            dec.oiValue ?? dec.oi ?? null,
+            dec.oiFetchedAt ?? null,
+            dec.oiDataTimestamp ?? null,
+            dec.fundingRate ?? dec.funding ?? null,
+            dec.fundingDataTimestamp ?? null,
+            dec.oiFundingPointInTime ? 1 : 0,
+            dec.decisionAt,
+            dec.smcEvaluationStatus,
+            dec.smcActionState,
+            dec.finalTradeSignal,
+            dec.countedAsTradeSignal ? 1 : 0,
+            dec.blockReason ?? null,
+            dec.decisionTrace ? JSON.stringify(dec.decisionTrace) : null
+          );
+        }
       }
+      this.rawDb.exec('COMMIT;');
+    } catch (err) {
+      try {
+        this.rawDb.exec('ROLLBACK;');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
     }
 
     return saved;

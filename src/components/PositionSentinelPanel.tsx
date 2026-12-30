@@ -1015,14 +1015,24 @@ export const PositionSentinelPanel: React.FC<PositionSentinelPanelProps> = ({
                           type="button"
                           onClick={() => {
                             const nextSl = Number(editingSlValue);
-                            if (Number.isFinite(nextSl) && nextSl > 0) {
+                            const validDir =
+                              pos.side === 'LONG'
+                                ? nextSl < pos.entryPrice
+                                : nextSl > pos.entryPrice;
+                            if (Number.isFinite(nextSl) && nextSl > 0 && validDir) {
                               void onUpdatePosition(pos.id, {
                                 invalidationPrice: nextSl,
                                 syncPaperLedger:
                                   pos.sourceType === 'PAPER_LEDGER',
                               });
+                              setEditingSlId(null);
+                            } else {
+                              window.alert(
+                                pos.side === 'LONG'
+                                  ? `多單止損必須低於進場價 (${pos.entryPrice})`
+                                  : `空單止損必須高於進場價 (${pos.entryPrice})`
+                              );
                             }
-                            setEditingSlId(null);
                           }}
                           className="rounded bg-amber-500 px-2 py-1 text-[11px] font-semibold text-slate-950 cursor-pointer"
                         >

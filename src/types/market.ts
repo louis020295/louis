@@ -445,6 +445,7 @@ export interface ScannedCandidate {
   tradeHorizon?: TradeHorizonProfile | null;
   btcCorrelation?: BtcKlineCorrelationSummary | null;
   sector?: MarketSectorInfo;
+  playbookDecision?: PlaybookDecision | null;
   evidences: EvidenceItem[];
   provenance: DataProvenance;
 }
@@ -1177,6 +1178,7 @@ export interface SmcAnalysisResult {
   premiumDiscountByTimeframe?: Partial<Record<Timeframe, PremiumDiscountRange>>;
   eventSequence?: SmcEventSequenceState | null;
   signalDecision?: SignalDecision | null;
+  ifvgAnalysis?: IfvgAnalysis | null;
 }
 
 export interface SymbolDetailResponse {
@@ -1208,6 +1210,9 @@ export interface SymbolDetailResponse {
     }
   >;
   smcAnalysis: SmcAnalysisResult;
+  ifvgAnalysis?: IfvgAnalysis | null;
+  orderFlowAnalysis?: OrderFlowAnalysis | null;
+  playbookDecision?: PlaybookDecision | null;
   entryZoneAnalysis?: EntryZoneAnalysis | null;
   tradeHorizon?: TradeHorizonProfile | null;
   btcCorrelation?: BtcKlineCorrelationAnalysis | null;
@@ -1303,7 +1308,18 @@ export interface BtcKlineCorrelationAnalysis extends BtcKlineCorrelationSummary 
 export interface GeminiExplainRequest {
   candidate: ScannedCandidate;
   smcAnalysis: SmcAnalysisResult;
+  ifvgAnalysis?: IfvgAnalysis | null;
+  orderFlowAnalysis?: OrderFlowAnalysis | null;
+  playbookDecision?: PlaybookDecision | null;
 }
+
+export type AiTradingStance =
+  | 'EXECUTE_LONG'
+  | 'EXECUTE_SHORT'
+  | 'LIMIT_LONG_WAIT'
+  | 'LIMIT_SHORT_WAIT'
+  | 'WAIT_CONFIRMATION'
+  | 'AVOID_NO_EDGE';
 
 export interface GeminiExplainResponse {
   safety: typeof TRADING_SAFETY_FLAGS;
@@ -1317,9 +1333,19 @@ export interface GeminiExplainResponse {
   passedConditionsZh: string[];
   missingDataOrWaitReasonsZh: string[];
   riskNotesZh: string[];
+  /** Decisive Trading Desk Co-Pilot structured verdict grounded on engine numbers */
+  stance?: AiTradingStance;
+  orderTypeRecommendation?: 'LIMIT_AT_POI' | 'MARKET_OR_TRIGGER' | 'STAGGERED_LIMIT' | 'DO_NOT_ENTER';
+  convictionScore?: number;
+  timingVerdictZh?: string;
+  actionablePlanZh?: string;
+  smcOrderFlowSynthesisZh?: string;
+  invalidationAndExitPlanZh?: string;
+  modelUsed?: string;
   guardrails: {
     ruleEngineOverridden: false;
-    containsGuaranteeLanguage: false;
+    containsGuaranteeLanguage: boolean;
+    prohibitedTermsRedactedCount?: number;
     waitGateEnforced: boolean;
     sourceEvidenceTimestamp: string;
   };
@@ -7243,3 +7269,201 @@ export interface SmcAbComparisonResponse {
   createdAt: string;
 }
 
+
+// ============================================================================
+// IFVG (Inverse Fair Value Gap), Independent Order Flow & 4-Playbook Decision
+// ============================================================================
+
+export interface IfvgZone {
+  direction: 'BULL_IFVG' | 'BEAR_IFVG';
+  originalFvgDirection: 'BEAR_FVG' | 'BULL_FVG';
+  low: number;
+  high: number;
+  midpoint: number;
+  originTime: number;
+  invertedTime: number;
+  invertedBarIndex: number;
+  ageBars: number;
+  gapAtrRatio: number;
+  retested: boolean;
+  invalidated: boolean;
+  distancePct: number;
+}
+
+export interface IfvgAnalysis {
+  detected: boolean;
+  activeZones: IfvgZone[];
+  primaryZone: IfvgZone | null;
+  bullishCount: number;
+  bearishCount: number;
+  summaryZh: string;
+}
+
+export interface OrderFlowBar {
+  openTime: number;
+  closeTime: number;
+  close: number;
+  totalQuoteVolume: number;
+  buyQuoteVolume: number;
+  sellQuoteVolume: number;
+  deltaQuote: number;
+  deltaPct: number;
+  cvdQuote: number;
+}
+
+export interface OrderFlowAbsorptionEvent {
+  side: 'BUYER_ABSORPTION' | 'SELLER_ABSORPTION';
+  openTime: number;
+  price: number;
+  closePrice: number;
+  rvol: number;
+  deltaPct: number;
+  descriptionZh: string;
+}
+
+export interface OrderFlowImbalanceEvent {
+  side: 'AGGRESSIVE_BUY' | 'AGGRESSIVE_SELL';
+  openTime: number;
+  price: number;
+  rvol: number;
+  deltaPct: number;
+  descriptionZh: string;
+}
+
+export interface VolumeProfileBin {
+  priceLow: number;
+  priceHigh: number;
+  priceMid: number;
+  totalQuoteVolume: number;
+  buyQuoteVolume: number;
+  sellQuoteVolume: number;
+  deltaQuoteVolume: number;
+  volumeSharePct: number;
+  isPoc: boolean;
+  inValueArea: boolean;
+}
+
+export interface VolumeProfileSummary {
+  windowBars: number;
+  poc: number;
+  vah: number;
+  val: number;
+  pricePosition: 'ABOVE_VAH' | 'INSIDE_VA' | 'BELOW_VAL';
+  distanceToPocPct: number;
+  bins: VolumeProfileBin[];
+}
+
+export interface OrderFlowBookSummary {
+  available: boolean;
+  obi50bpsPct: number | null;
+  obi100bpsPct: number | null;
+  bookBias: 'BID_HEAVY' | 'ASK_HEAVY' | 'BALANCED' | 'UNAVAILABLE';
+  nearestBidWall: { price: number; notionalUsd: number; distancePct: number } | null;
+  nearestAskWall: { price: number; notionalUsd: number; distancePct: number } | null;
+  summaryZh: string;
+}
+
+export type OrderFlowSetupType =
+  | 'ABSORPTION_REVERSAL'
+  | 'LIMIT_WALL_DEFENSE'
+  | 'INITIATIVE_BREAKOUT'
+  | 'CVD_DIVERGENCE'
+  | 'NONE';
+
+export interface OrderFlowAnalysis {
+  symbol: string;
+  timeframe: Timeframe;
+  available: boolean;
+  takerDataAvailable: boolean;
+  bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | 'UNAVAILABLE';
+  score: number;
+  setupType: OrderFlowSetupType;
+  cvdDivergence: CvdDivergenceType;
+  cvdChangeQuote: number;
+  latestDeltaQuote: number;
+  latestDeltaPct: number;
+  stackedInitiativeSide: 'BUY' | 'SELL' | 'NONE';
+  stackedInitiativeCount: number;
+  bars: OrderFlowBar[];
+  absorptionEvents: OrderFlowAbsorptionEvent[];
+  imbalanceEvents: OrderFlowImbalanceEvent[];
+  volumeProfile: VolumeProfileSummary | null;
+  book: OrderFlowBookSummary;
+  keySignalZh: string;
+  evidenceZh: string[];
+  dataDisclosureZh: string;
+}
+
+export type PlaybookId =
+  | 'SMC_OB_FVG'
+  | 'SMC_IFVG'
+  | 'ORDER_FLOW_SETUP'
+  | 'EARLY_IGNITION';
+
+export type TrafficLightStatus = 'GREEN' | 'YELLOW' | 'RED';
+export type PlaybookGrade = 'A+' | 'A' | 'B' | 'NONE';
+export type ExecutionTimingStatus =
+  | 'OPTIMAL_NOW'
+  | 'PLACE_LIMIT_WAIT'
+  | 'WAIT_CONFIRMATION'
+  | 'OVEREXTENDED_NO_CHASE'
+  | 'NO_EDGE';
+export type ExecutionOrderTypeRecommendation =
+  | 'LIMIT'
+  | 'MARKET_OR_TRIGGER'
+  | 'STAGGERED_LIMIT'
+  | 'WAIT';
+
+export interface PlaybookEvaluationItem {
+  id: PlaybookId;
+  labelZh: string;
+  active: boolean;
+  side: 'LONG' | 'SHORT' | 'NEUTRAL';
+  strength: number;
+  triggerPrice: number | null;
+  stopPrice: number | null;
+  targetPrice: number | null;
+  netRR: number | null;
+  summaryZh: string;
+}
+
+export interface SmcOrderFlowConfluence {
+  status: 'ALIGNED' | 'NEUTRAL' | 'CONFLICTING' | 'OF_UNAVAILABLE';
+  smcSide: 'LONG' | 'SHORT' | 'NEUTRAL';
+  orderFlowSide: 'LONG' | 'SHORT' | 'NEUTRAL' | 'UNAVAILABLE';
+  summaryZh: string;
+}
+
+export interface PlaybookExecutionPlan {
+  side: 'LONG' | 'SHORT';
+  entryPrice: number;
+  entryZoneLow: number;
+  entryZoneHigh: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number | null;
+  tp3: number | null;
+  riskPct: number;
+  netRR: number;
+  suggestedSizeMultiplier: number;
+  expiresAfterBars: number;
+}
+
+export interface PlaybookDecision {
+  symbol: string;
+  trafficLight: TrafficLightStatus;
+  grade: PlaybookGrade;
+  side: 'LONG' | 'SHORT' | 'NEUTRAL';
+  primaryPlaybook: PlaybookId | null;
+  activePlaybooks: PlaybookId[];
+  playbooks: PlaybookEvaluationItem[];
+  confluence: SmcOrderFlowConfluence;
+  timingStatus: ExecutionTimingStatus;
+  orderType: ExecutionOrderTypeRecommendation;
+  executionPlan: PlaybookExecutionPlan | null;
+  verdictHeadlineZh: string;
+  timingAdviceZh: string;
+  orderTypeReasonZh: string;
+  conflictWarningZh: string | null;
+  evaluatedAt: string;
+}

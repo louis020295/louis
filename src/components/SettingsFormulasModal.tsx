@@ -18,7 +18,9 @@ import {
   PaperMonitorStatusResponse,
   SmcScanStatusResponse,
   SystemDatabaseHealthResponse,
+  SystemWatchdogStatusResponse,
   Timeframe,
+  WatchdogConfig,
 } from '../types/market.ts';
 import { SystemStabilityPanel } from './SystemStabilityPanel.tsx';
 
@@ -62,6 +64,10 @@ interface SettingsFormulasModalProps {
   systemDbHealth: SystemDatabaseHealthResponse | null;
   dbCheckLoading: boolean;
   onRunSystemDbCheck: () => void;
+  watchdogStatus?: SystemWatchdogStatusResponse | null;
+  watchdogLoading?: boolean;
+  onRunWatchdogCheck?: () => void;
+  onUpdateWatchdogConfig?: (patch: Partial<Omit<WatchdogConfig, 'updatedAt'>>) => void;
   onRefreshScan: () => void;
   onSelectSymbolDetail: (symbol: string) => void;
 }
@@ -97,6 +103,10 @@ export const SettingsFormulasModal: React.FC<SettingsFormulasModalProps> = ({
   systemDbHealth,
   dbCheckLoading,
   onRunSystemDbCheck,
+  watchdogStatus,
+  watchdogLoading,
+  onRunWatchdogCheck,
+  onUpdateWatchdogConfig,
   onRefreshScan,
   onSelectSymbolDetail,
 }) => {
@@ -1244,7 +1254,7 @@ export const SettingsFormulasModal: React.FC<SettingsFormulasModalProps> = ({
                     </div>
                     <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/[0.04] p-2.5">
                       <div className="font-sans text-[11px] text-emerald-300">
-                        3. SMC 候選 (正式)
+                        4. SMC 候選 (正式)
                       </div>
                       <div className="mt-1 text-base font-bold text-emerald-400">
                         {smcCandTotal} 檔
@@ -1252,7 +1262,7 @@ export const SettingsFormulasModal: React.FC<SettingsFormulasModalProps> = ({
                     </div>
                     <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
                       <div className="font-sans text-[11px] text-slate-400">
-                        4. Paper 合格訊號
+                        5. Paper 合格訊號
                       </div>
                       <div className="mt-1 text-base font-bold text-amber-400">
                         {eligiblePaper} 檔
@@ -1260,7 +1270,7 @@ export const SettingsFormulasModal: React.FC<SettingsFormulasModalProps> = ({
                     </div>
                     <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5">
                       <div className="font-sans text-[11px] text-slate-400">
-                        5. 已錯過進場窗口
+                        6. 已錯過進場窗口
                       </div>
                       <div className="mt-1 text-base font-bold text-rose-300">
                         {missedWindow} 檔
@@ -1426,6 +1436,10 @@ export const SettingsFormulasModal: React.FC<SettingsFormulasModalProps> = ({
                 activeSmc={activeSmc}
                 dbCheckLoading={dbCheckLoading}
                 onRunSystemDbCheck={onRunSystemDbCheck}
+                watchdogStatus={watchdogStatus}
+                watchdogLoading={watchdogLoading}
+                onRunWatchdogCheck={onRunWatchdogCheck}
+                onUpdateWatchdogConfig={onUpdateWatchdogConfig}
               />
             </div>
           )}

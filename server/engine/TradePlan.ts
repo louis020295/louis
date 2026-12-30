@@ -1268,6 +1268,7 @@ function pendingHit(
   tp1: number | null
 ): PendingHit {
   if (side === 'LONG') {
+    if (tp1 != null && bar.open >= tp1) return 'CANCEL_TP';
     const tradedLimit = bar.low <= entry && bar.high >= entry;
     const hitStop = bar.low <= stop;
     const hitTp = tp1 != null && bar.high >= tp1;
@@ -1278,6 +1279,7 @@ function pendingHit(
     if (bar.open <= entry && bar.open > stop) return 'FILL';
     return 'NONE';
   }
+  if (tp1 != null && bar.open <= tp1) return 'CANCEL_TP';
   const tradedLimit = bar.high >= entry && bar.low <= entry;
   const hitStop = bar.high >= stop;
   const hitTp = tp1 != null && bar.low <= tp1;
@@ -1345,7 +1347,7 @@ function settleNumbers(params: {
   let exitReason = params.exitReason;
   if (params.atBreakeven || params.exitReason === 'BREAKEVEN') {
     exitReason = 'BREAKEVEN';
-    if (Math.abs(netR) < band) status = 'BREAKEVEN';
+    if (Math.abs(netR) <= band) status = 'BREAKEVEN';
     else if (netR > 0) status = 'CLOSED_WIN';
     else status = 'CLOSED_LOSS';
   } else if (params.exitReason === 'TIME_STOP') {
@@ -1433,17 +1435,17 @@ export function simulateTradePlan(
       armOnNext = false;
     }
     const onFillBar = i === fillIdx;
+    const gapFill =
+      onFillBar && (side === 'LONG' ? bar.open <= entry : bar.open >= entry);
     let fav: number;
     let adv: number;
     if (onFillBar) {
       if (side === 'LONG') {
-        const gapFill = bar.open <= entry;
         fav = gapFill
           ? (bar.high - entry) / risk
           : (Math.max(bar.close, entry) - entry) / risk;
         adv = (entry - bar.low) / risk;
       } else {
-        const gapFill = bar.open >= entry;
         fav = gapFill
           ? (entry - bar.low) / risk
           : (entry - Math.min(bar.close, entry)) / risk;
@@ -1484,7 +1486,14 @@ export function simulateTradePlan(
           ? bar.low <= stop
           : bar.high >= stop;
     const hitTp =
-      tp1 != null && (side === 'LONG' ? bar.high >= tp1 : bar.low <= tp1);
+      tp1 != null &&
+      (onFillBar && !gapFill
+        ? side === 'LONG'
+          ? bar.close >= tp1
+          : bar.close <= tp1
+        : side === 'LONG'
+          ? bar.high >= tp1
+          : bar.low <= tp1);
     if (hitStop) {
       const atBe = beArmed && Math.abs(stop - bePrice) <= Math.max(Math.abs(bePrice) * 1e-8, 1e-8);
       return settleNumbers({

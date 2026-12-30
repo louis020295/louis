@@ -175,3 +175,48 @@ details > summary::-webkit-details-marker {
   contain-intrinsic-size: 0 64px;
 }
 
+
+/* Light Mode Adaptive Overrides when html lacks .dark */
+html:not(.dark) body {
+  background-color: var(--apple-bg);
+  color: var(--apple-text-primary);
+}
+
+html:not(.dark) .bg-slate-950,
+html:not(.dark) .bg-\[\#090a0f\],
+html:not(.dark) .bg-\[\#0e1017\],
+html:not(.dark) .bg-\[\#0d1017\],
+html:not(.dark) .bg-black {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+html:not(.dark) .bg-slate-900,
+html:not(.dark) .bg-slate-900\/80,
+html:not(.dark) .bg-slate-900\/60,
+html:not(.dark) .bg-slate-900\/50,
+html:not(.dark) .bg-slate-950\/90,
+html:not(.dark) .bg-slate-950\/70,
+html:not(.dark) .bg-slate-950\/60 {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+html:not(.dark) .text-slate-100,
+html:not(.dark) .text-slate-200,
+html:not(.dark) .text-white {
+  color: #0f172a !important;
+}
+
+html:not(.dark) .text-slate-300,
+html:not(.dark) .text-slate-400 {
+  color: #475569 !important;
+}
+
+html:not(.dark) .border-slate-800,
+html:not(.dark) .border-slate-800\/80,
+html:not(.dark) .border-slate-700,
+html:not(.dark) .border-white\/\[0\.07\],
+html:not(.dark) .border-white\/\[0\.08\] {
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}

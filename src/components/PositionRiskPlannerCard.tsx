@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, RotateCcw, ShieldAlert } from 'lucide-react';
 import {
   BtcKlineCorrelationAnalysis,
@@ -9,7 +9,7 @@ import {
   ScannedCandidate,
   SmcAnalysisResult,
 } from '../types/market.ts';
-import { formalRoundTripFeePct } from '../../server/engine/TradingCostModel.ts';
+import { formalRoundTripFeePct } from '../utils/tradingFees.ts';
 
 interface PositionRiskPlannerCardProps {
   symbol: string;
@@ -205,16 +205,21 @@ export const PositionRiskPlannerCard: React.FC<
   const [targetInput, setTargetInput] = useState<string>(
     String(suggested.target)
   );
+  const lastSyncKeyRef = useRef<string>('');
 
   useEffect(() => {
     setSide(defaultSide);
   }, [symbol, defaultSide]);
 
   useEffect(() => {
-    setEntryInput(String(suggested.entry));
-    setStopInput(String(suggested.stop));
-    setTargetInput(String(suggested.target));
-  }, [suggested]);
+    const syncKey = `${symbol}:${side}`;
+    if (lastSyncKeyRef.current !== syncKey) {
+      lastSyncKeyRef.current = syncKey;
+      setEntryInput(String(suggested.entry));
+      setStopInput(String(suggested.stop));
+      setTargetInput(String(suggested.target));
+    }
+  }, [symbol, side, suggested.entry, suggested.stop, suggested.target]);
 
   useEffect(() => {
     try {

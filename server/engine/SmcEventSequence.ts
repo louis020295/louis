@@ -193,7 +193,8 @@ function detectDirectionalSequence(
   const brokenSwings = direction === 'LONG' ? swingHighs : swingLows;
   const minPen = Math.max(0, config.sweepMinPenetrationAtr) * Math.max(0, atr);
 
-  let best: Attempt | null = null;
+  let bestState: SmcEventSequenceState | null = null;
+  let bestSweepIndex = -1;
 
   for (const pool of pools) {
     let levelAlreadyTraded = false;
@@ -290,26 +291,23 @@ function detectDirectionalSequence(
         ),
       ];
 
-      const completed = steps.filter((s) => s.complete).length;
-      const prev = best ? best.steps.filter((s) => s.complete).length : -1;
-      if (
-        !best ||
-        completed > prev ||
-        (completed === prev && sweepIndex > best.sweepIndex)
-      ) {
-        best = {
-          sweepIndex,
-          sweepLevel: pool.price,
-          steps,
-          fvg: poi.fvg,
-          ob: poi.ob,
-          displacementIndex: dispIndex,
-        };
+      const candidateAttempt: Attempt = {
+        sweepIndex,
+        sweepLevel: pool.price,
+        steps,
+        fvg: poi.fvg,
+        ob: poi.ob,
+        displacementIndex: dispIndex,
+      };
+      const candidateState = finalizeAttempt(candidateAttempt, confirmed, direction, config);
+      if (!bestState || isBetterSequenceState(candidateState, candidateAttempt.sweepIndex, bestState, bestSweepIndex)) {
+        bestState = candidateState;
+        bestSweepIndex = candidateAttempt.sweepIndex;
       }
     }
   }
 
-  if (!best) {
+  if (!bestState) {
     return unfinished([
       emptyStep(
         'LIQUIDITY_SWEEP',
@@ -320,11 +318,31 @@ function detectDirectionalSequence(
       emptyStep('FVG_OR_OB', '尚未出現'),
     ]);
   }
+  return bestState;
+}
 
+function isBetterSequenceState(
+  candidate: SmcEventSequenceState,
+  candidateSweepIdx: number,
+  current: SmcEventSequenceState,
+  currentSweepIdx: number
+): boolean {
+  const cRank = rank(candidate);
+  const bRank = rank(current);
+  if (cRank !== bRank) return cRank > bRank;
+  return candidateSweepIdx > currentSweepIdx;
+}
+
+function finalizeAttempt(
+  attempt: Attempt,
+  confirmed: Kline[],
+  direction: 'LONG' | 'SHORT',
+  config: SmcStructureConfig
+): SmcEventSequenceState {
   let invalidationReasonZh: string | null = null;
-  const afterSweep = best.sweepIndex + 1;
+  const afterSweep = attempt.sweepIndex + 1;
   const sweepExtreme =
-    direction === 'LONG' ? confirmed[best.sweepIndex].low : confirmed[best.sweepIndex].high;
+    direction === 'LONG' ? confirmed[attempt.sweepIndex].low : confirmed[attempt.sweepIndex].high;
   for (let i = afterSweep; i < confirmed.length; i++) {
     const candle = confirmed[i];
     if (direction === 'LONG' && candle.low < sweepExtreme) {
@@ -336,52 +354,57 @@ function detectDirectionalSequence(
       break;
     }
   }
-  const poiStart = (best.displacementIndex ?? best.sweepIndex) + 1;
-  if (!invalidationReasonZh && best.fvg) {
+  const poiStart = (attempt.displacementIndex ?? attempt.sweepIndex) + 1;
+  if (!invalidationReasonZh && attempt.fvg) {
     for (let i = poiStart; i < confirmed.length; i++) {
       const candle = confirmed[i];
       const filled =
-        direction === 'LONG' ? candle.low <= best.fvg.low : candle.high >= best.fvg.high;
+        direction === 'LONG' ? candle.low <= attempt.fvg.low : candle.high >= attempt.fvg.high;
       if (filled) {
-        invalidationReasonZh = `位移 FVG [${best.fvg.low}–${best.fvg.high}] 已被後續 K 線完全回補`;
+        invalidationReasonZh = `位移 FVG [${attempt.fvg.low}–${attempt.fvg.high}] 已被後續 K 線完全回補`;
         break;
       }
     }
   }
-  if (!invalidationReasonZh && best.ob) {
+  if (!invalidationReasonZh && attempt.ob) {
     for (let i = poiStart; i < confirmed.length; i++) {
       const candle = confirmed[i];
       const mitigated =
-        direction === 'LONG' ? candle.close < best.ob.low : candle.close > best.ob.high;
+        direction === 'LONG' ? candle.close < attempt.ob.low : candle.close > attempt.ob.high;
       if (mitigated) {
-        invalidationReasonZh = `Order Block [${best.ob.low}–${best.ob.high}] 已被收盤貫穿`;
+        invalidationReasonZh = `Order Block [${attempt.ob.low}–${attempt.ob.high}] 已被收盤貫穿`;
         break;
       }
     }
   }
 
-  const state = unfinished(best.steps);
-  state.sweepLevel = best.sweepLevel;
-  state.sweepExtreme = sweepExtreme;
-  if (best.fvg) {
-    state.poi = {
-      type: 'FVG',
-      low: best.fvg.low,
-      high: best.fvg.high,
-      barIndex: best.displacementIndex,
-    };
-  } else if (best.ob) {
-    state.poi = {
-      type: 'OB',
-      low: best.ob.low,
-      high: best.ob.high,
-      barIndex: best.displacementIndex,
-    };
-  } else {
-    state.poi = null;
-  }
-  state.invalidated = invalidationReasonZh !== null;
-  state.invalidationReasonZh = invalidationReasonZh;
+  const state: SmcEventSequenceState = {
+    direction,
+    isComplete: attempt.steps.every((s) => s.complete),
+    completedStepCount: attempt.steps.filter((s) => s.complete).length,
+    windowBars: config.sequenceWindowBars,
+    steps: attempt.steps,
+    sweepLevel: attempt.sweepLevel,
+    sweepExtreme,
+    poi: attempt.fvg
+      ? {
+          type: 'FVG',
+          low: attempt.fvg.low,
+          high: attempt.fvg.high,
+          barIndex: attempt.displacementIndex,
+        }
+      : attempt.ob
+        ? {
+            type: 'OB',
+            low: attempt.ob.low,
+            high: attempt.ob.high,
+            barIndex: attempt.displacementIndex,
+          }
+        : null,
+    invalidated: invalidationReasonZh !== null,
+    invalidationReasonZh,
+    informational: true,
+  };
   if (state.invalidated) state.isComplete = false;
   return applySequenceMaxAge(state, confirmed, config);
 }

@@ -1417,6 +1417,28 @@ export class PositionSentinelService {
     return { move1mPct, move3mPct };
   }
 
+  private liveTickStateCache: {
+    fetchedAtMs: number;
+    cfg: ReturnType<RadarDatabase['getPositionSentinelConfig']>;
+    positions: ReturnType<RadarDatabase['listPositionSentinelPositions']>;
+  } | null = null;
+
+  private getCachedLiveTickState(nowMs: number) {
+    if (
+      this.liveTickStateCache &&
+      nowMs - this.liveTickStateCache.fetchedAtMs < 2000
+    ) {
+      return this.liveTickStateCache;
+    }
+    const next = {
+      fetchedAtMs: nowMs,
+      cfg: this.db.getPositionSentinelConfig(),
+      positions: this.db.listPositionSentinelPositions({ activeOnly: true }),
+    };
+    this.liveTickStateCache = next;
+    return next;
+  }
+
   private onLiveTick(
     exchange: ExchangeId,
     symbol: string,
@@ -1435,12 +1457,12 @@ export class PositionSentinelService {
     }
     this.ticksByKey.set(key, arr);
 
-    const cfg = this.db.getPositionSentinelConfig();
+    const { cfg, positions } = this.getCachedLiveTickState(nowMs);
     if (!cfg.enabled) return;
 
-    const active = this.db
-      .listPositionSentinelPositions({ activeOnly: true })
-      .filter((p) => !p.paused && p.exchange === exchange && p.symbol === symbol);
+    const active = positions.filter(
+      (p) => !p.paused && p.exchange === exchange && p.symbol === symbol
+    );
 
     let updatedAny = false;
     for (const pos of active) {
@@ -1621,7 +1643,8 @@ export class PositionSentinelService {
   private openWsForExchange(
     exchange: ExchangeId,
     symbols: string[],
-    subscribedKey: string
+    subscribedKey: string,
+    priorAttempts = 0
   ): void {
     this.closeWsForExchange(exchange);
 
@@ -1646,7 +1669,7 @@ export class PositionSentinelService {
       pingTimer: null,
       reconnectTimer: null,
       connected: false,
-      attempts: 0,
+      attempts: priorAttempts,
     };
     this.wsConns.set(exchange, conn);
 
@@ -1767,12 +1790,14 @@ export class PositionSentinelService {
           clearInterval(conn.pingTimer);
           conn.pingTimer = null;
         }
-        if (!this.isRunning) return;
+        if (!this.isRunning || conn.reconnectTimer) return;
+        const nextAttempt = conn.attempts + 1;
         const backoff = Math.min(30_000, 1500 * Math.pow(2, conn.attempts));
-        conn.attempts++;
+        conn.attempts = nextAttempt;
         conn.reconnectTimer = setTimeout(() => {
+          conn.reconnectTimer = null;
           if (this.isRunning && this.wsConns.get(exchange) === conn) {
-            this.openWsForExchange(exchange, symbols, subscribedKey);
+            this.openWsForExchange(exchange, symbols, subscribedKey, nextAttempt);
           }
         }, backoff);
         conn.reconnectTimer.unref?.();

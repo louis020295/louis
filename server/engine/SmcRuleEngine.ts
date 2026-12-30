@@ -48,8 +48,9 @@ import {
   type SmcStructurePresetName,
 } from './SmcStructureConfig.ts';
 import { resolveSignalDecision } from './SignalConfidence.ts';
-import type { CvdDivergenceType, SignalDecision, TradePlan } from '../../src/types/market.ts';
+import type { CvdDivergenceType, SignalDecision, TradePlan, TradingCostConfig } from '../../src/types/market.ts';
 import { buildTradePlan, deriveEntryZoneFromPlan } from './TradePlan.ts';
+import { detectInverseFairValueGaps } from './IfvgDetector.ts';
 
 export const SMC_RULE_VERSION = 'v1.3.0-smc-trade-plan-step5';
 
@@ -99,6 +100,8 @@ export interface EvaluateSmcInput {
   medianQuoteVolume24h?: number | null;
   depthUsdWithin1Pct?: number | null;
   fundingRate?: number | null;
+  fundingIntervalHours?: number | null;
+  costConfig?: Partial<TradingCostConfig> | null;
   priceChangePercent24h?: number | null;
   oiChangePct?: number | null;
   oiPriceChangePct?: number | null;
@@ -426,8 +429,8 @@ export function detectLastStructureBreak(
   let last: { dir: 'BULL' | 'BEAR'; index: number } | null = null;
   for (let i = lookbackStart; i < confirmed.length; i++) {
     const c = confirmed[i];
-    const priorHigh = [...swingHighs].reverse().find((s) => s.index < i);
-    const priorLow = [...swingLows].reverse().find((s) => s.index < i);
+    const priorHigh = [...swingHighs].reverse().find((s) => s.index + n <= i);
+    const priorLow = [...swingLows].reverse().find((s) => s.index + n <= i);
     if (priorHigh && c.close > priorHigh.price) {
       last = { dir: 'BULL', index: i };
     }
@@ -524,14 +527,11 @@ export function detectConfirmedLiquiditySweep(
   // Walk newest -> oldest so the most recent valid sweep wins.
   for (let i = confirmed.length - 1; i >= start; i--) {
     const c = confirmed[i];
-    const sellPool = sellSidePools
-      .filter((p) => p.formedAtIndex < i)
-      .sort((a, b) => b.formedAtIndex - a.formedAtIndex)[0];
     // Prefer the pool the wick actually pierced; if several, the nearest below.
     const piercedSell = sellSidePools
       .filter(
         (p) =>
-          p.formedAtIndex < i &&
+          p.formedAtIndex + swingBars <= i &&
           c.low < p.price - minPenetration &&
           Math.min(c.open, c.close) >= p.price
       )
@@ -548,7 +548,7 @@ export function detectConfirmedLiquiditySweep(
     const piercedBuy = buySidePools
       .filter(
         (p) =>
-          p.formedAtIndex < i &&
+          p.formedAtIndex + swingBars <= i &&
           c.high > p.price + minPenetration &&
           Math.max(c.open, c.close) <= p.price
       )
@@ -1805,10 +1805,14 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
         premiumDiscount,
         atr14,
         fundingRate: input.fundingRate ?? null,
+        fundingIntervalHours: input.fundingIntervalHours ?? null,
         createdAtBarCloseMs: lastConfirmed.closeTime,
         swingConfirmationBars: structureConfig.swingConfirmationBars,
       },
-      { preset: structureConfig.preset }
+      {
+        preset: structureConfig.preset,
+        ...(input.costConfig ? { overrides: { costs: input.costConfig as TradingCostConfig } } : {}),
+      }
     );
   };
   const longPlan = planFor('LONG');
@@ -1911,6 +1915,8 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
     rvol: null,
   });
 
+  const ifvgAnalysis = detectInverseFairValueGaps(confirmedKlines, { atr14 });
+
   return {
     symbol,
     primaryTimeframe,
@@ -1950,6 +1956,7 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
     premiumDiscountByTimeframe,
     eventSequence,
     signalDecision,
+    ifvgAnalysis,
   };
 }
 
