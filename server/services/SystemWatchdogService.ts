@@ -44,6 +44,7 @@ export class SystemWatchdogService {
   private lastObservedDbRecoveryCount: number | null = null;
   private lastObservedApiErrorsTotal: number | null = null;
   private lastStallAlertMs = 0;
+  private readonly startedAtMs = Date.now();
 
   private get rawDb(): DatabaseSync {
     return this.radarDb.getRawDb();
@@ -243,26 +244,28 @@ export class SystemWatchdogService {
       updatedAt: new Date().toISOString(),
     };
 
-    this.rawDb
-      .prepare(
-        `
+    this.radarDb.runNonSmcDbWrite(() =>
+      this.rawDb
+        .prepare(
+          `
         UPDATE system_watchdog_config
         SET enabled = ?, heartbeat_interval_ms = ?, auto_backup_interval_ms = ?,
             alert_on_stall = ?, alert_on_db_recovery = ?, alert_on_api_error_spike = ?,
             api_error_spike_threshold = ?, updated_at = ?
         WHERE id = 1
       `
-      )
-      .run(
-        next.enabled ? 1 : 0,
-        next.heartbeatIntervalMs,
-        next.autoBackupIntervalMs,
-        next.alertOnStall ? 1 : 0,
-        next.alertOnDbRecovery ? 1 : 0,
-        next.alertOnApiErrorSpike ? 1 : 0,
-        next.apiErrorSpikeThreshold,
-        next.updatedAt
-      );
+        )
+        .run(
+          next.enabled ? 1 : 0,
+          next.heartbeatIntervalMs,
+          next.autoBackupIntervalMs,
+          next.alertOnStall ? 1 : 0,
+          next.alertOnDbRecovery ? 1 : 0,
+          next.alertOnApiErrorSpike ? 1 : 0,
+          next.apiErrorSpikeThreshold,
+          next.updatedAt
+        )
+    );
 
     if (next.enabled) {
       if (!this.timer) {
@@ -311,22 +314,24 @@ export class SystemWatchdogService {
       notifiedExternal: params.notifiedExternal,
       createdAt: new Date(params.nowMs).toISOString(),
     };
-    this.rawDb
-      .prepare(
-        `
+    this.radarDb.runNonSmcDbWrite(() =>
+      this.rawDb
+        .prepare(
+          `
         INSERT INTO system_watchdog_events (
           id, event_type, severity, message_zh, notified_external, created_at
         ) VALUES (?, ?, ?, ?, ?, ?)
       `
-      )
-      .run(
-        record.id,
-        record.eventType,
-        record.severity,
-        record.messageZh,
-        record.notifiedExternal ? 1 : 0,
-        record.createdAt
-      );
+        )
+        .run(
+          record.id,
+          record.eventType,
+          record.severity,
+          record.messageZh,
+          record.notifiedExternal ? 1 : 0,
+          record.createdAt
+        )
+    );
     if (params.notifiedExternal) {
       this.alertsDispatchedCount += 1;
     }
@@ -484,6 +489,7 @@ export class SystemWatchdogService {
       const shouldBackup =
         options?.forceBackup === true ||
         (cfg.enabled &&
+          nowMs - this.startedAtMs >= 60_000 &&
           (!this.lastAutoBackupAt ||
             nowMs - lastBackupMs >= cfg.autoBackupIntervalMs));
       if (shouldBackup) {

@@ -2151,6 +2151,7 @@ export interface SmcScanQueueConfig {
   oiCacheTtlMs?: number;
   fundingCacheTtlMs?: number;
   stalledThresholdMs?: number;
+  smoothPacingEnabled?: boolean;
   cacheTtlMsByTimeframe: Record<Timeframe, number>;
 }
 

@@ -199,6 +199,8 @@ export class RadarDatabase {
     }
   >();
   private readonly smcStateGenerationByExchange = new Map<ExchangeId, number>();
+  private readonly histVolGenerationByExchange = new Map<ExchangeId, number>();
+  private expectedNonSmcChanges = 0;
   private lastIntegrityCheckAtMs = 0;
   private lastIntegrityCheckResult = 'ok';
   private readonly lastReconciledKeyByExchange = new Map<ExchangeId, string>();
@@ -208,7 +210,7 @@ export class RadarDatabase {
   >();
   private readonly bulkHistVolCache = new Map<
     string,
-    { tc: number; dv: number; result: Map<string, number[]> }
+    { gen: number; dv: number; result: Map<string, number[]> }
   >();
 
   public static isSqliteBusyError(err: unknown): boolean {
@@ -275,6 +277,36 @@ export class RadarDatabase {
     this.smcStateGenerationByExchange.set(exchange, nextGen);
     this.atomicSnapshotCache.delete(exchange);
     this.cycleDiagnosticsCache.delete(exchange);
+  }
+
+  private touchHistVolState(exchange: ExchangeId): void {
+    this.histVolGenerationByExchange.set(
+      exchange,
+      (this.histVolGenerationByExchange.get(exchange) ?? 0) + 1
+    );
+  }
+
+  private getTotalChanges(): number {
+    try {
+      const row = this.db
+        .prepare('SELECT total_changes() AS tc')
+        .get() as { tc?: number } | undefined;
+      return Number(row?.tc ?? 0);
+    } catch {
+      return 0;
+    }
+  }
+
+  public runNonSmcDbWrite<T>(fn: () => T): T {
+    const before = this.getTotalChanges();
+    try {
+      return fn();
+    } finally {
+      const after = this.getTotalChanges();
+      if (after > before) {
+        this.expectedNonSmcChanges += after - before;
+      }
+    }
   }
 
   public updateRuntimeHttpMetrics(
@@ -377,11 +409,13 @@ export class RadarDatabase {
 
     if (shouldFlushToSqlite) {
       try {
-        this.db
-          .prepare(
-            `UPDATE smc_scan_meta SET completed_http_requests = ? WHERE exchange = ?`
-          )
-          .run(existing.completedHttpRequests, exchange);
+        this.runNonSmcDbWrite(() => {
+          this.db
+            .prepare(
+              `UPDATE smc_scan_meta SET completed_http_requests = ? WHERE exchange = ?`
+            )
+            .run(existing.completedHttpRequests, exchange);
+        });
       } catch {
         // Ignore if smc_scan_meta row not yet initialized
       }
@@ -467,52 +501,56 @@ export class RadarDatabase {
     }
   }
 
+  private applyHardenedSqlitePragmas(
+    dbInstance: DatabaseSync,
+    fullSync = true
+  ): void {
+    const runPragma = (sql: string, allowBusyFallback = false): void => {
+      try {
+        dbInstance.exec(sql);
+      } catch (err) {
+        if (RadarDatabase.isSqliteCorruptionError(err)) {
+          try {
+            dbInstance.close();
+          } catch {
+            // ignore
+          }
+          throw err;
+        }
+        if (!allowBusyFallback && !RadarDatabase.isSqliteBusyError(err)) {
+          // Non-fatal pragma failure on restricted platforms: continue with remaining pragmas
+        }
+      }
+    };
+
+    runPragma('PRAGMA busy_timeout = 10000;');
+    // Disable mmap on both main DB and WAL-index (-shm) to prevent gVisor/overlayfs mmap coherency corruption
+    runPragma('PRAGMA mmap_size = 0;');
+    runPragma('PRAGMA temp_store = MEMORY;');
+    // EXCLUSIVE locking mode keeps SQLite WAL-index in process-private heap memory without mmapping a -shm file (skip in tests so secondary test connections can read/write)
+    if (!process.env.NODE_TEST_CONTEXT && process.env.NODE_ENV !== 'test') {
+      runPragma('PRAGMA locking_mode = EXCLUSIVE;', true);
+    }
+    runPragma('PRAGMA journal_mode = WAL;');
+    runPragma(
+      fullSync
+        ? 'PRAGMA synchronous = FULL; PRAGMA wal_autocheckpoint = 100;'
+        : 'PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 200;'
+    );
+  }
+
   private openAndConfigureDatabase(
     dbPath: string,
-    fullSync = false
+    fullSync = true
   ): DatabaseSync {
     const dbInstance = new DatabaseSync(dbPath);
+    this.expectedNonSmcChanges = 0;
+    this.lastReconciledKeyByExchange.clear();
+    this.atomicSnapshotCache.clear();
+    this.cycleDiagnosticsCache.clear();
+    this.bulkHistVolCache.clear();
     if (dbPath !== ':memory:') {
-      try {
-        dbInstance.exec('PRAGMA busy_timeout = 10000;');
-      } catch (err) {
-        if (RadarDatabase.isSqliteCorruptionError(err)) {
-          try {
-            dbInstance.close();
-          } catch {
-            // ignore
-          }
-          throw err;
-        }
-      }
-      try {
-        dbInstance.exec('PRAGMA journal_mode = WAL;');
-      } catch (err) {
-        if (RadarDatabase.isSqliteCorruptionError(err)) {
-          try {
-            dbInstance.close();
-          } catch {
-            // ignore
-          }
-          throw err;
-        }
-      }
-      try {
-        dbInstance.exec(
-          fullSync
-            ? 'PRAGMA synchronous = FULL; PRAGMA wal_autocheckpoint = 200;'
-            : 'PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000;'
-        );
-      } catch (err) {
-        if (RadarDatabase.isSqliteCorruptionError(err)) {
-          try {
-            dbInstance.close();
-          } catch {
-            // ignore
-          }
-          throw err;
-        }
-      }
+      this.applyHardenedSqlitePragmas(dbInstance, fullSync);
     }
     return dbInstance;
   }
@@ -812,7 +850,7 @@ export class RadarDatabase {
         'Recovered SQLite database at runtime via clean reconnect';
       if (RadarDatabase.hasValidSqliteHeader(this.dbPath)) {
         try {
-          const reopened = this.openAndConfigureDatabase(this.dbPath);
+          const reopened = this.openAndConfigureDatabase(this.dbPath, true);
           this.db = reopened;
           this.initSchema();
           if (this.checkDatabaseIntegrityStatus(reopened, true) === 'OK') {
@@ -842,13 +880,20 @@ export class RadarDatabase {
         return false;
       }
       this.db = recoveredDb;
+      this.inTransactionDepth = 0;
       this.parsedSmcRowCache.clear();
+      this.bulkHistVolCache.clear();
       this.atomicSnapshotCache.clear();
       this.cycleDiagnosticsCache.clear();
       this.lastIntegrityCheckAtMs = 0;
       this.lastIntegrityCheckResult = 'ok';
       this.runRegisteredSchemaHooks();
       this.restorePaperLedgerFromCheckpointIfMissing();
+      try {
+        this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // non-blocking post-recovery WAL truncation
+      }
 
       try {
         const nowIso = new Date().toISOString();
@@ -896,9 +941,7 @@ export class RadarDatabase {
 
     const cleanDb = new DatabaseSync(salvagePath);
     try {
-      cleanDb.exec(
-        'PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA wal_autocheckpoint = 200;'
-      );
+      this.applyHardenedSqlitePragmas(cleanDb, true);
       (this as unknown as { db: DatabaseSync }).db = cleanDb;
       this.initSchema();
 
@@ -949,6 +992,12 @@ export class RadarDatabase {
       ];
 
       for (const tableName of targetTables) {
+        if (
+          rebuildableCacheTables.has(tableName) &&
+          Date.now() >= salvageBudgetDeadlineMs
+        ) {
+          continue;
+        }
         const quotedTable = `"${tableName.replace(/"/g, '""')}"`;
         let srcCols: string[] = [];
         let dstCols: string[] = [];
@@ -1096,12 +1145,17 @@ export class RadarDatabase {
     }
     fs.renameSync(salvagePath, resolvedPath);
 
-    const reopened = new DatabaseSync(resolvedPath);
-    reopened.exec(
-      'PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA wal_autocheckpoint = 200;'
-    );
+    const reopened = this.openAndConfigureDatabase(resolvedPath, true);
     (this as unknown as { db: DatabaseSync }).db = reopened;
     this.initSchema();
+    if (this.checkDatabaseIntegrityStatus(reopened, true) !== 'OK') {
+      try {
+        reopened.close();
+      } catch {
+        // ignore
+      }
+      throw new Error('Salvaged SQLite database failed integrity_check verification');
+    }
     return reopened;
   }
 
@@ -1373,6 +1427,15 @@ export class RadarDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_smc_jobs_queue
         ON smc_scan_jobs(exchange, status, priority_tier ASC, priority DESC, id ASC);
+
+      CREATE INDEX IF NOT EXISTS idx_smc_jobs_ex_sym_id
+        ON smc_scan_jobs(exchange, symbol, id DESC);
+
+      CREATE INDEX IF NOT EXISTS idx_smc_jobs_ex_status
+        ON smc_scan_jobs(exchange, status);
+
+      CREATE INDEX IF NOT EXISTS idx_hist_vol_ex_tf_sym_time
+        ON historical_volume_samples(exchange, volume_timeframe, symbol, bucket_time DESC);
 
       CREATE TABLE IF NOT EXISTS radar_db_meta (
         key TEXT PRIMARY KEY,
@@ -2083,73 +2146,80 @@ export class RadarDatabase {
       this.db.exec("ALTER TABLE smc_scan_cycles ADD COLUMN wait_reason_counts_json TEXT NOT NULL DEFAULT '{}';");
     }
 
-    // Normalize any legacy composite rule_version and strictly align priorityTier / priorityClass / executionWorker semantics
-    this.db.exec(`
-      UPDATE smc_scan_results
-      SET rule_version = substr(rule_version, 1, instr(rule_version, '+') - 1)
-      WHERE instr(rule_version, '+') > 0;
-      UPDATE smc_scan_results
-      SET market_radar_category = '準備觀察'
-      WHERE market_radar_category IS NULL OR market_radar_category = '';
-      UPDATE smc_scan_results
-      SET wait_reasons_json = '["高風險攔截：資金費率極端 (Funding 高風險，禁止列入一般候選)"]'
-      WHERE smc_action_state = 'HIGH RISK' AND (wait_reasons_json IS NULL OR wait_reasons_json = '[]');
+    const legacyBackfillDoneRow = this.db
+      .prepare(`SELECT value FROM radar_db_meta WHERE key = 'schema_legacy_backfill_v3_done'`)
+      .get() as { value?: string } | undefined;
+    const needsLegacyBackfill = legacyBackfillDoneRow?.value !== '1';
 
-      UPDATE smc_scan_jobs
-      SET priority_tier = 6,
-          priority_label = '6_REMAINING_USDT_PERP'
-      WHERE priority_label LIKE '6_%'
-         OR priority_label LIKE '5_REMAINING%'
-         OR (
-           priority_label = '1_WATCHLIST'
-           AND symbol NOT IN ('BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'SUIUSDT', 'QUSDT')
-           AND COALESCE(priority, 0) < 900000
-         );
+    if (needsLegacyBackfill) {
+      // Normalize any legacy composite rule_version and strictly align priorityTier / priorityClass / executionWorker semantics
+      this.db.exec(`
+        UPDATE smc_scan_results
+        SET rule_version = substr(rule_version, 1, instr(rule_version, '+') - 1)
+        WHERE instr(rule_version, '+') > 0;
+        UPDATE smc_scan_results
+        SET market_radar_category = '準備觀察'
+        WHERE market_radar_category IS NULL OR market_radar_category = '';
+        UPDATE smc_scan_results
+        SET wait_reasons_json = '["高風險攔截：資金費率極端 (Funding 高風險，禁止列入一般候選)"]'
+        WHERE smc_action_state = 'HIGH RISK' AND (wait_reasons_json IS NULL OR wait_reasons_json = '[]');
 
-      UPDATE smc_scan_jobs
-      SET is_fast_lane = CASE WHEN priority_tier <= 5 THEN 1 ELSE 0 END,
-          priority_class = CASE WHEN priority_tier <= 5 THEN 'FAST_LANE' ELSE 'BULK' END,
-          execution_worker = CASE
-            WHEN execution_worker IN ('FAST_LANE_WORKER', 'BULK_WORKER') THEN execution_worker
-            WHEN worker_role = 'FAST_LANE' THEN 'FAST_LANE_WORKER'
-            WHEN worker_role = 'BULK' THEN 'BULK_WORKER'
-            WHEN priority_tier <= 5 THEN 'FAST_LANE_WORKER'
-            ELSE 'BULK_WORKER'
-          END;
+        UPDATE smc_scan_jobs
+        SET priority_tier = 6,
+            priority_label = '6_REMAINING_USDT_PERP'
+        WHERE priority_label LIKE '6_%'
+           OR priority_label LIKE '5_REMAINING%'
+           OR (
+             priority_label = '1_WATCHLIST'
+             AND symbol NOT IN ('BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'SUIUSDT', 'QUSDT')
+             AND COALESCE(priority, 0) < 900000
+           );
 
-      UPDATE smc_scan_results
-      SET priority_tier = 6,
-          priority_label = '6_REMAINING_USDT_PERP'
-      WHERE priority_label = '1_WATCHLIST'
-        AND symbol NOT IN ('BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'SUIUSDT', 'QUSDT')
-        AND NOT EXISTS (
-          SELECT 1 FROM smc_scan_jobs j
-          WHERE j.exchange = smc_scan_results.exchange
-            AND j.symbol = smc_scan_results.symbol
-            AND COALESCE(j.priority, 0) >= 900000
+        UPDATE smc_scan_jobs
+        SET is_fast_lane = CASE WHEN priority_tier <= 5 THEN 1 ELSE 0 END,
+            priority_class = CASE WHEN priority_tier <= 5 THEN 'FAST_LANE' ELSE 'BULK' END,
+            execution_worker = CASE
+              WHEN execution_worker IN ('FAST_LANE_WORKER', 'BULK_WORKER') THEN execution_worker
+              WHEN worker_role = 'FAST_LANE' THEN 'FAST_LANE_WORKER'
+              WHEN worker_role = 'BULK' THEN 'BULK_WORKER'
+              WHEN priority_tier <= 5 THEN 'FAST_LANE_WORKER'
+              ELSE 'BULK_WORKER'
+            END;
+
+        UPDATE smc_scan_results
+        SET priority_tier = 6,
+            priority_label = '6_REMAINING_USDT_PERP'
+        WHERE priority_label = '1_WATCHLIST'
+          AND symbol NOT IN ('BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'SUIUSDT', 'QUSDT')
+          AND NOT EXISTS (
+            SELECT 1 FROM smc_scan_jobs j
+            WHERE j.exchange = smc_scan_results.exchange
+              AND j.symbol = smc_scan_results.symbol
+              AND COALESCE(j.priority, 0) >= 900000
+          );
+
+        UPDATE smc_scan_results
+        SET priority_tier = COALESCE(
+          (SELECT j.priority_tier FROM smc_scan_jobs j WHERE j.exchange = smc_scan_results.exchange AND j.symbol = smc_scan_results.symbol ORDER BY j.id DESC LIMIT 1),
+          CASE WHEN priority_label LIKE '6_%' OR priority_label LIKE '5_REMAINING%' THEN 6 ELSE COALESCE(priority_tier, 6) END
+        ),
+        priority_label = COALESCE(
+          (SELECT j.priority_label FROM smc_scan_jobs j WHERE j.exchange = smc_scan_results.exchange AND j.symbol = smc_scan_results.symbol ORDER BY j.id DESC LIMIT 1),
+          COALESCE(priority_label, '6_REMAINING_USDT_PERP')
         );
 
-      UPDATE smc_scan_results
-      SET priority_tier = COALESCE(
-        (SELECT j.priority_tier FROM smc_scan_jobs j WHERE j.exchange = smc_scan_results.exchange AND j.symbol = smc_scan_results.symbol ORDER BY j.id DESC LIMIT 1),
-        CASE WHEN priority_label LIKE '6_%' OR priority_label LIKE '5_REMAINING%' THEN 6 ELSE COALESCE(priority_tier, 6) END
-      ),
-      priority_label = COALESCE(
-        (SELECT j.priority_label FROM smc_scan_jobs j WHERE j.exchange = smc_scan_results.exchange AND j.symbol = smc_scan_results.symbol ORDER BY j.id DESC LIMIT 1),
-        COALESCE(priority_label, '6_REMAINING_USDT_PERP')
-      );
-
-      UPDATE smc_scan_results
-      SET is_fast_lane = CASE WHEN priority_tier <= 5 THEN 1 ELSE 0 END,
-          priority_class = CASE WHEN priority_tier <= 5 THEN 'FAST_LANE' ELSE 'BULK' END,
-          execution_worker = CASE
-            WHEN execution_worker IN ('FAST_LANE_WORKER', 'BULK_WORKER') THEN execution_worker
-            WHEN worker_role = 'FAST_LANE' THEN 'FAST_LANE_WORKER'
-            WHEN worker_role = 'BULK' THEN 'BULK_WORKER'
-            WHEN priority_tier <= 5 THEN 'FAST_LANE_WORKER'
-            ELSE 'BULK_WORKER'
-          END;
-    `);
+        UPDATE smc_scan_results
+        SET is_fast_lane = CASE WHEN priority_tier <= 5 THEN 1 ELSE 0 END,
+            priority_class = CASE WHEN priority_tier <= 5 THEN 'FAST_LANE' ELSE 'BULK' END,
+            execution_worker = CASE
+              WHEN execution_worker IN ('FAST_LANE_WORKER', 'BULK_WORKER') THEN execution_worker
+              WHEN worker_role = 'FAST_LANE' THEN 'FAST_LANE_WORKER'
+              WHEN worker_role = 'BULK' THEN 'BULK_WORKER'
+              WHEN priority_tier <= 5 THEN 'FAST_LANE_WORKER'
+              ELSE 'BULK_WORKER'
+            END;
+      `);
+    }
 
     const btColumns = this.db
       .prepare("PRAGMA table_info('backtest_reports')")
@@ -2159,35 +2229,46 @@ export class RadarDatabase {
       this.db.exec('ALTER TABLE backtest_reports ADD COLUMN report_json TEXT;');
     }
 
-    // Deduplicate any legacy rows with the exact same (exchange, symbol, rule_version, window_key) keeping MAX(id),
-    // and enforce UNIQUE(exchange, symbol, rule_version, window_key) plus at most one RUNNING job per (exchange, symbol)
-    this.db.exec(`
-      DROP INDEX IF EXISTS idx_smc_jobs_unique_exchange_symbol;
-      DELETE FROM smc_scan_jobs
-      WHERE id NOT IN (
-        SELECT MAX(id)
-        FROM smc_scan_jobs
-        GROUP BY exchange, symbol, rule_version, window_key
-      );
-      UPDATE smc_scan_jobs
-      SET status = 'QUEUED',
-          started_at = NULL,
-          worker_id = NULL,
-          lease_until = NULL,
-          heartbeat_at = NULL
-      WHERE status = 'RUNNING'
-        AND id NOT IN (
+    const uniqueJobsIdxRow = this.db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_smc_jobs_unique_eval'`)
+      .get() as { name?: string } | undefined;
+    const singleRunningIdxRow = this.db
+      .prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_smc_jobs_single_running'`)
+      .get() as { name?: string } | undefined;
+
+    if (!uniqueJobsIdxRow?.name || !singleRunningIdxRow?.name) {
+      // Deduplicate any legacy rows with the exact same (exchange, symbol, rule_version, window_key) keeping MAX(id),
+      // and enforce UNIQUE(exchange, symbol, rule_version, window_key) plus at most one RUNNING job per (exchange, symbol)
+      this.db.exec(`
+        DROP INDEX IF EXISTS idx_smc_jobs_unique_exchange_symbol;
+        DELETE FROM smc_scan_jobs
+        WHERE id NOT IN (
           SELECT MAX(id)
           FROM smc_scan_jobs
-          WHERE status = 'RUNNING'
-          GROUP BY exchange, symbol
+          GROUP BY exchange, symbol, rule_version, window_key
         );
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_smc_jobs_unique_eval
-        ON smc_scan_jobs(exchange, symbol, rule_version, window_key);
-      CREATE UNIQUE INDEX IF NOT EXISTS idx_smc_jobs_single_running
-        ON smc_scan_jobs(exchange, symbol)
-        WHERE status = 'RUNNING';
+        UPDATE smc_scan_jobs
+        SET status = 'QUEUED',
+            started_at = NULL,
+            worker_id = NULL,
+            lease_until = NULL,
+            heartbeat_at = NULL
+        WHERE status = 'RUNNING'
+          AND id NOT IN (
+            SELECT MAX(id)
+            FROM smc_scan_jobs
+            WHERE status = 'RUNNING'
+            GROUP BY exchange, symbol
+          );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_smc_jobs_unique_eval
+          ON smc_scan_jobs(exchange, symbol, rule_version, window_key);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_smc_jobs_single_running
+          ON smc_scan_jobs(exchange, symbol)
+          WHERE status = 'RUNNING';
+      `);
+    }
 
+    this.db.exec(`
       CREATE TABLE IF NOT EXISTS smc_prewarm_snapshots (
         snapshot_id TEXT PRIMARY KEY,
         database_instance_id TEXT NOT NULL,
@@ -2591,47 +2672,55 @@ export class RadarDatabase {
       this.db.exec('ALTER TABLE smc_phase17_error_events ADD COLUMN monitoring_window_72h_id TEXT;');
     }
 
-    // Backfill Phase 17.2 & 17.3 classification on existing records without altering window start/end
-    this.db.exec(`
-      UPDATE smc_long_running_windows
-      SET window_duration_hours = CASE WHEN duration = '72h' THEN 72 ELSE 24 END;
+    if (needsLegacyBackfill) {
+      // Backfill Phase 17.2 & 17.3 classification on existing records without altering window start/end
+      this.db.exec(`
+        UPDATE smc_long_running_windows
+        SET window_duration_hours = CASE WHEN duration = '72h' THEN 72 ELSE 24 END;
 
-      UPDATE smc_service_recovery_log
-      SET restarted_at = COALESCE(restarted_at, recovered_at),
-          occurred_at = COALESCE(occurred_at, recovered_at),
-          reclaimed_running_jobs_count = COALESCE(reclaimed_running_jobs_count, recovered_running_jobs_count, 0),
-          planned = CASE
-            WHEN trigger_reason IN ('LEASE_RECOVERY', 'SQLITE_RECONNECT', 'UNEXPECTED_CRASH') THEN 0
-            ELSE COALESCE(planned, 1)
-          END,
-          unexpected = CASE
-            WHEN trigger_reason = 'UNEXPECTED_CRASH' OR planned = 0 AND trigger_reason NOT IN ('LEASE_RECOVERY', 'SQLITE_RECONNECT') THEN 1
-            ELSE COALESCE(unexpected, 0)
-          END,
-          lease_recovery = CASE
-            WHEN trigger_reason = 'LEASE_RECOVERY' OR COALESCE(recovered_running_jobs_count, 0) > 0 THEN 1
-            ELSE COALESCE(lease_recovery, 0)
-          END,
-          database_recovery = CASE
-            WHEN trigger_reason = 'LEASE_RECOVERY' THEN 0
-            ELSE COALESCE(database_recovery, 1)
-          END,
-          service_stopped_normally = CASE WHEN trigger_reason = 'UNEXPECTED_CRASH' THEN 0 ELSE COALESCE(service_stopped_normally, 1) END,
-          sqlite_reconnected = COALESCE(sqlite_reconnected, 1);
+        UPDATE smc_service_recovery_log
+        SET restarted_at = COALESCE(restarted_at, recovered_at),
+            occurred_at = COALESCE(occurred_at, recovered_at),
+            reclaimed_running_jobs_count = COALESCE(reclaimed_running_jobs_count, recovered_running_jobs_count, 0),
+            planned = CASE
+              WHEN trigger_reason IN ('LEASE_RECOVERY', 'SQLITE_RECONNECT', 'UNEXPECTED_CRASH') THEN 0
+              ELSE COALESCE(planned, 1)
+            END,
+            unexpected = CASE
+              WHEN trigger_reason = 'UNEXPECTED_CRASH' OR planned = 0 AND trigger_reason NOT IN ('LEASE_RECOVERY', 'SQLITE_RECONNECT') THEN 1
+              ELSE COALESCE(unexpected, 0)
+            END,
+            lease_recovery = CASE
+              WHEN trigger_reason = 'LEASE_RECOVERY' OR COALESCE(recovered_running_jobs_count, 0) > 0 THEN 1
+              ELSE COALESCE(lease_recovery, 0)
+            END,
+            database_recovery = CASE
+              WHEN trigger_reason = 'LEASE_RECOVERY' THEN 0
+              ELSE COALESCE(database_recovery, 1)
+            END,
+            service_stopped_normally = CASE WHEN trigger_reason = 'UNEXPECTED_CRASH' THEN 0 ELSE COALESCE(service_stopped_normally, 1) END,
+            sqlite_reconnected = COALESCE(sqlite_reconnected, 1);
 
-      UPDATE smc_scan_meta
-      SET planned_restart_count = COALESCE(worker_restart_count, 0),
-          unexpected_restart_count = 0
-      WHERE COALESCE(worker_restart_count, 0) > 0
-        AND COALESCE(planned_restart_count, 0) = 0
-        AND COALESCE(unexpected_restart_count, 0) = 0;
+        UPDATE smc_scan_meta
+        SET planned_restart_count = COALESCE(worker_restart_count, 0),
+            unexpected_restart_count = 0
+        WHERE COALESCE(worker_restart_count, 0) > 0
+          AND COALESCE(planned_restart_count, 0) = 0
+          AND COALESCE(unexpected_restart_count, 0) = 0;
 
-      UPDATE smc_progress_evidence_samples
-      SET progress_rate_per_minute = 0,
-          progress_rate_status = 'NO_ACTIVE_PROGRESS',
-          scan_worker_state = 'IDLE'
-      WHERE pending_count = 0 AND running_job_count = 0;
-    `);
+        UPDATE smc_progress_evidence_samples
+        SET progress_rate_per_minute = 0,
+            progress_rate_status = 'NO_ACTIVE_PROGRESS',
+            scan_worker_state = 'IDLE'
+        WHERE pending_count = 0 AND running_job_count = 0;
+      `);
+      this.db
+        .prepare(
+          `INSERT INTO radar_db_meta (key, value) VALUES ('schema_legacy_backfill_v3_done', '1')
+           ON CONFLICT(key) DO UPDATE SET value = '1'`
+        )
+        .run();
+    }
 
     if (!process.env.NODE_TEST_CONTEXT && this.dbPath.endsWith('radar_phase2.sqlite')) {
       this.db.exec(`
@@ -2860,37 +2949,172 @@ export class RadarDatabase {
       // Prune unbounded telemetry/cache/job tables to prevent multi-hundred-MB bloat and WAL contention
       // Never touches paper_trading_ledger, paper_tracked_signals, or paper_monitoring_windows.
       try {
-        const volCutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
-        const jobCutoffIso = new Date(
-          Date.now() - 48 * 60 * 60 * 1000
-        ).toISOString();
+        this.pruneRuntimeHistoryAndBloat({ skipVacuum: true });
+      } catch {
+        // Non-blocking startup retention cleanup
+      }
+    }
+  }
+
+  public pruneRuntimeHistoryAndBloat(options?: { skipVacuum?: boolean }): {
+    deletedJobs: number;
+    deletedVolSamples: number;
+    vacuumed: boolean;
+  } {
+    let deletedJobs = 0;
+    let deletedVolSamples = 0;
+    let vacuumed = false;
+    const volCutoffMs = Date.now() - 14 * 24 * 60 * 60 * 1000;
+
+    this.runNonSmcDbWrite(() => {
+      this.runInTransaction(() => {
+        const jobsInfo = this.db.exec(`
+          DELETE FROM smc_scan_jobs
+          WHERE id IN (
+            SELECT id FROM (
+              SELECT id, status,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY exchange, symbol
+                       ORDER BY CASE WHEN status = 'RUNNING' THEN 1 ELSE 0 END DESC, id DESC
+                     ) AS rn
+              FROM smc_scan_jobs
+            ) ranked
+            WHERE ranked.rn > 2
+              AND ranked.status NOT IN ('QUEUED', 'RUNNING', 'RATE_LIMITED')
+          );
+        `) as unknown as { changes?: number } | undefined;
+        // fallback measure changes via changes()
+        const jRow = this.db.prepare('SELECT changes() AS ch').get() as { ch?: number } | undefined;
+        deletedJobs = Number(jobsInfo?.changes ?? jRow?.ch ?? 0);
+
         this.db
           .prepare(`DELETE FROM historical_volume_samples WHERE bucket_time < ?`)
           .run(volCutoffMs);
-        this.db
-          .prepare(
-            `DELETE FROM smc_scan_jobs
-             WHERE status IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'SKIPPED')
-               AND COALESCE(completed_at, requested_at) < ?
-               AND COALESCE(cycle_id, '') NOT IN (
-                 SELECT COALESCE(scan_cycle_id, '')
-                 FROM smc_scan_meta
-                 WHERE scan_cycle_id IS NOT NULL
-               )`
-          )
-          .run(jobCutoffIso);
+        const v1 = Number(
+          (this.db.prepare('SELECT changes() AS ch').get() as { ch?: number } | undefined)?.ch ?? 0
+        );
+        this.db.exec(`
+          DELETE FROM historical_volume_samples
+          WHERE id IN (
+            SELECT id FROM (
+              SELECT id, volume_timeframe,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY exchange, symbol, volume_timeframe
+                       ORDER BY bucket_time DESC
+                     ) AS rn
+              FROM historical_volume_samples
+            ) ranked
+            WHERE (ranked.volume_timeframe = '15m' AND ranked.rn > 90)
+               OR (ranked.volume_timeframe != '15m' AND ranked.rn > 60)
+          );
+        `);
+        const v2 = Number(
+          (this.db.prepare('SELECT changes() AS ch').get() as { ch?: number } | undefined)?.ch ?? 0
+        );
+        deletedVolSamples = v1 + v2;
+
         this.db.exec(`
           DELETE FROM smc_database_health_checks
           WHERE check_id NOT IN (
             SELECT check_id
             FROM smc_database_health_checks
             ORDER BY checked_at DESC
-            LIMIT 500
+            LIMIT 200
           );
+
+          DELETE FROM smc_progress_evidence_samples
+          WHERE sample_id NOT IN (
+            SELECT sample_id
+            FROM smc_progress_evidence_samples
+            ORDER BY snapshot_at DESC
+            LIMIT 400
+          );
+
+          DELETE FROM smc_near_miss_observations
+          WHERE observation_id NOT IN (
+            SELECT observation_id
+            FROM smc_near_miss_observations
+            ORDER BY observed_at DESC
+            LIMIT 1000
+          );
+
+          DELETE FROM smc_prewarm_snapshots
+          WHERE snapshot_id NOT IN (
+            SELECT snapshot_id
+            FROM smc_prewarm_snapshots
+            ORDER BY created_at DESC
+            LIMIT 30
+          );
+
+          DELETE FROM smc_scan_cycles
+          WHERE rowid NOT IN (
+            SELECT rowid
+            FROM smc_scan_cycles
+            ORDER BY COALESCE(cycle_completed_at, cycle_started_at) DESC, rowid DESC
+            LIMIT 60
+          );
+
+          UPDATE smc_scan_cycles
+          SET gate_stats_json = '{}',
+              reason_category_counts_json = '{}',
+              wait_reason_counts_json = '{}'
+          WHERE (gate_stats_json != '{}' OR reason_category_counts_json != '{}' OR wait_reason_counts_json != '{}')
+            AND rowid NOT IN (
+              SELECT rowid
+              FROM smc_scan_cycles
+              ORDER BY COALESCE(cycle_completed_at, cycle_started_at) DESC, rowid DESC
+              LIMIT 20
+            );
         `);
-      } catch {
-        // Non-blocking startup retention cleanup
+      });
+
+      if (!options?.skipVacuum && this.dbPath !== ':memory:' && this.inTransactionDepth === 0) {
+        try {
+          const freelistRow = this.db
+            .prepare('PRAGMA freelist_count')
+            .get() as { freelist_count?: number } | undefined;
+          const freelistCount = Number(freelistRow?.freelist_count ?? 0);
+          if (freelistCount > 5000) {
+            this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
+            vacuumed = true;
+          }
+        } catch {
+          // ignore if VACUUM cannot acquire lock
+        }
       }
+    });
+
+    if (deletedVolSamples > 0) {
+      this.histVolGenerationByExchange.clear();
+      this.bulkHistVolCache.clear();
+    }
+    return { deletedJobs, deletedVolSamples, vacuumed };
+  }
+
+  private pruneOldSmcScanJobs(exchange: ExchangeId): void {
+    try {
+      this.runNonSmcDbWrite(() => {
+        this.db
+          .prepare(
+            `DELETE FROM smc_scan_jobs
+             WHERE id IN (
+               SELECT id FROM (
+                 SELECT id, status,
+                        ROW_NUMBER() OVER (
+                          PARTITION BY symbol
+                          ORDER BY CASE WHEN status = 'RUNNING' THEN 1 ELSE 0 END DESC, id DESC
+                        ) AS rn
+                 FROM smc_scan_jobs
+                 WHERE exchange = ?
+               ) ranked
+               WHERE ranked.rn > 2
+                 AND ranked.status NOT IN ('QUEUED', 'RUNNING', 'RATE_LIMITED')
+             )`
+          )
+          .run(exchange);
+      });
+    } catch {
+      // Non-blocking job retention cleanup
     }
   }
 
@@ -2924,36 +3148,42 @@ export class RadarDatabase {
         is_demo = excluded.is_demo
     `);
 
-    return this.runInTransaction(() => {
-      let recorded = 0;
-      for (const t of tickers) {
-        if (!Number.isFinite(t.quoteVolume24h) || t.quoteVolume24h < 0) continue;
-        const safeProv = enforceProvenanceIntegrity(t.provenance);
-        // Never allow TEST_FIXTURE / VERIFICATION_SCRIPT / DEMO data to enter Live exchange statistics
-        if (
-          exchange !== 'demo_synthetic' &&
-          (safeProv.isDemo ||
-            safeProv.isTestFixture ||
-            !isVerifiedLivePublicApiSource(safeProv.source))
-        ) {
-          continue;
+    const recorded = this.runNonSmcDbWrite(() =>
+      this.runInTransaction(() => {
+        let count = 0;
+        for (const t of tickers) {
+          if (!Number.isFinite(t.quoteVolume24h) || t.quoteVolume24h < 0) continue;
+          const safeProv = enforceProvenanceIntegrity(t.provenance);
+          // Never allow TEST_FIXTURE / VERIFICATION_SCRIPT / DEMO data to enter Live exchange statistics
+          if (
+            exchange !== 'demo_synthetic' &&
+            (safeProv.isDemo ||
+              safeProv.isTestFixture ||
+              !isVerifiedLivePublicApiSource(safeProv.source))
+          ) {
+            continue;
+          }
+          stmt.run(
+            exchange,
+            t.symbol,
+            volumeTimeframe,
+            aggregationWindow,
+            volumeMetric,
+            bucketTime,
+            t.quoteVolume24h,
+            safeProv.source,
+            safeProv.fetchedAt,
+            safeProv.isDemo ? 1 : 0
+          );
+          count++;
         }
-        stmt.run(
-          exchange,
-          t.symbol,
-          volumeTimeframe,
-          aggregationWindow,
-          volumeMetric,
-          bucketTime,
-          t.quoteVolume24h,
-          safeProv.source,
-          safeProv.fetchedAt,
-          safeProv.isDemo ? 1 : 0
-        );
-        recorded++;
-      }
-      return recorded;
-    });
+        return count;
+      })
+    );
+    if (recorded > 0) {
+      this.touchHistVolState(exchange);
+    }
+    return recorded;
   }
 
   public recordConfirmedKlineVolumes(
@@ -2991,24 +3221,29 @@ export class RadarDatabase {
     `);
 
     let count = 0;
-    this.runInTransaction(() => {
-      for (const k of confirmed) {
-        if (!Number.isFinite(k.quoteVolume) || k.quoteVolume < 0) continue;
-        stmt.run(
-          exchange,
-          symbol,
-          volumeTimeframe,
-          aggregationWindow,
-          volumeMetric,
-          k.openTime,
-          k.quoteVolume,
-          safeProv.source,
-          safeProv.fetchedAt,
-          safeProv.isDemo ? 1 : 0
-        );
-        count++;
-      }
-    });
+    this.runNonSmcDbWrite(() =>
+      this.runInTransaction(() => {
+        for (const k of confirmed) {
+          if (!Number.isFinite(k.quoteVolume) || k.quoteVolume < 0) continue;
+          stmt.run(
+            exchange,
+            symbol,
+            volumeTimeframe,
+            aggregationWindow,
+            volumeMetric,
+            k.openTime,
+            k.quoteVolume,
+            safeProv.source,
+            safeProv.fetchedAt,
+            safeProv.isDemo ? 1 : 0
+          );
+          count++;
+        }
+      })
+    );
+    if (count > 0) {
+      this.touchHistVolState(exchange);
+    }
     return count;
   }
 
@@ -3047,18 +3282,21 @@ export class RadarDatabase {
         fetched_at = excluded.fetched_at,
         is_demo = excluded.is_demo
     `);
-    stmt.run(
-      sample.exchange,
-      sample.symbol,
-      tf,
-      aggWindow,
-      metric,
-      sample.bucketTime,
-      sample.quoteVolume,
-      safeProv.source,
-      safeProv.fetchedAt,
-      safeProv.isDemo ? 1 : 0
-    );
+    this.runNonSmcDbWrite(() => {
+      stmt.run(
+        sample.exchange,
+        sample.symbol,
+        tf,
+        aggWindow,
+        metric,
+        sample.bucketTime,
+        sample.quoteVolume,
+        safeProv.source,
+        safeProv.fetchedAt,
+        safeProv.isDemo ? 1 : 0
+      );
+    });
+    this.touchHistVolState(sample.exchange);
   }
 
   public getHistoricalVolumeSeries(
@@ -3123,21 +3361,17 @@ export class RadarDatabase {
     volumeTimeframe: VolumeTimeframe = '15m'
   ): Map<string, number[]> {
     const bulkCacheKey = `${exchange}:${maxPerSymbol}:${volumeTimeframe}`;
-    let curTc = -1;
-    let curDv = -1;
+    const curGen = this.histVolGenerationByExchange.get(exchange) ?? 0;
+    let curDv = 0;
     try {
-      const tcRow = this.db
-        .prepare('SELECT total_changes() AS tc')
-        .get() as { tc: number } | undefined;
       const dvRow = this.db
         .prepare('PRAGMA data_version')
         .get() as { data_version: number } | undefined;
-      curTc = Number(tcRow?.tc ?? 0);
       curDv = Number(dvRow?.data_version ?? 0);
       const cachedBulk = this.bulkHistVolCache.get(bulkCacheKey);
       if (
         cachedBulk &&
-        cachedBulk.tc === curTc &&
+        cachedBulk.gen === curGen &&
         cachedBulk.dv === curDv
       ) {
         return new Map(cachedBulk.result);
@@ -3147,15 +3381,24 @@ export class RadarDatabase {
     }
 
     const isLiveVenue = exchange !== 'demo_synthetic';
+    const perSymbolWindowLimit = Math.max(maxPerSymbol * 2, 10);
     const stmt = this.db.prepare(`
-      SELECT symbol, quote_volume, bucket_time, source, is_demo
-      FROM historical_volume_samples
-      WHERE exchange = ? AND volume_timeframe = ? ${
-        isLiveVenue ? 'AND is_demo = 0' : ''
-      }
+      SELECT symbol, quote_volume, bucket_time, source
+      FROM (
+        SELECT symbol, quote_volume, bucket_time, source,
+               ROW_NUMBER() OVER (
+                 PARTITION BY symbol
+                 ORDER BY bucket_time DESC
+               ) AS rn
+        FROM historical_volume_samples
+        WHERE exchange = ? AND volume_timeframe = ? ${
+          isLiveVenue ? 'AND is_demo = 0' : ''
+        }
+      ) ranked
+      WHERE ranked.rn <= ?
       ORDER BY symbol ASC, bucket_time ASC
     `);
-    const rows = stmt.all(exchange, volumeTimeframe);
+    const rows = stmt.all(exchange, volumeTimeframe, perSymbolWindowLimit);
     const map = new Map<string, number[]>();
     for (const r of rows) {
       const source = String(r.source);
@@ -3273,13 +3516,11 @@ export class RadarDatabase {
       }
     }
 
-    if (curTc >= 0) {
-      this.bulkHistVolCache.set(bulkCacheKey, {
-        tc: curTc,
-        dv: curDv,
-        result: new Map(map),
-      });
-    }
+    this.bulkHistVolCache.set(bulkCacheKey, {
+      gen: curGen,
+      dv: curDv,
+      result: new Map(map),
+    });
 
     return map;
   }
@@ -4853,20 +5094,22 @@ export class RadarDatabase {
         dry_run_alerts_dispatched, status, source, error_message, duration_ms
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const info = stmt.run(
-      record.runAt,
-      record.exchange,
-      record.mode,
-      record.symbolsScanned,
-      record.volumeSamplesRecorded,
-      record.longCandidates,
-      record.shortCandidates,
-      record.highRiskCount,
-      record.dryRunAlertsDispatched,
-      record.status,
-      record.source,
-      record.errorMessage ?? null,
-      record.durationMs
+    const info = this.runNonSmcDbWrite(() =>
+      stmt.run(
+        record.runAt,
+        record.exchange,
+        record.mode,
+        record.symbolsScanned,
+        record.volumeSamplesRecorded,
+        record.longCandidates,
+        record.shortCandidates,
+        record.highRiskCount,
+        record.dryRunAlertsDispatched,
+        record.status,
+        record.source,
+        record.errorMessage ?? null,
+        record.durationMs
+      )
     );
 
     return {
@@ -5629,6 +5872,12 @@ export class RadarDatabase {
         }
       }
 
+      if (!process.env.NODE_TEST_CONTEXT && enqueuedCount > 0) {
+        for (const ex of touchedExchanges) {
+          this.pruneOldSmcScanJobs(ex);
+        }
+      }
+
       return { enqueuedCount, skippedDuplicateCount };
     });
   }
@@ -5811,14 +6060,14 @@ export class RadarDatabase {
               heartbeat_at = NULL,
               pending_reason = 'QUEUED',
               last_progress_at = ?,
-              retry_count = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' THEN 0 ELSE retry_count END,
-              last_error = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' THEN NULL ELSE last_error END,
-              next_retry_at = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' THEN NULL ELSE next_retry_at END
+              retry_count = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%' THEN 0 ELSE retry_count END,
+              last_error = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%' THEN NULL ELSE last_error END,
+              next_retry_at = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%' THEN NULL ELSE next_retry_at END
           WHERE exchange = ?
             AND (
               status = 'RUNNING'
               OR (status = 'QUEUED' AND pending_reason = 'RUNNING')
-              OR (status = 'FAILED' AND (last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%empty response body%'))
+              OR (status = 'FAILED' AND (last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%empty response body%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%'))
             )
         `);
         const info = stmt.run(nowIso, nowIso, exchange);
@@ -5854,7 +6103,7 @@ export class RadarDatabase {
            FROM smc_scan_jobs
            WHERE status = 'RUNNING'
               OR (status = 'QUEUED' AND pending_reason = 'RUNNING')
-              OR (status = 'FAILED' AND (last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%empty response body%'))
+              OR (status = 'FAILED' AND (last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%empty response body%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%'))
            GROUP BY exchange`
         )
         .all() as Array<{ exchange: string; cnt: number }>;
@@ -5870,12 +6119,12 @@ export class RadarDatabase {
             heartbeat_at = NULL,
             pending_reason = 'QUEUED',
             last_progress_at = ?,
-            retry_count = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' THEN 0 ELSE retry_count END,
-            last_error = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' THEN NULL ELSE last_error END,
-            next_retry_at = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' THEN NULL ELSE next_retry_at END
+            retry_count = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%' THEN 0 ELSE retry_count END,
+            last_error = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%' THEN NULL ELSE last_error END,
+            next_retry_at = CASE WHEN last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%' THEN NULL ELSE next_retry_at END
         WHERE status = 'RUNNING'
           OR (status = 'QUEUED' AND pending_reason = 'RUNNING')
-          OR (status = 'FAILED' AND (last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%empty response body%'))
+          OR (status = 'FAILED' AND (last_error LIKE '%SMC Queue rate limit guard%' OR last_error LIKE '%database is locked%' OR last_error LIKE '%SQLITE_BUSY%' OR last_error LIKE '%JSON%' OR last_error LIKE '%Unexpected%' OR last_error LIKE '%Expected%' OR last_error LIKE '%empty response body%' OR last_error LIKE '%aborted%' OR last_error LIKE '%timeout%' OR last_error LIKE '%ETIMEDOUT%' OR last_error LIKE '%ECONNRESET%' OR last_error LIKE '%fetch failed%'))
       `);
       const info = stmt.run(nowIso, nowIso);
       const totalChanges = Number(info.changes);
@@ -6034,26 +6283,23 @@ export class RadarDatabase {
 
       // 4. Fetch all canonical QUEUED jobs for this exchange and apply Fast Lane vs Bulk reservation + Priority Aging
       const selectAllQueuedStmt = this.db.prepare(`
-        SELECT *
-        FROM smc_scan_jobs
-        WHERE id IN (
-          SELECT COALESCE(
-            MAX(CASE WHEN status = 'RUNNING' THEN id END),
-            MAX(id)
-          )
+        WITH latest AS (
+          SELECT MAX(id) AS cid
           FROM smc_scan_jobs
           WHERE exchange = ?
           GROUP BY symbol
         )
-          AND exchange = ?
-          AND status = 'QUEUED'
-          AND symbol NOT IN (
-            SELECT symbol FROM smc_scan_jobs WHERE exchange = ? AND status = 'RUNNING'
+        SELECT j.*
+        FROM smc_scan_jobs j
+        JOIN latest l ON j.id = l.cid
+        WHERE j.status = 'QUEUED'
+          AND NOT EXISTS (
+            SELECT 1 FROM smc_scan_jobs r
+            WHERE r.exchange = ? AND r.symbol = j.symbol AND r.status = 'RUNNING'
           )
       `);
 
       const allQueuedRows = selectAllQueuedStmt.all(
-        exchange,
         exchange,
         exchange
       ) as Array<Record<string, unknown>>;
@@ -6272,7 +6518,9 @@ export class RadarDatabase {
       SET heartbeat_at = ?, lease_until = ?, last_progress_at = ?, pending_reason = 'RUNNING'
       WHERE id = ? AND status = 'RUNNING' AND (worker_id IS NULL OR worker_id = ?)
     `);
-    const info = stmt.run(nowIso, leaseUntilIso, nowIso, jobId, workerId);
+    const info = this.runNonSmcDbWrite(() =>
+      stmt.run(nowIso, leaseUntilIso, nowIso, jobId, workerId)
+    );
     return Number(info.changes) > 0;
   }
 
@@ -6544,14 +6792,13 @@ export class RadarDatabase {
   >();
 
   public getDbStructuralFingerprint(exchange: ExchangeId): string {
-    const tcRow = this.db
-      .prepare('SELECT total_changes() AS tc')
-      .get() as { tc: number } | undefined;
+    const tc = this.getTotalChanges();
+    const effectiveTc = Math.max(0, tc - this.expectedNonSmcChanges);
     const smcGen = this.smcStateGenerationByExchange.get(exchange) ?? 0;
     const dvRow = this.db
       .prepare('PRAGMA data_version')
       .get() as { data_version: number } | undefined;
-    return `${tcRow?.tc ?? 0}:${smcGen}:${dvRow?.data_version ?? 0}`;
+    return `${effectiveTc}:${smcGen}:${dvRow?.data_version ?? 0}`;
   }
 
   public hasPendingScanJobs(exchange: ExchangeId): boolean {
@@ -6784,76 +7031,139 @@ export class RadarDatabase {
       const expiredChanges = 0;
       const promotedChanges = 0;
 
-      if (needsReconcile) {
-        // 3. Delete any invalid/demo results on live venues or non-EVALUATED rows in smc_scan_results
+      const loadCanonicalJobs = (): Array<Record<string, unknown>> =>
         this.db
           .prepare(
             `
-          DELETE FROM smc_scan_results
-          WHERE exchange = ?
-            AND (
-              smc_evaluation_status != 'EVALUATED'
-              OR smc_action_state = 'PENDING'
-              ${isLiveVenue ? 'OR is_demo = 1' : ''}
-            )
-        `
-          )
-          .run(exchange);
-
-        // 4. Delete any smc_scan_results rows whose symbol's canonical job in smc_scan_jobs is NOT SUCCEEDED
-        const orphanResultsDeleted = this.db
-          .prepare(
-            `
-          DELETE FROM smc_scan_results
-          WHERE exchange = ?
-            AND symbol IN (
-              SELECT symbol FROM smc_scan_jobs
-              WHERE id IN (${canonicalIdsSql})
-                AND status != 'SUCCEEDED'
-            )
-        `
-          )
-          .run(exchange, exchange).changes;
-
-        // 5. If any canonical SUCCEEDED job in smc_scan_jobs has no valid row in smc_scan_results, reset it to QUEUED
-        const brokenSucceededFixed = this.db
-          .prepare(
-            `
-          UPDATE smc_scan_jobs
-          SET status = 'QUEUED',
-              pending_reason = 'QUEUED',
-              completed_at = NULL,
-              started_at = NULL,
-              job_claimed_at = NULL,
-              worker_id = NULL,
-              lease_until = NULL,
-              heartbeat_at = NULL
+          SELECT *
+          FROM smc_scan_jobs
           WHERE id IN (${canonicalIdsSql})
-            AND status = 'SUCCEEDED'
-            AND symbol NOT IN (
-              SELECT symbol FROM smc_scan_results WHERE exchange = ?
-            )
         `
           )
-          .run(exchange, exchange).changes;
+          .all(exchange) as Array<Record<string, unknown>>;
 
-        // 6. If any valid row in smc_scan_results has no row at all in smc_scan_jobs, insert a SUCCEEDED job row for it
-        const unindexedResults = this.db
+      let canonicalJobRows = loadCanonicalJobs();
+
+      if (needsReconcile) {
+        const resultMetaRows = this.db
           .prepare(
-            `
-          SELECT symbol, evaluated_at, rule_version
-          FROM smc_scan_results
-          WHERE exchange = ?
-            AND symbol NOT IN (
-              SELECT symbol FROM smc_scan_jobs WHERE exchange = ?
-            )
-        `
+            `SELECT symbol, evaluated_at, smc_evaluation_status, smc_action_state, is_demo, rule_version
+             FROM smc_scan_results
+             WHERE exchange = ?`
           )
-          .all(exchange, exchange) as Array<{
+          .all(exchange) as Array<{
+          symbol: string;
+          evaluated_at: string;
+          smc_evaluation_status: string;
+          smc_action_state: string;
+          is_demo: number;
+          rule_version: string;
+        }>;
+
+        const invalidSymbols: string[] = [];
+        const validResultMetaBySym = new Map<
+          string,
+          { symbol: string; evaluated_at: string; rule_version: string }
+        >();
+        for (const r of resultMetaRows) {
+          const sym = String(r.symbol);
+          const isInvalid =
+            String(r.smc_evaluation_status) !== 'EVALUATED' ||
+            String(r.smc_action_state) === 'PENDING' ||
+            (isLiveVenue && Number(r.is_demo) === 1);
+          if (isInvalid) {
+            invalidSymbols.push(sym);
+          } else {
+            validResultMetaBySym.set(sym, {
+              symbol: sym,
+              evaluated_at: String(r.evaluated_at),
+              rule_version: String(r.rule_version),
+            });
+          }
+        }
+
+        if (invalidSymbols.length > 0) {
+          this.db
+            .prepare(
+              `
+            DELETE FROM smc_scan_results
+            WHERE exchange = ?
+              AND (
+                smc_evaluation_status != 'EVALUATED'
+                OR smc_action_state = 'PENDING'
+                ${isLiveVenue ? 'OR is_demo = 1' : ''}
+              )
+          `
+            )
+            .run(exchange);
+        }
+
+        const canonicalBySym = new Map<string, Record<string, unknown>>();
+        for (const jobRow of canonicalJobRows) {
+          canonicalBySym.set(String(jobRow.symbol), jobRow);
+        }
+
+        const orphanResultSymbols: string[] = [];
+        for (const sym of validResultMetaBySym.keys()) {
+          const cj = canonicalBySym.get(sym);
+          if (cj && String(cj.status) !== 'SUCCEEDED') {
+            orphanResultSymbols.push(sym);
+          }
+        }
+
+        let orphanResultsDeleted = 0;
+        if (orphanResultSymbols.length > 0) {
+          const delOrphanStmt = this.db.prepare(
+            `DELETE FROM smc_scan_results WHERE exchange = ? AND symbol = ?`
+          );
+          for (const sym of orphanResultSymbols) {
+            orphanResultsDeleted += Number(delOrphanStmt.run(exchange, sym).changes);
+            validResultMetaBySym.delete(sym);
+          }
+        }
+
+        const brokenSucceededRows = canonicalJobRows.filter(
+          (jobRow) =>
+            String(jobRow.status) === 'SUCCEEDED' &&
+            !validResultMetaBySym.has(String(jobRow.symbol))
+        );
+        let brokenSucceededFixed = 0;
+        if (brokenSucceededRows.length > 0) {
+          const fixJobStmt = this.db.prepare(`
+            UPDATE smc_scan_jobs
+            SET status = 'QUEUED',
+                pending_reason = 'QUEUED',
+                completed_at = NULL,
+                started_at = NULL,
+                job_claimed_at = NULL,
+                worker_id = NULL,
+                lease_until = NULL,
+                heartbeat_at = NULL
+            WHERE id = ?
+          `);
+          for (const bj of brokenSucceededRows) {
+            brokenSucceededFixed += Number(fixJobStmt.run(Number(bj.id)).changes);
+            bj.status = 'QUEUED';
+            bj.pending_reason = 'QUEUED';
+            bj.completed_at = null;
+            bj.started_at = null;
+            bj.job_claimed_at = null;
+            bj.worker_id = null;
+            bj.lease_until = null;
+            bj.heartbeat_at = null;
+          }
+        }
+
+        const unindexedResults: Array<{
           symbol: string;
           evaluated_at: string;
           rule_version: string;
-        }>;
+        }> = [];
+        for (const [sym, ur] of validResultMetaBySym.entries()) {
+          if (!canonicalBySym.has(sym)) {
+            unindexedResults.push(ur);
+          }
+        }
 
         if (unindexedResults.length > 0) {
           const insertMissingJobStmt = this.db.prepare(`
@@ -6866,57 +7176,44 @@ export class RadarDatabase {
           `);
           for (const ur of unindexedResults) {
             insertMissingJobStmt.run(
-              String(ur.symbol),
+              ur.symbol,
               exchange,
-              String(ur.rule_version),
-              String(ur.evaluated_at),
-              String(ur.evaluated_at),
-              String(ur.evaluated_at)
+              ur.rule_version,
+              ur.evaluated_at,
+              ur.evaluated_at,
+              ur.evaluated_at
             );
           }
+          canonicalJobRows = loadCanonicalJobs();
         }
 
         if (
           Number(expiredChanges) > 0 ||
           Number(promotedChanges) > 0 ||
-          Number(orphanResultsDeleted) > 0 ||
-          Number(brokenSucceededFixed) > 0 ||
+          orphanResultsDeleted > 0 ||
+          brokenSucceededFixed > 0 ||
           unindexedResults.length > 0
         ) {
           this.bumpSmcStatsVersion(exchange, snapshotAt);
         }
-        const postReconcileTc = this.db
-          .prepare('SELECT total_changes() AS tc')
-          .get() as { tc: number } | undefined;
-        const postReconcileDv = this.db
-          .prepare('PRAGMA data_version')
-          .get() as { data_version: number } | undefined;
         this.lastReconciledKeyByExchange.set(
           exchange,
-          `${postReconcileTc?.tc ?? 0}:${this.smcStateGenerationByExchange.get(exchange) ?? 0}:${postReconcileDv?.data_version ?? 0}`
+          this.getDbStructuralFingerprint(exchange)
         );
       }
 
       const statsVersion = this.getSmcStatsVersion(exchange);
 
-      // 7. Read canonical job counts (1 canonical active/latest job per symbol) from smc_scan_jobs
-      const countRows = this.db
-        .prepare(
-          `
-        SELECT status, pending_reason, COUNT(*) as cnt
-        FROM smc_scan_jobs
-        WHERE id IN (${canonicalIdsSql})
-        GROUP BY status, pending_reason
-      `
-        )
-        .all(exchange);
-
+      // 7. Compute canonical job counts, pending symbols, timestamps, and top 25 recent jobs in memory from canonicalJobRows
       let queuedCount = 0;
       let runningJobCount = 0;
       let succeededCount = 0;
       let failedCount = 0;
       let rateLimitedCount = 0;
       let invalidPendingReasonCount = 0;
+      let lastCompletedFromJobs: string | null = null;
+      let minRequestedFromJobs: string | null = null;
+      const pendingSymbolsList: string[] = [];
       const validPendingReasonSet = new Set<string>([
         'QUEUED',
         'RUNNING',
@@ -6927,27 +7224,46 @@ export class RadarDatabase {
         'FAILED_RETRYABLE',
       ]);
 
-      for (const r of countRows) {
+      for (const r of canonicalJobRows) {
         const st = String(r.status) as SmcScanJobStatus;
         const pReason = r.pending_reason ? String(r.pending_reason).trim() : '';
-        const cnt = Number(r.cnt);
         if (
           st !== 'SUCCEEDED' &&
           pReason !== '' &&
           !validPendingReasonSet.has(pReason)
         ) {
-          invalidPendingReasonCount += cnt;
+          invalidPendingReasonCount += 1;
         }
-        if (st === 'QUEUED') queuedCount += cnt;
-        else if (st === 'RUNNING') runningJobCount += cnt;
-        else if (st === 'SUCCEEDED') succeededCount += cnt;
-        else if (st === 'FAILED') {
-          if (pReason === 'FAILED_RETRYABLE') {
-            queuedCount += cnt;
-          } else {
-            failedCount += cnt;
+        if (st === 'QUEUED') {
+          queuedCount += 1;
+          pendingSymbolsList.push(String(r.symbol));
+        } else if (st === 'RUNNING') {
+          runningJobCount += 1;
+          pendingSymbolsList.push(String(r.symbol));
+        } else if (st === 'SUCCEEDED') {
+          succeededCount += 1;
+          if (r.completed_at) {
+            const cIso = String(r.completed_at);
+            if (!lastCompletedFromJobs || cIso > lastCompletedFromJobs) {
+              lastCompletedFromJobs = cIso;
+            }
           }
-        } else if (st === 'RATE_LIMITED') rateLimitedCount += cnt;
+        } else if (st === 'FAILED') {
+          if (pReason === 'FAILED_RETRYABLE') {
+            queuedCount += 1;
+          } else {
+            failedCount += 1;
+          }
+        } else if (st === 'RATE_LIMITED') {
+          rateLimitedCount += 1;
+          pendingSymbolsList.push(String(r.symbol));
+        }
+        if (r.requested_at) {
+          const reqIso = String(r.requested_at);
+          if (!minRequestedFromJobs || reqIso < minRequestedFromJobs) {
+            minRequestedFromJobs = reqIso;
+          }
+        }
       }
 
       const totalJobs =
@@ -7360,20 +7676,34 @@ export class RadarDatabase {
 
       const smcGateNotConfirmedCount = waitCount + watchCount + highRiskCount;
 
-      const lastRow = this.db
-        .prepare(
-          `
-        SELECT MAX(completed_at) as last_completed
-        FROM smc_scan_jobs
-        WHERE id IN (${canonicalIdsSql}) AND status = 'SUCCEEDED'
-      `
-        )
-        .get(exchange) as { last_completed?: string | null } | undefined;
-
       const lastCompletedAt =
-        lastRow?.last_completed || newestEvaluatedAt || null;
+        lastCompletedFromJobs || newestEvaluatedAt || null;
 
-      const recentJobs = this.listSmcScanJobs(exchange, 25);
+      const statusRankForRecent = (st: string): number =>
+        st === 'RUNNING'
+          ? 0
+          : st === 'RATE_LIMITED'
+            ? 1
+            : st === 'QUEUED'
+              ? 2
+              : st === 'FAILED'
+                ? 3
+                : 4;
+      const recentJobs = [...canonicalJobRows]
+        .sort((a, b) => {
+          const rDiff =
+            statusRankForRecent(String(a.status)) -
+            statusRankForRecent(String(b.status));
+          if (rDiff !== 0) return rDiff;
+          const tDiff =
+            Number(a.priority_tier ?? 6) - Number(b.priority_tier ?? 6);
+          if (tDiff !== 0) return tDiff;
+          const pDiff = Number(b.priority ?? 0) - Number(a.priority ?? 0);
+          if (pDiff !== 0) return pDiff;
+          return Number(b.id) - Number(a.id);
+        })
+        .slice(0, 25)
+        .map((r) => this.mapSmcJobRow(r));
 
       const scanRunId = this.getSmcScanRunId(exchange);
       const rawScanCycleId = this.getSmcScanCycleId(exchange);
@@ -7444,17 +7774,9 @@ export class RadarDatabase {
         newestEvaluatedAt ||
         snapshotAt;
 
-      const minReqRow = this.db
-        .prepare(
-          `SELECT MIN(requested_at) as min_req
-           FROM smc_scan_jobs
-           WHERE id IN (${canonicalIdsSql})`
-        )
-        .get(exchange) as { min_req?: string | null } | undefined;
-
       const cycleStartedAt =
         metaRow?.cycle_started_at ||
-        minReqRow?.min_req ||
+        minRequestedFromJobs ||
         oldestEvaluatedAt ||
         canonicalSnapshotAt;
 
@@ -7634,6 +7956,14 @@ export class RadarDatabase {
         metaRow?.is_cold_start !== undefined && metaRow?.is_cold_start !== null
           ? Number(metaRow.is_cold_start) === 1
           : Number(priorCompletedCyclesCountRow?.cnt ?? 0) === 0;
+
+      const cacheCoverageWithExpiry = this.computeCacheCoverageWithExpiry(
+        exchange,
+        totalContracts,
+        (runningJobCount > 0 || queuedCount > 0) && isColdStartCycle,
+        currentRuleVersion,
+        nowMs
+      );
 
       if (isCycleCompleted) {
         if (longCandidateCount + shortCandidateCount > 0) {
@@ -8237,13 +8567,6 @@ export class RadarDatabase {
           ? 'MET'
           : 'NOT_MET';
 
-      const cacheCoverageWithExpiry = this.computeCacheCoverageWithExpiry(
-        exchange,
-        totalContracts,
-        runningJobCount > 0 || queuedCount > 0,
-        currentRuleVersion,
-        nowMs
-      );
       nextCacheExpiryMs = cacheCoverageWithExpiry.nextExpiryMs;
       const cacheCoverage = cacheCoverageWithExpiry.metrics;
       const latestPrewarmSnapshot = this.getLatestPrewarmSnapshot(exchange);
@@ -8273,12 +8596,7 @@ export class RadarDatabase {
         httpEndpointsBreakdown.fundingRate;
 
       let remainingHttpRequests = 0;
-      if (pendingCount > 0) {
-        const pendingSymRows = this.db
-          .prepare(
-            `SELECT symbol FROM smc_scan_jobs WHERE id IN (${canonicalIdsSql}) AND status IN ('QUEUED', 'RUNNING', 'RATE_LIMITED')`
-          )
-          .all(exchange) as Array<{ symbol: string }>;
+      if (pendingCount > 0 && pendingSymbolsList.length > 0) {
         const isLiveVenue = exchange !== 'demo_synthetic';
         const cacheMetaRows = this.db
           .prepare(
@@ -8355,8 +8673,7 @@ export class RadarDatabase {
           }
         }
         const timeframes: Timeframe[] = ['5m', '15m', '1h', '4h'];
-        for (const pRow of pendingSymRows) {
-          const sym = String(pRow.symbol);
+        for (const sym of pendingSymbolsList) {
           for (const tf of timeframes) {
             if (!warmTfSets[tf].has(sym)) {
               remainingHttpRequests++;
@@ -8804,7 +9121,7 @@ export class RadarDatabase {
     this.atomicSnapshotCache.set(exchange, {
       stateKey: postStateKey,
       nowMs,
-      validUntilMs: Math.min(nowMs + 1500, nextCacheExpiryMs),
+      validUntilMs: Math.min(nowMs + 5000, nextCacheExpiryMs),
       result: computed,
     });
     return computed;
@@ -9665,6 +9982,65 @@ export class RadarDatabase {
       )
       .get(exchange) as { cnt?: number } | undefined;
     return Number(row?.cnt ?? 0);
+  }
+
+  public getFastSmcQueueCounts(exchange: ExchangeId): {
+    totalJobs: number;
+    queuedCount: number;
+    runningJobCount: number;
+    failedCount: number;
+    rateLimitedCount: number;
+    pendingCount: number;
+  } {
+    const rows = this.db
+      .prepare(
+        `
+      SELECT status, pending_reason, COUNT(*) as cnt
+      FROM smc_scan_jobs
+      WHERE id IN (
+        SELECT COALESCE(
+          MAX(CASE WHEN status = 'RUNNING' THEN id END),
+          MAX(id)
+        )
+        FROM smc_scan_jobs
+        WHERE exchange = ?
+        GROUP BY symbol
+      )
+      GROUP BY status, pending_reason
+    `
+      )
+      .all(exchange) as Array<{
+      status: string;
+      pending_reason: string | null;
+      cnt: number;
+    }>;
+
+    let totalJobs = 0;
+    let queuedCount = 0;
+    let runningJobCount = 0;
+    let failedCount = 0;
+    let rateLimitedCount = 0;
+    for (const r of rows) {
+      const st = String(r.status);
+      const pReason = r.pending_reason ? String(r.pending_reason).trim() : '';
+      const cnt = Number(r.cnt);
+      totalJobs += cnt;
+      if (st === 'QUEUED') queuedCount += cnt;
+      else if (st === 'RUNNING') runningJobCount += cnt;
+      else if (st === 'RATE_LIMITED') rateLimitedCount += cnt;
+      else if (st === 'FAILED') {
+        if (pReason === 'FAILED_RETRYABLE') queuedCount += cnt;
+        else failedCount += cnt;
+      }
+    }
+    return {
+      totalJobs,
+      queuedCount,
+      runningJobCount,
+      failedCount,
+      rateLimitedCount,
+      pendingCount: queuedCount + runningJobCount + rateLimitedCount,
+    };
   }
 
   public getSmcScanQueueStats(exchange: ExchangeId) {
@@ -10829,6 +11205,7 @@ export class RadarDatabase {
     );
     if (record.timeframe === '15m') {
       this.cached15mCandleVolsByExchange.get(record.exchange)?.delete(record.symbol);
+      this.touchHistVolState(record.exchange);
     }
     this.cachedClosedKlinesByExchange
       .get(record.exchange)
@@ -10839,39 +11216,81 @@ export class RadarDatabase {
   public scrubCorruptCandlesCacheRows(exchange?: ExchangeId): number {
     let removed = 0;
     try {
-      const rows = (
+      const invalidRows = (
         exchange
           ? this.db
               .prepare(
-                `SELECT exchange, symbol, timeframe, klines_json, missing_data_json FROM smc_scan_candles_cache WHERE exchange = ?`
+                `SELECT exchange, symbol, timeframe
+                 FROM smc_scan_candles_cache
+                 WHERE exchange = ?
+                   AND (
+                     json_valid(COALESCE(klines_json, '[]')) = 0
+                     OR json_valid(COALESCE(missing_data_json, '[]')) = 0
+                   )`
               )
               .all(exchange)
           : this.db
               .prepare(
-                `SELECT exchange, symbol, timeframe, klines_json, missing_data_json FROM smc_scan_candles_cache`
+                `SELECT exchange, symbol, timeframe
+                 FROM smc_scan_candles_cache
+                 WHERE json_valid(COALESCE(klines_json, '[]')) = 0
+                    OR json_valid(COALESCE(missing_data_json, '[]')) = 0`
               )
               .all()
       ) as Array<{
         exchange: string;
         symbol: string;
         timeframe: string;
-        klines_json: string;
-        missing_data_json: string;
       }>;
-      const delStmt = this.db.prepare(
-        `DELETE FROM smc_scan_candles_cache WHERE exchange = ? AND symbol = ? AND timeframe = ?`
-      );
-      for (const r of rows) {
-        try {
-          JSON.parse(String(r.klines_json || '[]'));
-          JSON.parse(String(r.missing_data_json || '[]'));
-        } catch {
+      if (invalidRows.length > 0) {
+        const delStmt = this.db.prepare(
+          `DELETE FROM smc_scan_candles_cache WHERE exchange = ? AND symbol = ? AND timeframe = ?`
+        );
+        for (const r of invalidRows) {
           delStmt.run(r.exchange, r.symbol, r.timeframe);
+          this.touchHistVolState(r.exchange as ExchangeId);
+          this.touchSmcState(r.exchange as ExchangeId);
           removed++;
         }
       }
     } catch {
-      // ignore scrub errors
+      try {
+        const rows = (
+          exchange
+            ? this.db
+                .prepare(
+                  `SELECT exchange, symbol, timeframe, klines_json, missing_data_json FROM smc_scan_candles_cache WHERE exchange = ?`
+                )
+                .all(exchange)
+            : this.db
+                .prepare(
+                  `SELECT exchange, symbol, timeframe, klines_json, missing_data_json FROM smc_scan_candles_cache`
+                )
+                .all()
+        ) as Array<{
+          exchange: string;
+          symbol: string;
+          timeframe: string;
+          klines_json: string;
+          missing_data_json: string;
+        }>;
+        const delStmt = this.db.prepare(
+          `DELETE FROM smc_scan_candles_cache WHERE exchange = ? AND symbol = ? AND timeframe = ?`
+        );
+        for (const r of rows) {
+          try {
+            JSON.parse(String(r.klines_json || '[]'));
+            JSON.parse(String(r.missing_data_json || '[]'));
+          } catch {
+            delStmt.run(r.exchange, r.symbol, r.timeframe);
+            this.touchHistVolState(r.exchange as ExchangeId);
+            this.touchSmcState(r.exchange as ExchangeId);
+            removed++;
+          }
+        }
+      } catch {
+        // ignore scrub errors
+      }
     }
     return removed;
   }
@@ -11425,6 +11844,7 @@ export class RadarDatabase {
         : 0;
 
     let fullyFreshSymbolCount = 0;
+    let tfAndFundingFreshSymbolCount = 0;
     for (const sym of freshByTf['15m']) {
       if (
         !symbolsWithStale.has(sym) &&
@@ -11432,31 +11852,50 @@ export class RadarDatabase {
         freshByTf['5m'].has(sym) &&
         freshByTf['1h'].has(sym) &&
         freshByTf['4h'].has(sym) &&
-        freshOiSymbols.has(sym) &&
         freshFundingSymbols.has(sym)
       ) {
-        fullyFreshSymbolCount++;
+        tfAndFundingFreshSymbolCount++;
+        if (freshOiSymbols.has(sym)) {
+          fullyFreshSymbolCount++;
+        }
       }
     }
 
+    const tolerateUnresolvableOi =
+      resolvedTotalSymbols >= 20 &&
+      symbolsWithStale.size === 0 &&
+      symbolsWithExpired.size === 0 &&
+      cov5m === 100 &&
+      cov15m === 100 &&
+      cov1h === 100 &&
+      cov4h === 100 &&
+      covFunding >= 98 &&
+      covOi >= 95;
+
+    const effectiveFreshSymbolCount = tolerateUnresolvableOi
+      ? tfAndFundingFreshSymbolCount
+      : fullyFreshSymbolCount;
+
     const freshCacheCount =
       resolvedTotalSymbols > 0
-        ? Math.min(resolvedTotalSymbols, fullyFreshSymbolCount)
-        : fullyFreshSymbolCount;
+        ? Math.min(resolvedTotalSymbols, effectiveFreshSymbolCount)
+        : effectiveFreshSymbolCount;
     const staleCacheCount =
       resolvedTotalSymbols > 0
         ? Math.min(resolvedTotalSymbols, symbolsWithStale.size)
         : symbolsWithStale.size;
-    const expiredCacheCount =
-      resolvedTotalSymbols > 0
+    const expiredCacheCount = tolerateUnresolvableOi
+      ? 0
+      : resolvedTotalSymbols > 0
         ? Math.min(
             resolvedTotalSymbols,
             Math.max(symbolsWithExpired.size, distinctCachedSymbols.size - freshCacheCount)
           )
         : symbolsWithExpired.size;
 
-    const prewarmRequiredCount =
-      resolvedTotalSymbols > 0
+    const prewarmRequiredCount = tolerateUnresolvableOi
+      ? 0
+      : resolvedTotalSymbols > 0
         ? Math.max(0, resolvedTotalSymbols - freshCacheCount)
         : 0;
     const cacheMissCount = prewarmRequiredCount;
@@ -13708,7 +14147,8 @@ export class RadarDatabase {
     },
     nowIso = new Date().toISOString()
   ): void {
-    this.runInTransaction(() => {
+    this.runNonSmcDbWrite(() =>
+      this.runInTransaction(() => {
       this.db
         .prepare(
           `INSERT INTO smc_scan_meta (exchange, stats_version, updated_at)
@@ -13847,7 +14287,8 @@ export class RadarDatabase {
             activeWin72h?.monitoring_window_id ?? null
           );
       }
-    });
+      })
+    );
   }
 
   public getPhase17ErrorEventsSummary(
@@ -14750,92 +15191,94 @@ export class RadarDatabase {
   public recordProgressEvidenceSample(
     sample: Phase17ProgressEvidenceSampleRecord
   ): void {
-    this.runInTransaction(() => {
-      const maxConcurrency = sample.maxConcurrency ?? 2;
-      const runningJobCount = sample.runningJobCount ?? 0;
-      const pendingCount = sample.pendingCount ?? 0;
-      const concurrencyValid =
-        sample.concurrencyValid !== undefined
-          ? sample.concurrencyValid
-          : runningJobCount <= maxConcurrency;
-      const isCompletedIdle = pendingCount === 0 && runningJobCount === 0;
-      const monitorWorkerState: SmcMonitorWorkerState =
-        sample.monitorWorkerState ??
-        (sample.workerState === 'PAUSED' ? 'PAUSED' : 'RUNNING');
-      const scanWorkerState: SmcScanWorkerState = isCompletedIdle
-        ? 'IDLE'
-        : (sample.scanWorkerState ??
-          (runningJobCount > 0
-            ? 'RUNNING'
+    this.runNonSmcDbWrite(() =>
+      this.runInTransaction(() => {
+        const maxConcurrency = sample.maxConcurrency ?? 2;
+        const runningJobCount = sample.runningJobCount ?? 0;
+        const pendingCount = sample.pendingCount ?? 0;
+        const concurrencyValid =
+          sample.concurrencyValid !== undefined
+            ? sample.concurrencyValid
+            : runningJobCount <= maxConcurrency;
+        const isCompletedIdle = pendingCount === 0 && runningJobCount === 0;
+        const monitorWorkerState: SmcMonitorWorkerState =
+          sample.monitorWorkerState ??
+          (sample.workerState === 'PAUSED' ? 'PAUSED' : 'RUNNING');
+        const scanWorkerState: SmcScanWorkerState = isCompletedIdle
+          ? 'IDLE'
+          : (sample.scanWorkerState ??
+            (runningJobCount > 0
+              ? 'RUNNING'
+              : sample.workerState === 'PAUSED'
+                ? 'PAUSED'
+                : 'IDLE'));
+        const queueWorkerState: SmcQueueWorkerState =
+          sample.queueWorkerState ??
+          (!concurrencyValid || sample.queueHealth === 'INVALID'
+            ? 'ERROR'
             : sample.workerState === 'PAUSED'
               ? 'PAUSED'
-              : 'IDLE'));
-      const queueWorkerState: SmcQueueWorkerState =
-        sample.queueWorkerState ??
-        (!concurrencyValid || sample.queueHealth === 'INVALID'
-          ? 'ERROR'
-          : sample.workerState === 'PAUSED'
-            ? 'PAUSED'
-            : 'HEALTHY');
-      const progressRatePerMinute = isCompletedIdle
-        ? 0
-        : (sample.progressRatePerMinute ?? 0);
-      const progressRateStatus: SmcProgressRateStatus =
-        isCompletedIdle || progressRatePerMinute === 0
-          ? 'NO_ACTIVE_PROGRESS'
-          : (sample.progressRateStatus ?? 'ACTIVE');
+              : 'HEALTHY');
+        const progressRatePerMinute = isCompletedIdle
+          ? 0
+          : (sample.progressRatePerMinute ?? 0);
+        const progressRateStatus: SmcProgressRateStatus =
+          isCompletedIdle || progressRatePerMinute === 0
+            ? 'NO_ACTIVE_PROGRESS'
+            : (sample.progressRateStatus ?? 'ACTIVE');
 
-      this.db
-        .prepare(
-          `INSERT OR REPLACE INTO smc_progress_evidence_samples (
-             sample_id, sampled_at, monitoring_window_id, exchange, cycle_id, snapshot_at, stats_version,
-             worker_state, monitor_worker_state, scan_worker_state, queue_worker_state,
-             max_concurrency, running_job_count, concurrency_valid,
-             scanner_health, queue_health, exchange_api_health,
-             evaluated_count, pending_count, queued_count,
-             failed_count, rate_limited_count, progress_rate_per_minute, progress_rate_status,
-             integrity_check, external_notification_count, cache_health,
-             pending_reason_counts_json, stalled_suspected, stalled_reasons_json,
-             last_job_completed_at, last_progress_at, oldest_pending_age_ms,
-             estimated_remaining_duration
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          sample.sampleId,
-          sample.sampledAt || sample.snapshotAt,
-          sample.monitoringWindowId || `mwin_24h_${sample.exchange}`,
-          sample.exchange,
-          sample.cycleId,
-          sample.snapshotAt,
-          sample.statsVersion,
-          sample.workerState,
-          monitorWorkerState,
-          scanWorkerState,
-          queueWorkerState,
-          maxConcurrency,
-          runningJobCount,
-          concurrencyValid ? 1 : 0,
-          sample.scannerHealth,
-          sample.queueHealth,
-          sample.exchangeApiHealth,
-          sample.evaluatedCount ?? 0,
-          pendingCount,
-          sample.queuedCount ?? 0,
-          sample.failedCount ?? 0,
-          sample.rateLimitedCount ?? 0,
-          progressRatePerMinute,
-          progressRateStatus,
-          sample.integrityCheck ?? 'ok',
-          sample.cacheHealth ?? 'HEALTHY',
-          JSON.stringify(sample.pendingReasonCounts),
-          sample.stalledSuspected ? 1 : 0,
-          JSON.stringify(sample.stalledReasons),
-          sample.lastJobCompletedAt,
-          sample.lastProgressAt,
-          sample.oldestPendingAgeMs,
-          sample.estimatedRemainingDuration
-        );
-    });
+        this.db
+          .prepare(
+            `INSERT OR REPLACE INTO smc_progress_evidence_samples (
+               sample_id, sampled_at, monitoring_window_id, exchange, cycle_id, snapshot_at, stats_version,
+               worker_state, monitor_worker_state, scan_worker_state, queue_worker_state,
+               max_concurrency, running_job_count, concurrency_valid,
+               scanner_health, queue_health, exchange_api_health,
+               evaluated_count, pending_count, queued_count,
+               failed_count, rate_limited_count, progress_rate_per_minute, progress_rate_status,
+               integrity_check, external_notification_count, cache_health,
+               pending_reason_counts_json, stalled_suspected, stalled_reasons_json,
+               last_job_completed_at, last_progress_at, oldest_pending_age_ms,
+               estimated_remaining_duration
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            sample.sampleId,
+            sample.sampledAt || sample.snapshotAt,
+            sample.monitoringWindowId || `mwin_24h_${sample.exchange}`,
+            sample.exchange,
+            sample.cycleId,
+            sample.snapshotAt,
+            sample.statsVersion,
+            sample.workerState,
+            monitorWorkerState,
+            scanWorkerState,
+            queueWorkerState,
+            maxConcurrency,
+            runningJobCount,
+            concurrencyValid ? 1 : 0,
+            sample.scannerHealth,
+            sample.queueHealth,
+            sample.exchangeApiHealth,
+            sample.evaluatedCount ?? 0,
+            pendingCount,
+            sample.queuedCount ?? 0,
+            sample.failedCount ?? 0,
+            sample.rateLimitedCount ?? 0,
+            progressRatePerMinute,
+            progressRateStatus,
+            sample.integrityCheck ?? 'ok',
+            sample.cacheHealth ?? 'HEALTHY',
+            JSON.stringify(sample.pendingReasonCounts),
+            sample.stalledSuspected ? 1 : 0,
+            JSON.stringify(sample.stalledReasons),
+            sample.lastJobCompletedAt,
+            sample.lastProgressAt,
+            sample.oldestPendingAgeMs,
+            sample.estimatedRemainingDuration
+          );
+      })
+    );
   }
 
   public listProgressEvidenceSamples(
@@ -15601,42 +16044,44 @@ export class RadarDatabase {
       p16: precomputed?.p16 ?? this.getPhase16PendingBreakdown(exchange, nowMs),
       allCycles: precomputed?.allCycles ?? this.listAllSmcScanCycles(exchange),
     };
-    return this.runInTransaction(() => {
-      const getLatestRow = (duration: Phase17WindowDuration) =>
-        this.db
-          .prepare(
-            `SELECT * FROM smc_long_running_windows
-             WHERE exchange = ? AND duration = ?
-             ORDER BY started_at DESC, rowid DESC
-             LIMIT 1`
-          )
-          .get(exchange, duration) as Record<string, unknown> | undefined;
+    return this.runNonSmcDbWrite(() =>
+      this.runInTransaction(() => {
+        const getLatestRow = (duration: Phase17WindowDuration) =>
+          this.db
+            .prepare(
+              `SELECT * FROM smc_long_running_windows
+               WHERE exchange = ? AND duration = ?
+               ORDER BY started_at DESC, rowid DESC
+               LIMIT 1`
+            )
+            .get(exchange, duration) as Record<string, unknown> | undefined;
 
-      const win24h = this.hydrateMonitoringWindowRow(
-        getLatestRow('24h'),
-        '24h',
-        exchange,
-        nowMs,
-        maxConcurrency,
-        true,
-        true,
-        sharedPrecomputed
-      );
-      const win72h = this.hydrateMonitoringWindowRow(
-        getLatestRow('72h'),
-        '72h',
-        exchange,
-        nowMs,
-        maxConcurrency,
-        true,
-        true,
-        sharedPrecomputed
-      );
-      return {
-        '24h': win24h,
-        '72h': win72h,
-      };
-    });
+        const win24h = this.hydrateMonitoringWindowRow(
+          getLatestRow('24h'),
+          '24h',
+          exchange,
+          nowMs,
+          maxConcurrency,
+          true,
+          true,
+          sharedPrecomputed
+        );
+        const win72h = this.hydrateMonitoringWindowRow(
+          getLatestRow('72h'),
+          '72h',
+          exchange,
+          nowMs,
+          maxConcurrency,
+          true,
+          true,
+          sharedPrecomputed
+        );
+        return {
+          '24h': win24h,
+          '72h': win72h,
+        };
+      })
+    );
   }
 
   public setLongRunningWindowState(
@@ -16265,7 +16710,7 @@ export class RadarDatabase {
     ).toLowerCase();
     if (this.dbPath !== ':memory:' && journalMode !== 'wal') {
       try {
-        this.db.exec('PRAGMA busy_timeout = 10000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA wal_autocheckpoint = 1000;');
+        this.applyHardenedSqlitePragmas(this.db, true);
         journalRow = this.db
           .prepare(`PRAGMA journal_mode`)
           .get() as { journal_mode?: string } | undefined;
@@ -16342,13 +16787,19 @@ export class RadarDatabase {
             fs.renameSync(tmpBackupPath, backupFilePath);
           }
         } catch {
+          let checkpointClean = false;
           try {
-            this.db.exec(`PRAGMA wal_checkpoint(TRUNCATE);`);
+            const ckptRow = this.db
+              .prepare(`PRAGMA wal_checkpoint(TRUNCATE);`)
+              .get() as { busy?: number; log?: number; checkpointed?: number } | undefined;
+            checkpointClean =
+              Number(ckptRow?.busy ?? 1) === 0 &&
+              Number(ckptRow?.checkpointed ?? -1) >= Number(ckptRow?.log ?? 0);
           } catch {
             // ignore checkpoint contention
           }
           try {
-            if (fs.existsSync(this.dbPath)) {
+            if (checkpointClean && fs.existsSync(this.dbPath)) {
               fs.copyFileSync(this.dbPath, tmpBackupPath);
               if (RadarDatabase.hasValidSqliteHeader(tmpBackupPath)) {
                 let verifyDb: DatabaseSync | null = null;
@@ -16382,15 +16833,17 @@ export class RadarDatabase {
       } else {
         backupFilePath = ':memory:.backup';
       }
-      this.db
-        .prepare(
-          `INSERT INTO smc_scan_meta (exchange, stats_version, last_backup_at, backup_file_path, updated_at)
-           VALUES (?, 1, ?, ?, ?)
-           ON CONFLICT(exchange) DO UPDATE SET
-             last_backup_at = excluded.last_backup_at,
-             backup_file_path = excluded.backup_file_path`
-        )
-        .run(exchange, lastBackupAt, backupFilePath, nowIso);
+      this.runNonSmcDbWrite(() => {
+        this.db
+          .prepare(
+            `INSERT INTO smc_scan_meta (exchange, stats_version, last_backup_at, backup_file_path, updated_at)
+             VALUES (?, 1, ?, ?, ?)
+             ON CONFLICT(exchange) DO UPDATE SET
+               last_backup_at = excluded.last_backup_at,
+               backup_file_path = excluded.backup_file_path`
+          )
+          .run(exchange, lastBackupAt, backupFilePath, nowIso);
+      });
     }
 
     // Verify backup file existence, readability, size, and SQLite header
@@ -16616,35 +17069,37 @@ export class RadarDatabase {
     // Persist check record in smc_database_health_checks (Section 六)
     try {
       const checkId = `dbchk_${exchange}_${nowMs}_${Math.random().toString(36).slice(2, 7)}`;
-      this.db
-        .prepare(
-          `INSERT INTO smc_database_health_checks (
-             check_id, exchange, checked_at, integrity_check, journal_mode, wal_status,
-             active_database_path, latest_stats_version, stats_version_monotonic,
-             last_write_at, last_backup_at, backup_file_path, backup_file_verified,
-             cache_row_count, paper_signal_count, paper_ledger_count,
-             notification_outbox_count, external_notification_count
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
-        )
-        .run(
-          checkId,
-          exchange,
-          nowIso,
-          integrityCheck,
-          journalMode,
-          walStatus,
-          this.dbPath,
-          atomic.statsVersion,
-          statsVersionMonotonic ? 1 : 0,
-          lastWriteAt,
-          lastBackupAt,
-          backupFilePath,
-          backupFileVerified ? 1 : 0,
-          cacheRowCount,
-          paperSignalCount,
-          paperLedgerCount,
-          notificationOutboxCount
-        );
+      this.runNonSmcDbWrite(() => {
+        this.db
+          .prepare(
+            `INSERT INTO smc_database_health_checks (
+               check_id, exchange, checked_at, integrity_check, journal_mode, wal_status,
+               active_database_path, latest_stats_version, stats_version_monotonic,
+               last_write_at, last_backup_at, backup_file_path, backup_file_verified,
+               cache_row_count, paper_signal_count, paper_ledger_count,
+               notification_outbox_count, external_notification_count
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`
+          )
+          .run(
+            checkId,
+            exchange,
+            nowIso,
+            integrityCheck,
+            journalMode,
+            walStatus,
+            this.dbPath,
+            atomic.statsVersion,
+            statsVersionMonotonic ? 1 : 0,
+            lastWriteAt,
+            lastBackupAt,
+            backupFilePath,
+            backupFileVerified ? 1 : 0,
+            cacheRowCount,
+            paperSignalCount,
+            paperLedgerCount,
+            notificationOutboxCount
+          );
+      });
     } catch {
       // ignore if check logging fails
     }
@@ -16882,36 +17337,41 @@ export class RadarDatabase {
     const totalSymbolsCount = atomic.totalContracts;
     const results = atomic.results;
 
-    // Look up canonical job status & pending reasons for any non-evaluated symbols
+    // Look up canonical job status & pending reasons ONLY when any result is not EVALUATED
     const jobStatusBySymbol = new Map<
       string,
       { status: string; pendingReason: string | null }
     >();
-    try {
-      const jobRows = this.db
-        .prepare(
-          `SELECT symbol, status, pending_reason
-           FROM smc_scan_jobs
-           WHERE id IN (
-             SELECT COALESCE(MAX(CASE WHEN status = 'RUNNING' THEN id END), MAX(id))
+    const hasNonEvaluatedResult = results.some(
+      (r) => r.smcEvaluationStatus !== 'EVALUATED'
+    );
+    if (hasNonEvaluatedResult) {
+      try {
+        const jobRows = this.db
+          .prepare(
+            `SELECT symbol, status, pending_reason
              FROM smc_scan_jobs
-             WHERE exchange = ?
-             GROUP BY symbol
-           )`
-        )
-        .all(exchange) as Array<{
-        symbol: string;
-        status: string;
-        pending_reason: string | null;
-      }>;
-      for (const jr of jobRows) {
-        jobStatusBySymbol.set(String(jr.symbol), {
-          status: String(jr.status || 'QUEUED'),
-          pendingReason: jr.pending_reason ? String(jr.pending_reason) : null,
-        });
+             WHERE id IN (
+               SELECT COALESCE(MAX(CASE WHEN status = 'RUNNING' THEN id END), MAX(id))
+               FROM smc_scan_jobs
+               WHERE exchange = ?
+               GROUP BY symbol
+             )`
+          )
+          .all(exchange) as Array<{
+          symbol: string;
+          status: string;
+          pending_reason: string | null;
+        }>;
+        for (const jr of jobRows) {
+          jobStatusBySymbol.set(String(jr.symbol), {
+            status: String(jr.status || 'QUEUED'),
+            pendingReason: jr.pending_reason ? String(jr.pending_reason) : null,
+          });
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
 
     let radarLongCount = 0;
@@ -20480,6 +20940,7 @@ export class RadarDatabase {
   }
 
   public close(): void {
+    let walCleanlyTruncated = false;
     if (this.dbPath !== ':memory:') {
       try {
         this.savePaperLedgerCheckpointToDisk();
@@ -20487,11 +20948,27 @@ export class RadarDatabase {
         // ignore checkpoint error on shutdown
       }
       try {
-        this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        const ckpt = this.db
+          .prepare('PRAGMA wal_checkpoint(TRUNCATE);')
+          .get() as { busy?: number; log?: number; checkpointed?: number } | undefined;
+        walCleanlyTruncated = Number(ckpt?.busy ?? 1) === 0;
       } catch {
         // ignore checkpoint error on shutdown
       }
     }
     this.db.close();
+    if (this.dbPath !== ':memory:' && walCleanlyTruncated) {
+      const walPath = `${this.dbPath}-wal`;
+      const shmPath = `${this.dbPath}-shm`;
+      try {
+        const walEmptyOrAbsent =
+          !fs.existsSync(walPath) || fs.statSync(walPath).size === 0;
+        if (walEmptyOrAbsent && fs.existsSync(shmPath)) {
+          fs.unlinkSync(shmPath);
+        }
+      } catch {
+        // ignore sidecar cleanup errors on shutdown
+      }
+    }
   }
 }

@@ -330,11 +330,20 @@ export async function createApp(options: CreateAppOptions = {}) {
 
   let paperShadowMonitor: PaperShadowMonitor;
 
+  const isLiveProdServer =
+    !options.skipViteMiddleware &&
+    !options.customAdapters &&
+    !options.customDbPath &&
+    process.env.NODE_ENV !== 'test';
+
   const smcBatchScanner = new SmcBatchScanService({
     adapters,
     db,
     telegramDryRunAdapter: telegramAdapter,
-    config: options.smcQueueConfig,
+    config: {
+      smoothPacingEnabled: isLiveProdServer,
+      ...(options.smcQueueConfig ?? {}),
+    },
     onResultCallback: (exId, sym, analysis, rec) => {
       let map = smcCacheByExchange.get(exId);
       if (!map) {
@@ -800,6 +809,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         (req.query.refreshExpiredCache === 'true' ||
           (!options.skipViteMiddleware &&
             process.env.NODE_ENV !== 'test' &&
+            (atomicSmcStatus.pendingCount ?? 0) === 0 &&
             ((atomicSmcStatus.expiredCacheCount ?? 0) > 0 ||
               (atomicSmcStatus.staleCacheCount ?? 0) > 0 ||
               (atomicSmcStatus.prewarmRequiredCount ?? 0) > 0)))
@@ -3770,7 +3780,8 @@ export async function createApp(options: CreateAppOptions = {}) {
       resolvedMode === 'live' &&
       !options.skipViteMiddleware &&
       process.env.NODE_ENV !== 'test' &&
-      status.workerState !== 'PAUSED' &&
+      status.workerState === 'IDLE' &&
+      (status.pendingCount ?? 0) === 0 &&
       ((status.expiredCacheCount ?? 0) > 0 ||
         (status.staleCacheCount ?? 0) > 0 ||
         (status.prewarmRequiredCount ?? 0) > 0)
@@ -3782,8 +3793,12 @@ export async function createApp(options: CreateAppOptions = {}) {
     const isCompactStatus =
       req.query.compact === '1' || req.query.compact === 'true';
     if (isCompactStatus) {
+      const compactCompletedCycles = Array.isArray(status.completedCycles)
+        ? status.completedCycles.map(({ waitReasonCounts: _omit, ...rest }) => rest)
+        : [];
       res.json({
         ...status,
+        completedCycles: compactCompletedCycles,
         pendingSymbols: [],
         stuckJobs: [],
         recentJobs: [],
@@ -5349,44 +5364,16 @@ if (
   path.resolve(process.argv[1]) === __filename
 ) {
   createApp().then((app) => {
-    const startupScanner = app.locals.smcBatchScanner as
-      | SmcBatchScanService
-      | undefined;
-    if (startupScanner) {
-      startupScanner.resume('binance_usdm', 'live', true);
-    }
     const server = app.listen(PORT, '0.0.0.0', () => {
       console.log(
         `[CryptoMarketRadar Phase 2] Server listening on http://0.0.0.0:${PORT} (${TRADING_SAFETY_FLAGS.mode} / ${TRADING_SAFETY_FLAGS.liveOrders})`
       );
       setTimeout(() => {
-        const scanner = app.locals.smcBatchScanner as
+        const startupScanner = app.locals.smcBatchScanner as
           | SmcBatchScanService
           | undefined;
-        if (scanner) {
-          scanner.runDatabaseCheck({
-            exchange: 'binance_usdm',
-            mode: 'live',
-            createBackup: false,
-          });
-          scanner.startProgressSamplingLoop('binance_usdm', 60_000);
-          void scanner
-            .refreshExpiredCachesIfNeeded('binance_usdm')
-            .catch(() => {});
-        }
-        const monitor = app.locals.paperShadowMonitor as
-          | PaperShadowMonitor
-          | undefined;
-        if (monitor) {
-          void monitor
-            .start({
-              exchange: 'binance_usdm',
-              runImmediateCycle: true,
-              maxSymbolsPerCycle: 6,
-            })
-            .catch((err) => {
-              console.error('[PaperShadowMonitor] Auto-start warning:', err);
-            });
+        if (startupScanner) {
+          startupScanner.resume('binance_usdm', 'live', true);
         }
         const autoBt = app.locals.autoBacktestScheduler as
           | AutoBacktestScheduler
@@ -5401,20 +5388,62 @@ if (
             autoBt.initFromPersistedConfig();
           }
         }
+      }, 1500);
+
+      setTimeout(() => {
+        const scanner = app.locals.smcBatchScanner as
+          | SmcBatchScanService
+          | undefined;
+        if (scanner) {
+          scanner.startProgressSamplingLoop('binance_usdm', 60_000);
+          setTimeout(() => {
+            scanner.runDatabaseCheck({
+              exchange: 'binance_usdm',
+              mode: 'live',
+              createBackup: false,
+            });
+          }, 9000);
+        }
+      }, 3000);
+
+      setTimeout(() => {
         const sentinel = app.locals.positionSentinel as
           | PositionSentinelService
           | undefined;
         if (sentinel) {
           sentinel.start();
         }
+      }, 4000);
+
+      setTimeout(() => {
+        const monitor = app.locals.paperShadowMonitor as
+          | PaperShadowMonitor
+          | undefined;
+        if (monitor) {
+          void monitor
+            .start({
+              exchange: 'binance_usdm',
+              runImmediateCycle: true,
+              maxSymbolsPerCycle: 6,
+            })
+            .catch((err) => {
+              console.error('[PaperShadowMonitor] Auto-start warning:', err);
+            });
+        }
+      }, 5500);
+
+      setTimeout(() => {
         const watchdog = app.locals.systemWatchdog as
           | SystemWatchdogService
           | undefined;
         if (watchdog) {
           watchdog.start();
         }
-      }, 1000);
+      }, 7000);
     });
+    server.keepAliveTimeout = 65_000;
+    server.headersTimeout = 66_000;
+    server.requestTimeout = 120_000;
 
     let shuttingDown = false;
     const handleGracefulProcessShutdown = (signal: string, exitCode = 0) => {

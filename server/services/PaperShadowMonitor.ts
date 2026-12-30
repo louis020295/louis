@@ -973,14 +973,13 @@ export class PaperShadowMonitor {
         return this.getStatus();
       }
 
-      const currentQueueStats = this.radarDb.getSmcScanQueueStats(
+      const currentQueueStats = this.radarDb.getFastSmcQueueCounts(
         this.activeExchange
       );
       const hasActiveQueueInFlight =
-        currentQueueStats.totalJobs > 0 &&
-        (currentQueueStats.queuedCount > 0 ||
-          currentQueueStats.runningJobCount > 0 ||
-          currentQueueStats.rateLimitedCount > 0);
+        currentQueueStats.queuedCount > 0 ||
+        currentQueueStats.runningJobCount > 0 ||
+        currentQueueStats.rateLimitedCount > 0;
 
       const latestWindowKey = this.radarDb.getLatestActiveWindowKey(
         this.activeExchange
@@ -1004,8 +1003,10 @@ export class PaperShadowMonitor {
         currentBucketMs !== null &&
         latestBucketMs >= currentBucketMs;
 
-      if (!hasActiveQueueInFlight && !currentWindowAlreadyCompleted) {
-        // Enqueue universe into SmcBatchScanService, run priority cache prewarm, and ensure background batch worker is running
+      const shouldEnqueueAndPrewarm =
+        !hasActiveQueueInFlight && !currentWindowAlreadyCompleted;
+      if (shouldEnqueueAndPrewarm) {
+        // Enqueue universe into SmcBatchScanService and wake background worker immediately without blocking runSingleCycle
         this.smcBatchScanner.enqueueMarketUniverse({
           exchange: this.activeExchange,
           tickers: snapshot.tickers,
@@ -1013,10 +1014,6 @@ export class PaperShadowMonitor {
           watchlistSymbols: DEFAULT_PRIORITY_WATCHLIST,
           radarScanDurationMs,
           lastFullRadarScanAt,
-        });
-        await this.smcBatchScanner.prewarmFastLaneCache({
-          exchange: this.activeExchange,
-          mode: 'live',
         });
       }
       if (this.shouldAbortCycle()) {
@@ -1028,6 +1025,14 @@ export class PaperShadowMonitor {
         this.smcBatchScanner.resumeScan(this.activeExchange, 'live', true, {
           preserveForeground: true,
         });
+      }
+      if (shouldEnqueueAndPrewarm) {
+        void this.smcBatchScanner
+          .prewarmFastLaneCache({
+            exchange: this.activeExchange,
+            mode: 'live',
+          })
+          .catch(() => {});
       }
 
       this.scanRunId = this.radarDb.getSmcScanRunId(this.activeExchange);
