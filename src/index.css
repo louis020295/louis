@@ -140,12 +140,44 @@
 }
 
 /* Cyber Quant Matrix Signature Accents */
+.cyber-header-glass {
+  background: linear-gradient(180deg, rgba(6, 10, 22, 0.92), rgba(5, 8, 17, 0.84));
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.16);
+  box-shadow: 0 8px 32px -12px rgba(0, 0, 0, 0.8);
+}
+
 .cyber-glass {
   background: linear-gradient(145deg, rgba(15, 23, 42, 0.88), rgba(7, 11, 22, 0.94));
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(148, 163, 184, 0.15);
   box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.cyber-radar-card {
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.65), rgba(8, 12, 24, 0.82));
+  border: 1px solid rgba(148, 163, 184, 0.12);
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+
+.cyber-radar-card:hover {
+  border-color: rgba(56, 189, 248, 0.35);
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(10, 16, 32, 0.9));
+}
+
+.cyber-radar-card-active {
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.14), rgba(14, 165, 233, 0.11), rgba(10, 15, 30, 0.95));
+  border: 1px solid rgba(56, 189, 248, 0.62);
+  box-shadow: 0 0 22px -8px rgba(56, 189, 248, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.cyber-grid-surface {
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.04) 1px, transparent 1px);
+  background-size: 28px 28px;
 }
 
 .cyber-scanline {
