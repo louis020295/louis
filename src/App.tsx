@@ -34,6 +34,7 @@ import { OrderFlowPanel } from './components/OrderFlowPanel.tsx';
 import { OmsControlPanel } from './components/OmsControlPanel.tsx';
 import { CyberQuantMatrixHero } from './components/CyberQuantMatrixHero.tsx';
 import { CyberRadarSidebar } from './components/CyberRadarSidebar.tsx';
+import { ForwardPaperTrialPanel } from './components/ForwardPaperTrialPanel.tsx';
 import { PositionRiskPlannerCard } from './components/PositionRiskPlannerCard.tsx';
 import {
   AddPositionSentinelInput,
@@ -413,7 +414,7 @@ export default function App() {
   const [notificationOutbox, setNotificationOutbox] = useState<
     NotificationOutboxRecord[]
   >([]);
-  const [reportWindow, setReportWindow] = useState<'24h' | '7d' | '30d'>('24h');
+  const [reportWindow, setReportWindow] = useState<'24h' | '7d' | '30d'>('30d');
   const [paperMonitorLoading, setPaperMonitorLoading] =
     useState<boolean>(false);
   const [selectedTrackedSignal, setSelectedTrackedSignal] =
@@ -3279,6 +3280,7 @@ export default function App() {
               onClick={() => {
                 setActiveSection('paper_ledger');
                 fetchPaperLedger();
+                void fetchPaperMonitorAll('30d', selectedExchange);
               }}
               className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'paper_ledger'
@@ -3286,7 +3288,7 @@ export default function App() {
                   : 'hover:text-slate-100'
               }`}
             >
-              📒 模擬帳本 ({paperLedger.length})
+              📒 模擬帳本 · 30天紀錄 ({paperLedger.length})
             </button>
             <button
               type="button"
@@ -7369,9 +7371,24 @@ export default function App() {
           </section>
         )}
 
-        {/* SECTION 4: Paper Trading Ledger (SQLite Persisted, Strictly PAPER ONLY) */}
+        {/* SECTION 4: 30-Day Forward Paper Trial + Paper Trading Ledger (SQLite Persisted, Strictly PAPER ONLY) */}
         {activeSection === 'paper_ledger' && (
-          <section className="order-3 border border-slate-800 bg-slate-900/30 p-6 space-y-5">
+          <section className="order-3 space-y-5">
+            <ForwardPaperTrialPanel
+              status={paperMonitorStatus}
+              report={paperMonitorReport}
+              signals={paperTrackedSignals}
+              loading={paperMonitorLoading}
+              onStart={() => void controlPaperMonitor('start')}
+              onPause={() => void controlPaperMonitor('pause')}
+              onResume={() => void controlPaperMonitor('resume')}
+              onRefresh={() => {
+                void fetchPaperMonitorAll('30d', selectedExchange);
+                void fetchPaperLedger();
+              }}
+            />
+
+            <div className="cyber-glass rounded-2xl p-5 sm:p-6 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
               <div>
                 <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
@@ -8074,6 +8091,7 @@ export default function App() {
                 </>
               );
             })()}
+            </div>
           </section>
         )}
 
