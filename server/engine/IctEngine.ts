@@ -163,12 +163,16 @@ function detectIctBreakerBlocks(
     const earliestBreak = Math.max(sweepLow.index + 1, sh.index + swingBars);
     let brokenIdx = -1;
     for (let j = earliestBreak; j <= lastIdx; j++) {
-      if (bars[j].close > zoneHigh && bars[j].close > bars[j].open) {
+      const b = bars[j];
+      const body = b.close - b.open;
+      const range = Math.max(b.high - b.low, 1e-9);
+      const minBody = atr > 0 ? atr * 0.4 : b.close * 0.002;
+      if (b.close > zoneHigh && body >= minBody && body / range >= 0.45) {
         brokenIdx = j;
         break;
       }
     }
-    if (brokenIdx < 0 || lastIdx - brokenIdx > 28) continue;
+    if (brokenIdx < 0 || lastIdx - brokenIdx > 16) continue;
 
     let invalidated = false;
     let retested = false;
@@ -216,12 +220,16 @@ function detectIctBreakerBlocks(
     const earliestBreak = Math.max(sweepHigh.index + 1, sl.index + swingBars);
     let brokenIdx = -1;
     for (let j = earliestBreak; j <= lastIdx; j++) {
-      if (bars[j].close < zoneLow && bars[j].close < bars[j].open) {
+      const b = bars[j];
+      const body = b.open - b.close;
+      const range = Math.max(b.high - b.low, 1e-9);
+      const minBody = atr > 0 ? atr * 0.4 : b.close * 0.002;
+      if (b.close < zoneLow && body >= minBody && body / range >= 0.45) {
         brokenIdx = j;
         break;
       }
     }
-    if (brokenIdx < 0 || lastIdx - brokenIdx > 28) continue;
+    if (brokenIdx < 0 || lastIdx - brokenIdx > 16) continue;
 
     let invalidated = false;
     let retested = false;
@@ -722,13 +730,13 @@ export function analyzeIctConcepts(input: AnalyzeIctInput): IctAnalysis {
     rawScore = Math.max(bullScore, bearScore);
   }
 
-  // Killzone & Silver Bullet timing amplifier (only boosts when directional structure exists)
+  // Killzone & Silver Bullet timing amplifier (moderate bonus for 24/7 crypto so clock alone does not inflate weak setups)
   if (bias !== 'NEUTRAL') {
     if (kz.silverBullet !== 'NONE') {
-      rawScore += 16;
+      rawScore += 8;
       evidenceZh.unshift(`處於 ${kz.silverBulletLabelZh} 高機率時窗`);
     } else if (kz.inKillzone) {
-      rawScore += 10;
+      rawScore += 5;
       evidenceZh.unshift(`處於 ${kz.killzoneLabelZh}`);
     }
   }

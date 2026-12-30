@@ -853,4 +853,173 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
     assert.equal(h1[0].close, 104); // bar index 3 close
     assert.equal(h1[0].volume, 40);
   });
+
+  it('13. PlaybookDecisionEngine: enforces 4h HTF trend even when 1h/4h MTF dominantDirection is CONFLICT', () => {
+    const validPlan = makeMockPlan(1_735_000_900_000);
+    const conflictBear4hSmc = {
+      symbol: 'BTCUSDT',
+      primaryTimeframe: '1h',
+      actionState: 'LONG CANDIDATE',
+      intendedDirection: 'LONG',
+      atr14: 1.5,
+      orderBlock: { detected: true },
+      fvg: { detected: true },
+      signalDecision: { confidence: 82, tier: 'HIGH', reasons: [] },
+      tradePlan: validPlan,
+      tradePlans: { long: validPlan, short: null },
+      mtfAlignment: {
+        aligned: false,
+        dominantDirection: 'CONFLICT',
+        byTimeframe: { '15m': 'MISSING', '1h': 'BULL', '4h': 'BEAR', '1d': 'MISSING' },
+        description: '1h BULL vs 4h BEAR conflict',
+      },
+    } as unknown as SmcAnalysisResult;
+
+    const alignedBullOf = {
+      symbol: 'BTCUSDT',
+      timeframe: '1h',
+      available: true,
+      takerDataAvailable: true,
+      bias: 'BULLISH',
+      score: 72,
+      setupType: 'INITIATIVE_IMBALANCE',
+      keySignalZh: '買盤主動推升',
+      bars: [],
+      imbalanceEvents: [],
+      absorptionEvents: [],
+      cvdDivergence: null,
+      volumeProfile: null,
+      book: { available: false, bookBias: 'NEUTRAL', nearestBidWall: null, nearestAskWall: null },
+    } as unknown as OrderFlowAnalysis;
+
+    const decision = evaluatePlaybookDecision({
+      symbol: 'BTCUSDT',
+      lastPrice: 100.2,
+      smcAnalysis: conflictBear4hSmc,
+      orderFlow: alignedBullOf,
+    });
+    assert.equal(decision.side, 'LONG');
+    assert.equal(
+      decision.trafficLight,
+      'YELLOW',
+      'Counter-4h LONG must stay YELLOW even when dominantDirection is CONFLICT and Order Flow is BULLISH'
+    );
+    assert.ok(decision.conflictWarningZh?.includes('4h'));
+  });
+
+  it('14. PlaybookDecisionEngine: standalone ICT stays YELLOW while IFVG + ICT confluence prioritizes IFVG and earns GREEN', () => {
+    const bullSmc = {
+      symbol: 'ETHUSDT',
+      primaryTimeframe: '1h',
+      actionState: 'WATCH',
+      intendedDirection: 'LONG',
+      atr14: 1.5,
+      mtfAlignment: {
+        aligned: true,
+        dominantDirection: 'BULL',
+        byTimeframe: { '15m': 'MISSING', '1h': 'BULL', '4h': 'BULL', '1d': 'MISSING' },
+        description: '1h + 4h BULL',
+      },
+    } as unknown as SmcAnalysisResult;
+
+    const bullOf = {
+      symbol: 'ETHUSDT',
+      timeframe: '1h',
+      available: true,
+      takerDataAvailable: true,
+      bias: 'BULLISH',
+      score: 30, // aligned bias, below standalone OF playbook threshold
+      setupType: 'NONE',
+      keySignalZh: '偏多訂單流',
+      bars: [],
+      imbalanceEvents: [],
+      absorptionEvents: [],
+      cvdDivergence: null,
+      volumeProfile: null,
+      book: { available: false, bookBias: 'NEUTRAL', nearestBidWall: null, nearestAskWall: null },
+    } as unknown as OrderFlowAnalysis;
+
+    const bullIct = {
+      symbol: 'ETHUSDT',
+      timeframe: '1h',
+      available: true,
+      bias: 'BULLISH',
+      score: 76,
+      setupType: 'PO3_JUDAS_REVERSAL',
+      killzone: 'LONDON_KILLZONE',
+      killzoneLabelZh: '倫敦盤',
+      inKillzone: true,
+      silverBullet: 'NONE',
+      silverBulletLabelZh: '非時窗',
+      amdPhase: 'MANIPULATION_SWEEP_LOW',
+      amdLabelZh: '掃低收回',
+      midnightOpen: 101,
+      priceVsMidnightOpen: 'DISCOUNT_BELOW_MO',
+      asianRange: null,
+      pdh: 108,
+      pdl: 98,
+      judasSwing: {
+        detected: true,
+        direction: 'BULL_REVERSAL',
+        sweptLevelType: 'ASIAN_LOW',
+        sweptLevelPrice: 99.5,
+        sweepExtremePrice: 98.8,
+        sweepBarTime: 1_735_000_000_000,
+        reclaimed: true,
+        ageBars: 2,
+        summaryZh: '掃低收回',
+      },
+      breakerBlocks: [],
+      primaryBreaker: null,
+      liquidityDraws: [],
+      primaryDraw: null,
+      oteAligned: false,
+      ifvgOrFvgAligned: false,
+      headlineZh: 'ICT 多頭誘導',
+      evidenceZh: [],
+      evaluatedAt: new Date().toISOString(),
+    } as unknown as import('../src/types/market.ts').IctAnalysis;
+
+    const standaloneIctDecision = evaluatePlaybookDecision({
+      symbol: 'ETHUSDT',
+      lastPrice: 100.5,
+      smcAnalysis: bullSmc,
+      ictAnalysis: bullIct,
+      orderFlow: bullOf,
+    });
+    assert.equal(standaloneIctDecision.primaryPlaybook, 'ICT_PO3_KILLZONE');
+    assert.equal(standaloneIctDecision.trafficLight, 'YELLOW', 'Standalone ICT without IFVG/SMC/OF trigger must stay YELLOW');
+
+    const withIfvgDecision = evaluatePlaybookDecision({
+      symbol: 'ETHUSDT',
+      lastPrice: 100.5,
+      smcAnalysis: bullSmc,
+      ictAnalysis: bullIct,
+      orderFlow: bullOf,
+      ifvgAnalysis: {
+        detected: true,
+        bullishCount: 1,
+        bearishCount: 0,
+        activeZones: [],
+        primaryZone: {
+          direction: 'BULL_IFVG',
+          originalFvgDirection: 'BEAR_FVG',
+          low: 99.6,
+          high: 100.8,
+          midpoint: 100.2,
+          gapAtrRatio: 0.8,
+          originTime: 1_734_990_000_000,
+          invertedTime: 1_735_000_000_000,
+          invertedBarIndex: 10,
+          ageBars: 2,
+          retested: true,
+          invalidated: false,
+          distancePct: 0.3,
+        },
+        summaryZh: '多頭 IFVG 回測有效',
+      },
+    });
+    assert.equal(withIfvgDecision.primaryPlaybook, 'SMC_IFVG', 'IFVG should lead execution over ICT when both are active');
+    assert.equal(withIfvgDecision.trafficLight, 'GREEN', 'Aligned 4h + IFVG + ICT + Order Flow should earn GREEN');
+  });
 });

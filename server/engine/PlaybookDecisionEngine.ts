@@ -174,24 +174,27 @@ export function evaluatePlaybookDecision(
   if (primaryIfvg && ifvgSide !== 'NEUTRAL') {
     const entry = primaryIfvg.midpoint;
     const stopBuffer = Math.max(atr * 0.45, entry * 0.0025);
-    const minStopDist = Math.max(atr * 1.2, entry * 0.008);
+    const minStopDist = Math.max(atr * 1.25, entry * 0.01);
+    const maxStopDist = Math.max(atr * 2.5, entry * 0.024);
     const rawStop =
       ifvgSide === 'LONG' ? primaryIfvg.low - stopBuffer : primaryIfvg.high + stopBuffer;
-    ifvgStop = roundPrice(
+    const boundedStop =
       ifvgSide === 'LONG'
-        ? Math.min(rawStop, entry - minStopDist)
-        : Math.max(rawStop, entry + minStopDist)
-    );
+        ? Math.max(entry - maxStopDist, Math.min(rawStop, entry - minStopDist))
+        : Math.min(entry + maxStopDist, Math.max(rawStop, entry + minStopDist));
+    ifvgStop = roundPrice(boundedStop);
     const risk = Math.max(Math.abs(entry - ifvgStop), 1e-9);
-    // Prefer SMC plan target in the same direction if better; otherwise 2.2R structural projection
+    // Prefer SMC plan target in the same direction if realistic (1.65R..3.0R); otherwise 2.05R structural projection
     const sameSidePlan = selectBestTradePlan(smcAnalysis, ifvgSide);
     const planTp = sameSidePlan?.targets.find((t) => !t.displayOnly)?.price ?? null;
+    const planTpR = planTp ? Math.abs(planTp - entry) / risk : 0;
     const candidateTp =
       planTp &&
-      ((ifvgSide === 'LONG' && planTp > entry + risk * 1.65) ||
-        (ifvgSide === 'SHORT' && planTp < entry - risk * 1.65))
+      planTpR >= 1.65 &&
+      planTpR <= 3.0 &&
+      ((ifvgSide === 'LONG' && planTp > entry) || (ifvgSide === 'SHORT' && planTp < entry))
         ? planTp
-        : roundPrice(ifvgSide === 'LONG' ? entry + risk * 2.2 : entry - risk * 2.2);
+        : roundPrice(ifvgSide === 'LONG' ? entry + risk * 2.05 : entry - risk * 2.05);
     ifvgTarget = candidateTp;
     const grossR = Math.abs(candidateTp - entry) / risk;
     ifvgNetRR = Number(Math.max(0, grossR - 0.1).toFixed(2));
@@ -239,6 +242,7 @@ export function evaluatePlaybookDecision(
   let ictStop: number | null = null;
   let ictTarget: number | null = null;
   let ictNetRR: number | null = null;
+  let ictHasStructuralZone = false;
   if (ictActive && ictAnalysis && ictSide !== 'NEUTRAL' && lastPrice > 0) {
     const breaker =
       ictAnalysis.primaryBreaker &&
@@ -253,21 +257,28 @@ export function evaluatePlaybookDecision(
         ? smcAnalysis.premiumDiscount.oteSweetSpot
         : null;
     if (breaker) {
+      ictHasStructuralZone = true;
       ictEntry = breaker.midpoint;
       ictZoneLow = breaker.low;
       ictZoneHigh = breaker.high;
     } else if (primaryIfvg && ifvgSide === ictSide) {
+      ictHasStructuralZone = true;
       ictEntry = primaryIfvg.midpoint;
       ictZoneLow = primaryIfvg.low;
       ictZoneHigh = primaryIfvg.high;
     } else if (oteSweet && oteSweet > 0) {
+      ictHasStructuralZone = true;
       ictEntry = roundPrice(oteSweet);
       ictZoneLow = roundPrice(oteSweet - atr * 0.25);
       ictZoneHigh = roundPrice(oteSweet + atr * 0.25);
     } else {
-      ictEntry = roundPrice(lastPrice);
-      ictZoneLow = roundPrice(lastPrice - atr * 0.25);
-      ictZoneHigh = roundPrice(lastPrice + atr * 0.25);
+      // Never chase at raw lastPrice when no PD array (Breaker/IFVG/OTE) is present:
+      // place a disciplined 0.45 ATR pullback limit instead.
+      const pullbackEntry =
+        ictSide === 'LONG' ? lastPrice - atr * 0.45 : lastPrice + atr * 0.45;
+      ictEntry = roundPrice(pullbackEntry);
+      ictZoneLow = roundPrice(pullbackEntry - atr * 0.2);
+      ictZoneHigh = roundPrice(pullbackEntry + atr * 0.2);
     }
 
     const sweepExtreme = ictAnalysis.judasSwing.detected ? ictAnalysis.judasSwing.sweepExtremePrice : null;
@@ -278,10 +289,10 @@ export function evaluatePlaybookDecision(
           ? sweepExtreme - stopBuffer
           : breaker
             ? breaker.low - stopBuffer
-            : ictEntry - Math.max(atr * 1.25, ictEntry * 0.0085);
-      // Enforce fee-resilient stop bounds (min 0.85% / 1.2 ATR, max 3.5%)
-      const minStop = ictEntry - Math.max(atr * 1.2, ictEntry * 0.0085);
-      const maxStop = ictEntry - Math.max(atr * 2.8, ictEntry * 0.035);
+            : ictEntry - Math.max(atr * 1.3, ictEntry * 0.01);
+      // Enforce fee-resilient stop bounds (min 1.0% / 1.25 ATR, max 2.4% / 2.5 ATR)
+      const minStop = ictEntry - Math.max(atr * 1.25, ictEntry * 0.01);
+      const maxStop = ictEntry - Math.max(atr * 2.5, ictEntry * 0.024);
       ictStop = roundPrice(Math.max(maxStop, Math.min(minStop, structuralStop)));
     } else {
       const structuralStop =
@@ -289,19 +300,23 @@ export function evaluatePlaybookDecision(
           ? sweepExtreme + stopBuffer
           : breaker
             ? breaker.high + stopBuffer
-            : ictEntry + Math.max(atr * 1.25, ictEntry * 0.0085);
-      const minStop = ictEntry + Math.max(atr * 1.2, ictEntry * 0.0085);
-      const maxStop = ictEntry + Math.max(atr * 2.8, ictEntry * 0.035);
+            : ictEntry + Math.max(atr * 1.3, ictEntry * 0.01);
+      const minStop = ictEntry + Math.max(atr * 1.25, ictEntry * 0.01);
+      const maxStop = ictEntry + Math.max(atr * 2.5, ictEntry * 0.024);
       ictStop = roundPrice(Math.min(maxStop, Math.max(minStop, structuralStop)));
     }
 
     const risk = Math.max(Math.abs(ictEntry - ictStop), 1e-9);
+    const drawR =
+      ictAnalysis.primaryDraw ? Math.abs(ictAnalysis.primaryDraw.price - ictEntry) / risk : 0;
     const drawTarget =
       ictAnalysis.primaryDraw &&
-      ((ictSide === 'LONG' && ictAnalysis.primaryDraw.side === 'BUY_SIDE' && ictAnalysis.primaryDraw.price > ictEntry + risk * 1.65) ||
-        (ictSide === 'SHORT' && ictAnalysis.primaryDraw.side === 'SELL_SIDE' && ictAnalysis.primaryDraw.price < ictEntry - risk * 1.65))
+      drawR >= 1.65 &&
+      drawR <= 3.0 &&
+      ((ictSide === 'LONG' && ictAnalysis.primaryDraw.side === 'BUY_SIDE' && ictAnalysis.primaryDraw.price > ictEntry) ||
+        (ictSide === 'SHORT' && ictAnalysis.primaryDraw.side === 'SELL_SIDE' && ictAnalysis.primaryDraw.price < ictEntry))
         ? ictAnalysis.primaryDraw.price
-        : roundPrice(ictSide === 'LONG' ? ictEntry + risk * 2.25 : ictEntry - risk * 2.25);
+        : roundPrice(ictSide === 'LONG' ? ictEntry + risk * 2.05 : ictEntry - risk * 2.05);
     ictTarget = roundPrice(drawTarget);
     const grossR = Math.abs(ictTarget - ictEntry) / risk;
     ictNetRR = Number(Math.max(0, grossR - 0.08).toFixed(2));
@@ -311,7 +326,13 @@ export function evaluatePlaybookDecision(
     labelZh: 'ICT 機構模型 (PO3 / Killzone / Breaker)',
     active: ictActive,
     side: ictSide,
-    strength: ictActive && ictAnalysis ? ictAnalysis.score : ictAnalysis?.score ?? 0,
+    // Without a structural PD array (Breaker / IFVG / OTE), cap strength so ICT acts as confluence rather than overriding IFVG/OrderFlow
+    strength:
+      ictActive && ictAnalysis
+        ? ictHasStructuralZone
+          ? ictAnalysis.score
+          : Math.min(64, ictAnalysis.score)
+        : ictAnalysis?.score ?? 0,
     triggerPrice: ictEntry,
     stopPrice: ictStop,
     targetPrice: ictTarget,
@@ -351,15 +372,19 @@ export function evaluatePlaybookDecision(
           ? poc
           : lastPrice
     );
-    const stopDist = Math.max(atr * 1.15, ofEntry * 0.006);
+    const stopDist = Math.min(
+      Math.max(atr * 2.5, ofEntry * 0.024),
+      Math.max(atr * 1.25, ofEntry * 0.01)
+    );
     ofStop = roundPrice(ofSide === 'LONG' ? ofEntry - stopDist : ofEntry + stopDist);
     const oppTarget =
       ofSide === 'LONG'
         ? orderFlow.book.nearestAskWall?.price ?? orderFlow.volumeProfile?.vah ?? null
         : orderFlow.book.nearestBidWall?.price ?? orderFlow.volumeProfile?.val ?? null;
     const minTargetDist = stopDist * 2.0;
+    const oppDist = oppTarget ? Math.abs(oppTarget - ofEntry) : 0;
     const rawTarget =
-      oppTarget && Math.abs(oppTarget - ofEntry) >= stopDist * 1.65
+      oppTarget && oppDist >= stopDist * 1.65 && oppDist <= stopDist * 3.0
         ? oppTarget
         : ofSide === 'LONG'
           ? ofEntry + minTargetDist
@@ -412,10 +437,20 @@ export function evaluatePlaybookDecision(
       : '尚未偵測到放量位移或 OI 異常起爆訊號',
   });
 
-  // Pick the highest-conviction active playbook
+  // Pick the highest-conviction active playbook.
+  // Concrete execution-zone playbooks (SMC_OB_FVG, SMC_IFVG, ORDER_FLOW_SETUP) take execution
+  // precedence over ICT when both are active, allowing ICT to act as a confluence amplifier
+  // rather than overriding a cleaner IFVG/OrderFlow limit entry.
+  const executionPriority = (p: PlaybookEvaluationItem): number => {
+    const base = p.strength;
+    if (p.id === 'SMC_OB_FVG') return base + 12;
+    if (p.id === 'SMC_IFVG') return base + 10;
+    if (p.id === 'ORDER_FLOW_SETUP') return base + 8;
+    return base;
+  };
   const activePlaybooks = playbooks
     .filter((p) => p.active && p.side !== 'NEUTRAL')
-    .sort((a, b) => b.strength - a.strength);
+    .sort((a, b) => executionPriority(b) - executionPriority(a));
   const primary = activePlaybooks[0] ?? null;
   const resolvedSide: 'LONG' | 'SHORT' | 'NEUTRAL' = primary?.side ?? 'NEUTRAL';
   const confluence = computeConfluence(resolvedSide, smcDir, orderFlow);
@@ -537,34 +572,45 @@ export function evaluatePlaybookDecision(
     timingAdviceZh = 'SMC 與 Order Flow 暫時分歧，現在不是直接市價進場的好時機，等待吸收確認或更深回踩。';
     orderTypeReasonZh = '改掛保守限價單並減半倉位，或等訂單流轉向同向再執行。';
   } else {
-    // Higher-timeframe (1h/4h) trend discipline: counter-HTF-trend trades require
-    // BOTH confirmed liquidity sweep / ICT Judas Swing AND aligned Order Flow to earn GREEN.
+    // Higher-timeframe (4h) trend discipline: read 4h bias directly first so 1h/4h conflict
+    // does NOT collapse htfDir to NEUTRAL and silently allow counter-4h GREEN trades.
+    const htf4hBias = smcAnalysis?.mtfAlignment?.byTimeframe?.['4h'];
     const htfDir: 'LONG' | 'SHORT' | 'NEUTRAL' =
-      smcAnalysis?.mtfAlignment?.dominantDirection === 'BULL'
+      htf4hBias === 'BULL'
         ? 'LONG'
-        : smcAnalysis?.mtfAlignment?.dominantDirection === 'BEAR'
+        : htf4hBias === 'BEAR'
           ? 'SHORT'
-          : 'NEUTRAL';
+          : smcAnalysis?.mtfAlignment?.dominantDirection === 'BULL'
+            ? 'LONG'
+            : smcAnalysis?.mtfAlignment?.dominantDirection === 'BEAR'
+              ? 'SHORT'
+              : 'NEUTRAL';
     const isCounterHtf = htfDir !== 'NEUTRAL' && resolvedSide !== htfDir;
-    const hasReversalConfirmation = Boolean(
-      (ictAnalysis?.judasSwing.detected || smcAnalysis?.liquiditySweep?.detected) &&
-        confluence.status === 'ALIGNED'
-    );
     const isAligned = confluence.status === 'ALIGNED';
     const multiPlaybookAligned =
       activePlaybooks.filter((p) => p.side === resolvedSide).length >= 2;
+    const standaloneIctWatch =
+      primary.id === 'ICT_PO3_KILLZONE' && !multiPlaybookAligned;
     const isAPlus =
       !isCounterHtf &&
+      !standaloneIctWatch &&
       (isAligned || (multiPlaybookAligned && primary.strength >= 70));
 
-    if (isCounterHtf && !hasReversalConfirmation) {
+    if (isCounterHtf) {
       trafficLight = 'YELLOW';
       grade = 'B';
       timingStatus = 'WAIT_CONFIRMATION';
       orderType = 'LIMIT';
-      conflictWarningZh = `逆高週期趨勢警告：大週期主結構偏${htfDir === 'LONG' ? '多' : '空'}，此筆屬逆勢反彈／回調，禁止重倉追價。`;
-      timingAdviceZh = `逆高週期趨勢訊號僅列為黃燈觀察：若要參與，僅能於 ${executionPlan.entryPrice} 輕倉掛限價單並嚴守止損 ${executionPlan.stopLoss}。`;
+      conflictWarningZh = `逆高週期趨勢警告：4h 大週期主結構偏${htfDir === 'LONG' ? '多' : '空'}，此筆屬逆勢反彈／回調，僅列黃燈輕倉觀察。`;
+      timingAdviceZh = `逆 4h 主趨勢訊號僅列為黃燈觀察：若要參與，僅能於 ${executionPlan.entryPrice} 輕倉掛限價單並嚴守止損 ${executionPlan.stopLoss}。`;
       orderTypeReasonZh = '逆勢操作僅允許保守限價單（減半倉位），切勿市價追單。';
+    } else if (standaloneIctWatch) {
+      trafficLight = 'YELLOW';
+      grade = isAligned && ictHasStructuralZone ? 'A' : 'B';
+      timingStatus = 'PLACE_LIMIT_WAIT';
+      orderType = 'LIMIT';
+      timingAdviceZh = `ICT 時段／流動性模型已就位，但尚缺 IFVG 位移或 Order Flow 主動結構共振：列為黃燈觀察，可於 ${executionPlan.entryPrice} 掛保守限價單等待。`;
+      orderTypeReasonZh = `單獨 ICT 訊號作為大局觀察與流動性目標參考，建議等 IFVG／訂單流同向觸發升為綠燈，或掛輕倉限價單（LIMIT @ ${executionPlan.entryPrice}）。`;
     } else {
       grade = isAPlus ? 'A+' : isAligned ? 'A' : 'B';
 

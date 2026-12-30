@@ -194,7 +194,7 @@ function buildUnifiedPlanFromDecision(params: {
   if (ep.side === 'SHORT' && (ep.stopLoss <= entryPrice || ep.tp1 >= entryPrice)) return null;
 
   const preset = TRADE_PLAN_PRESETS.standard;
-  const beTriggerR = preset.breakevenTriggerR;
+  const beTriggerR = Math.max(1.35, preset.breakevenTriggerR);
   const bePrice =
     ep.side === 'LONG'
       ? entryPrice * (1 + (costConfig.makerFeeBps * 2 + 1) / 10_000)
@@ -356,6 +356,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
   warmupBars?: number;
   stepStride?: number;
   windowBars?: number;
+  minTrafficLight?: 'GREEN' | 'YELLOW';
 }): PlaybookBacktestSummary {
   const {
     seriesBySymbol,
@@ -366,6 +367,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
     warmupBars = 140,
     stepStride = 1,
     windowBars = 140,
+    minTrafficLight = 'YELLOW',
   } = params;
   const costConfig = normalizeTradingCostConfig(params.costConfig ?? DEFAULT_TRADING_COST_CONFIG);
   const symbols = Object.keys(seriesBySymbol);
@@ -448,6 +450,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
 
       if (
         decision.trafficLight === 'RED' ||
+        (minTrafficLight === 'GREEN' && decision.trafficLight !== 'GREEN') ||
         decision.side === 'NEUTRAL' ||
         !decision.primaryPlaybook ||
         !decision.executionPlan
