@@ -23,6 +23,11 @@ import {
   DEFAULT_TRADING_COST_CONFIG,
   normalizeTradingCostConfig,
 } from './TradingCostModel.ts';
+import {
+  PortfolioRiskGuard,
+  type PortfolioRiskConfig,
+  type PortfolioRiskGuardStats,
+} from './PortfolioRiskGuard.ts';
 
 export interface PlaybookSimulatedTrade {
   symbol: string;
@@ -169,8 +174,20 @@ function buildUnifiedPlanFromDecision(params: {
   costConfig: TradingCostConfig;
   fundingRate: number;
   fundingIntervalHours: number;
+  usePartialTp?: boolean;
 }): TradePlan | null {
-  const { symbol, timeframe, bar, atr14, decision, smcTradePlan, costConfig, fundingRate, fundingIntervalHours } = params;
+  const {
+    symbol,
+    timeframe,
+    bar,
+    atr14,
+    decision,
+    smcTradePlan,
+    costConfig,
+    fundingRate,
+    fundingIntervalHours,
+    usePartialTp = false,
+  } = params;
   if (decision.primaryPlaybook === 'SMC_OB_FVG' && smcTradePlan && smcTradePlan.status === 'VALID') {
     return {
       ...smcTradePlan,
@@ -200,6 +217,52 @@ function buildUnifiedPlanFromDecision(params: {
       ? entryPrice * (1 + (costConfig.makerFeeBps * 2 + 1) / 10_000)
       : entryPrice * (1 - (costConfig.makerFeeBps * 2 + 1) / 10_000);
 
+  const partialTp1Price =
+    ep.side === 'LONG' ? entryPrice + adjRisk * 1.25 : entryPrice - adjRisk * 1.25;
+  const runnerTp2Price =
+    ep.tp2 && ((ep.side === 'LONG' && ep.tp2 > partialTp1Price) || (ep.side === 'SHORT' && ep.tp2 < partialTp1Price))
+      ? ep.tp2
+      : ep.side === 'LONG'
+        ? entryPrice + adjRisk * 2.6
+        : entryPrice - adjRisk * 2.6;
+  const grossRunnerR = Math.abs(runnerTp2Price - entryPrice) / adjRisk;
+
+  const targets: TradePlan['targets'] = usePartialTp
+    ? [
+        {
+          label: 'TP1',
+          price: partialTp1Price,
+          source: 'SWING',
+          sourceRef: `${decision.primaryPlaybook ?? 'PLAYBOOK'}_PARTIAL_1`,
+          rr: 1.25,
+          netRr: Number(Math.max(0, 1.25 - 0.08).toFixed(2)),
+          closePct: 50,
+          displayOnly: false,
+        },
+        {
+          label: 'TP2',
+          price: runnerTp2Price,
+          source: 'SWING',
+          sourceRef: `${decision.primaryPlaybook ?? 'PLAYBOOK'}_RUNNER_2`,
+          rr: Number(grossRunnerR.toFixed(2)),
+          netRr: Number(Math.max(0, grossRunnerR - 0.08).toFixed(2)),
+          closePct: 50,
+          displayOnly: false,
+        },
+      ]
+    : [
+        {
+          label: 'TP1',
+          price: ep.tp1,
+          source: 'SWING',
+          sourceRef: decision.primaryPlaybook ?? 'PLAYBOOK',
+          rr: Number(grossTp1.toFixed(2)),
+          netRr: ep.netRR,
+          closePct: 100,
+          displayOnly: false,
+        },
+      ];
+
   return {
     planVersion: 'tp-v1',
     status: 'VALID',
@@ -227,21 +290,10 @@ function buildUnifiedPlanFromDecision(params: {
       riskAtr: atr14 > 0 ? Number((adjRisk / atr14).toFixed(2)) : 1,
       widenedToMinRisk: false,
     },
-    targets: [
-      {
-        label: 'TP1',
-        price: ep.tp1,
-        source: 'SWING',
-        sourceRef: decision.primaryPlaybook ?? 'PLAYBOOK',
-        rr: Number(grossTp1.toFixed(2)),
-        netRr: ep.netRR,
-        closePct: 100,
-        displayOnly: false,
-      },
-    ],
+    targets,
     rr: {
       tp1: Number(grossTp1.toFixed(2)),
-      weighted: Number(grossTp1.toFixed(2)),
+      weighted: usePartialTp ? Number(((1.25 + grossRunnerR) / 2).toFixed(2)) : Number(grossTp1.toFixed(2)),
       netTp1: ep.netRR,
     },
     breakeven: {
@@ -341,6 +393,28 @@ export function summarizePlaybookBucket(
   };
 }
 
+function computeEma(values: number[], period: number): number | null {
+  if (values.length < period) return null;
+  const k = 2 / (period + 1);
+  let ema = values.slice(0, period).reduce((a, b) => a + b, 0) / period;
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+function resolveZeroLookaheadBtc4hBias(btc4hClosedSlice: Kline[]): 'BULL' | 'BEAR' | 'NEUTRAL' {
+  if (btc4hClosedSlice.length < 52) return 'NEUTRAL';
+  const closes = btc4hClosedSlice.map((b) => b.close);
+  const ema20 = computeEma(closes, 20);
+  const ema50 = computeEma(closes, 50);
+  const last = closes[closes.length - 1];
+  if (ema20 == null || ema50 == null) return 'NEUTRAL';
+  if (ema20 > ema50 && last > ema20) return 'BULL';
+  if (ema20 < ema50 && last < ema20) return 'BEAR';
+  return 'NEUTRAL';
+}
+
 /**
  * Runs a strictly zero-lookahead, bar-by-bar multi-playbook backtest across one or more
  * symbols using the exact production SmcRuleEngine, IfvgDetector, IctEngine, OrderFlowEngine,
@@ -357,6 +431,9 @@ export function runMultiPlaybookHistoricalBacktest(params: {
   stepStride?: number;
   windowBars?: number;
   minTrafficLight?: 'GREEN' | 'YELLOW';
+  usePartialTp?: boolean;
+  useBtcRegimeFilter?: boolean;
+  btcSeries?: Kline[];
 }): PlaybookBacktestSummary {
   const {
     seriesBySymbol,
@@ -368,11 +445,24 @@ export function runMultiPlaybookHistoricalBacktest(params: {
     stepStride = 1,
     windowBars = 140,
     minTrafficLight = 'YELLOW',
+    usePartialTp = false,
+    useBtcRegimeFilter = false,
   } = params;
   const costConfig = normalizeTradingCostConfig(params.costConfig ?? DEFAULT_TRADING_COST_CONFIG);
   const symbols = Object.keys(seriesBySymbol);
   const allSignals: PlaybookSimulatedTrade[] = [];
   let totalBarsEvaluated = 0;
+
+  // Pre-build closed BTC 4h candles for zero-lookahead macro regime context on altcoins
+  const rawBtcSeries = (params.btcSeries ?? seriesBySymbol['BTCUSDT'] ?? [])
+    .filter((k) => k && k.isClosed !== false)
+    .sort((a, b) => a.openTime - b.openTime);
+  const btcAll4h =
+    useBtcRegimeFilter && rawBtcSeries.length > 0
+      ? timeframe === '4h'
+        ? rawBtcSeries
+        : aggregateClosedHtfKlines(rawBtcSeries, 14_400_000, rawBtcSeries[rawBtcSeries.length - 1].closeTime)
+      : [];
 
   for (const symbol of symbols) {
     const klines = (seriesBySymbol[symbol] ?? [])
@@ -390,6 +480,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
     let busyUntilBarIdx = -1;
     let h1Ptr = 0;
     let h4Ptr = 0;
+    let btc4hPtr = 0;
 
     for (let i = warmupBars; i < klines.length - 2; i += stepStride) {
       totalBarsEvaluated++;
@@ -401,8 +492,13 @@ export function runMultiPlaybookHistoricalBacktest(params: {
 
       while (h1Ptr < all1h.length && all1h[h1Ptr].closeTime <= curBar.closeTime) h1Ptr++;
       while (h4Ptr < all4h.length && all4h[h4Ptr].closeTime <= curBar.closeTime) h4Ptr++;
+      while (btc4hPtr < btcAll4h.length && btcAll4h[btc4hPtr].closeTime <= curBar.closeTime) btc4hPtr++;
       const h1Slice = all1h.slice(Math.max(0, h1Ptr - 120), h1Ptr);
       const h4Slice = all4h.slice(Math.max(0, h4Ptr - 120), h4Ptr);
+      const btcHtfBias =
+        useBtcRegimeFilter && btc4hPtr >= 52
+          ? resolveZeroLookaheadBtc4hBias(btcAll4h.slice(Math.max(0, btc4hPtr - 80), btc4hPtr))
+          : null;
 
       const provenance = {
         source: 'Binance USD-M Historical Archive (data.binance.vision)',
@@ -446,6 +542,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
         orderFlow,
         isLowLiquidity: false,
         stale: false,
+        btcHtfBias,
       });
 
       if (
@@ -468,6 +565,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
         costConfig,
         fundingRate: fundingRatePer8h,
         fundingIntervalHours,
+        usePartialTp,
       });
       if (!plan) continue;
 
@@ -580,5 +678,81 @@ export function runMultiPlaybookHistoricalBacktest(params: {
     bySymbol,
     overallFilled: summarizePlaybookBucket('全劇本合計', allSignals),
     equityCurveNetR,
+  };
+}
+
+/**
+ * Replays filled candidate trades across all symbols in strict chronological order
+ * through the shared PortfolioRiskGuard (MaxConcurrent, MaxSameSide, DailyLossLimit,
+ * StoplossGuard, LowProfitPairs, PairLossCooldown), ensuring zero lookahead on
+ * closed-trade realization timing.
+ */
+export function applyPortfolioRiskGuard(
+  signals: PlaybookSimulatedTrade[],
+  riskConfig?: Partial<PortfolioRiskConfig>,
+  label = '組合風控保護後'
+): {
+  acceptedTrades: PlaybookSimulatedTrade[];
+  blockedTrades: Array<{ trade: PlaybookSimulatedTrade; reason: string }>;
+  guardStats: PortfolioRiskGuardStats;
+  summary: PlaybookBucketStats;
+} {
+  const guard = new PortfolioRiskGuard(riskConfig);
+  const filled = signals
+    .filter((s) => s.filled)
+    .slice()
+    .sort((a, b) => a.signalTimeMs - b.signalTimeMs);
+
+  const pendingCloseQueue: PlaybookSimulatedTrade[] = [];
+  const acceptedTrades: PlaybookSimulatedTrade[] = [];
+  const blockedTrades: Array<{ trade: PlaybookSimulatedTrade; reason: string }> = [];
+
+  const flushClosuresUpTo = (nowMs: number) => {
+    pendingCloseQueue.sort((a, b) => (a.exitTimeMs ?? a.signalTimeMs) - (b.exitTimeMs ?? b.signalTimeMs));
+    while (pendingCloseQueue.length > 0) {
+      const next = pendingCloseQueue[0];
+      const closeMs = next.exitTimeMs ?? next.signalTimeMs;
+      if (closeMs > nowMs) break;
+      pendingCloseQueue.shift();
+      guard.recordClosedTrade({
+        symbol: next.symbol,
+        side: next.side,
+        exitTimeMs: closeMs,
+        netR: next.netR,
+        isLoss: next.outcomeStatus === 'CLOSED_LOSS' || next.netR < -0.05,
+      });
+    }
+  };
+
+  for (let idx = 0; idx < filled.length; idx++) {
+    const trade = filled[idx];
+    const openMs = trade.signalTimeMs;
+    const closeMs = trade.exitTimeMs ?? openMs + 3_600_000;
+    // Strictly realize only trades that have ALREADY closed before this signal arrives
+    flushClosuresUpTo(openMs);
+
+    const check = guard.canOpenPosition(trade.symbol, trade.side, openMs);
+    if (!check.allowed) {
+      blockedTrades.push({ trade, reason: check.reason ?? 'BLOCKED' });
+      continue;
+    }
+
+    guard.registerOpenPosition({
+      id: `${trade.symbol}-${openMs}-${idx}`,
+      symbol: trade.symbol,
+      side: trade.side,
+      entryTimeMs: openMs,
+      exitTimeMs: closeMs,
+    });
+    pendingCloseQueue.push(trade);
+    acceptedTrades.push(trade);
+  }
+  flushClosuresUpTo(Number.MAX_SAFE_INTEGER);
+
+  return {
+    acceptedTrades,
+    blockedTrades,
+    guardStats: guard.getStats(),
+    summary: summarizePlaybookBucket(label, acceptedTrades),
   };
 }

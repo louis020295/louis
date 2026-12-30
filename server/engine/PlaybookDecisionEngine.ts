@@ -35,6 +35,8 @@ export interface EvaluatePlaybookDecisionInput {
   isLowLiquidity?: boolean;
   stale?: boolean;
   minNetRR?: number;
+  /** Optional BTC 4h macro trend bias so altcoin signals fighting BTC 4h stay YELLOW instead of GREEN. */
+  btcHtfBias?: 'BULL' | 'BEAR' | 'NEUTRAL' | null;
 }
 
 function resolveSmcDirection(smc: SmcAnalysisResult | null | undefined): 'LONG' | 'SHORT' | 'NEUTRAL' {
@@ -586,6 +588,14 @@ export function evaluatePlaybookDecision(
               ? 'SHORT'
               : 'NEUTRAL';
     const isCounterHtf = htfDir !== 'NEUTRAL' && resolvedSide !== htfDir;
+    const isNonBtc = !symbol.toUpperCase().startsWith('BTC');
+    const btcDir: 'LONG' | 'SHORT' | 'NEUTRAL' =
+      input.btcHtfBias === 'BULL'
+        ? 'LONG'
+        : input.btcHtfBias === 'BEAR'
+          ? 'SHORT'
+          : 'NEUTRAL';
+    const isCounterBtcHtf = isNonBtc && btcDir !== 'NEUTRAL' && resolvedSide !== btcDir;
     const isAligned = confluence.status === 'ALIGNED';
     const multiPlaybookAligned =
       activePlaybooks.filter((p) => p.side === resolvedSide).length >= 2;
@@ -593,15 +603,18 @@ export function evaluatePlaybookDecision(
       primary.id === 'ICT_PO3_KILLZONE' && !multiPlaybookAligned;
     const isAPlus =
       !isCounterHtf &&
+      !isCounterBtcHtf &&
       !standaloneIctWatch &&
       (isAligned || (multiPlaybookAligned && primary.strength >= 70));
 
-    if (isCounterHtf) {
+    if (isCounterHtf || isCounterBtcHtf) {
       trafficLight = 'YELLOW';
       grade = 'B';
       timingStatus = 'WAIT_CONFIRMATION';
       orderType = 'LIMIT';
-      conflictWarningZh = `逆高週期趨勢警告：4h 大週期主結構偏${htfDir === 'LONG' ? '多' : '空'}，此筆屬逆勢反彈／回調，僅列黃燈輕倉觀察。`;
+      conflictWarningZh = isCounterHtf
+        ? `逆高週期趨勢警告：4h 大週期主結構偏${htfDir === 'LONG' ? '多' : '空'}，此筆屬逆勢反彈／回調，僅列黃燈輕倉觀察。`
+        : `逆 BTC 4h 大盤趨勢警告：BTC 4h 主結構偏${btcDir === 'LONG' ? '多' : '空'}，山寨幣逆大盤方向僅列黃燈輕倉觀察。`;
       timingAdviceZh = `逆 4h 主趨勢訊號僅列為黃燈觀察：若要參與，僅能於 ${executionPlan.entryPrice} 輕倉掛限價單並嚴守止損 ${executionPlan.stopLoss}。`;
       orderTypeReasonZh = '逆勢操作僅允許保守限價單（減半倉位），切勿市價追單。';
     } else if (standaloneIctWatch) {

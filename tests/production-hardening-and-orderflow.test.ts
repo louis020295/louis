@@ -13,6 +13,7 @@ import { computeKeyLevelsAndSession } from '../server/engine/KeyLevelsSessionEng
 import { analyzeOrderFlow } from '../server/engine/OrderFlowEngine.ts';
 import { aggregateClosedHtfKlines } from '../server/engine/PlaybookBacktestEvaluator.ts';
 import { evaluatePlaybookDecision } from '../server/engine/PlaybookDecisionEngine.ts';
+import { PortfolioRiskGuard } from '../server/engine/PortfolioRiskGuard.ts';
 import { evaluateSmcStructure, SMC_RULE_VERSION } from '../server/engine/SmcRuleEngine.ts';
 import {
   buildTradePlan,
@@ -1021,5 +1022,102 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
     });
     assert.equal(withIfvgDecision.primaryPlaybook, 'SMC_IFVG', 'IFVG should lead execution over ICT when both are active');
     assert.equal(withIfvgDecision.trafficLight, 'GREEN', 'Aligned 4h + IFVG + ICT + Order Flow should earn GREEN');
+  });
+
+  it('15. TradePlan: two-leg Partial TP locks 50% at TP1, arms breakeven on next bar, and settles remaining 50% at BE or TP2', () => {
+    const basePlan = makeMockPlan(1_735_000_000_000);
+    const partialPlan = {
+      ...basePlan,
+      entry: { ...basePlan.entry, price: 100 },
+      stop: { ...basePlan.stop, price: 98, anchorPrice: 98 },
+      breakeven: { triggerR: 1.35, price: 100.05, coversPct: 0.05 },
+      targets: [
+        {
+          label: 'TP1' as const,
+          price: 102.5, // +1.25R
+          source: 'SWING' as const,
+          sourceRef: 'PARTIAL_1',
+          rr: 1.25,
+          netRr: 1.17,
+          closePct: 50,
+          displayOnly: false,
+        },
+        {
+          label: 'TP2' as const,
+          price: 105.2, // +2.6R
+          source: 'SWING' as const,
+          sourceRef: 'RUNNER_2',
+          rr: 2.6,
+          netRr: 2.52,
+          closePct: 50,
+          displayOnly: false,
+        },
+      ],
+    };
+
+    const t0 = 1_735_000_000_000;
+    const barsBe: Kline[] = [
+      // Bar 0: fills limit at 100 (low 99.5, close 100.5)
+      { openTime: t0 + 1000, open: 100.4, high: 100.8, low: 99.5, close: 100.5, volume: 10, quoteVolume: 1000, closeTime: t0 + 900_000, isClosed: true },
+      // Bar 1: hits TP1 (102.5) -> locks 50% at +1.25R and arms BE for next bar
+      { openTime: t0 + 900_001, open: 100.5, high: 103.0, low: 100.3, close: 102.2, volume: 10, quoteVolume: 1000, closeTime: t0 + 1_800_000, isClosed: true },
+      // Bar 2: reverses back to breakeven (100.05) -> remaining 50% exits at BE, total trade is still a clear net win (~+0.55R)
+      { openTime: t0 + 1_800_001, open: 102.0, high: 102.1, low: 99.8, close: 100.0, volume: 10, quoteVolume: 1000, closeTime: t0 + 2_700_000, isClosed: true },
+    ];
+
+    const out = simulateTradePlan(partialPlan, barsBe);
+    assert.equal(out.filled, true);
+    assert.equal(out.status, 'CLOSED_WIN');
+    assert.equal(out.exitReason, 'TP1');
+    assert.ok(out.netR > 0.4 && out.netR < 0.75, `Expected ~+0.55R blended netR after 50% TP1 + 50% BE, got ${out.netR}`);
+  });
+
+  it('16. PortfolioRiskGuard: enforces MaxConcurrent, MaxSameSide, DailyLossLimit, and LowProfitPairs lock', () => {
+    const guard = new PortfolioRiskGuard({
+      maxConcurrentPositions: 3,
+      maxSameSidePositions: 2,
+      dailyLossLimitR: -2.5,
+      lowProfitPairWindowTrades: 3,
+      lowProfitPairMinNetR: -2.5,
+      lowProfitPairLockHours: 48,
+      pairLossCooldownHours: 2,
+    });
+    const t0 = Date.UTC(2026, 5, 1, 0, 0, 0);
+    const H = 3_600_000;
+
+    // Open 2 LONGs -> 3rd LONG blocked by MAX_SAME_SIDE_POSITIONS
+    assert.equal(guard.canOpenPosition('BTCUSDT', 'LONG', t0).allowed, true);
+    guard.registerOpenPosition({ id: '1', symbol: 'BTCUSDT', side: 'LONG', entryTimeMs: t0, exitTimeMs: t0 + 5 * H });
+    assert.equal(guard.canOpenPosition('ETHUSDT', 'LONG', t0 + 1000).allowed, true);
+    guard.registerOpenPosition({ id: '2', symbol: 'ETHUSDT', side: 'LONG', entryTimeMs: t0 + 1000, exitTimeMs: t0 + 5 * H });
+
+    const blockSameSide = guard.canOpenPosition('SOLUSDT', 'LONG', t0 + 2000);
+    assert.equal(blockSameSide.allowed, false);
+    assert.equal(blockSameSide.reason, 'MAX_SAME_SIDE_POSITIONS');
+
+    // A SHORT is still allowed (2 + 1 = 3 maxConcurrent)
+    assert.equal(guard.canOpenPosition('SOLUSDT', 'SHORT', t0 + 3000).allowed, true);
+    guard.registerOpenPosition({ id: '3', symbol: 'SOLUSDT', side: 'SHORT', entryTimeMs: t0 + 3000, exitTimeMs: t0 + 5 * H });
+
+    // 4th position blocked by MAX_CONCURRENT_POSITIONS
+    const blockMaxConc = guard.canOpenPosition('BNBUSDT', 'SHORT', t0 + 4000);
+    assert.equal(blockMaxConc.allowed, false);
+    assert.equal(blockMaxConc.reason, 'MAX_CONCURRENT_POSITIONS');
+
+    // Record 3 losses on DOGEUSDT totaling -3.0R -> triggers LowProfitPairs lock AND daily loss limit
+    guard.recordClosedTrade({ symbol: 'DOGEUSDT', side: 'LONG', exitTimeMs: t0 + 6 * H, netR: -1.0, isLoss: true });
+    guard.recordClosedTrade({ symbol: 'DOGEUSDT', side: 'LONG', exitTimeMs: t0 + 7 * H, netR: -1.0, isLoss: true });
+    guard.recordClosedTrade({ symbol: 'DOGEUSDT', side: 'LONG', exitTimeMs: t0 + 8 * H, netR: -1.0, isLoss: true });
+
+    const blockDaily = guard.canOpenPosition('BTCUSDT', 'LONG', t0 + 9 * H);
+    assert.equal(blockDaily.allowed, false);
+    assert.equal(blockDaily.reason, 'DAILY_LOSS_LIMIT');
+
+    // Next UTC day: BTCUSDT is allowed again, but DOGEUSDT is still locked for 48h by LowProfitPairs
+    const nextDay = t0 + 26 * H;
+    assert.equal(guard.canOpenPosition('BTCUSDT', 'LONG', nextDay).allowed, true);
+    const blockLowProfit = guard.canOpenPosition('DOGEUSDT', 'LONG', nextDay);
+    assert.equal(blockLowProfit.allowed, false);
+    assert.equal(blockLowProfit.reason, 'LOW_PROFIT_PAIR_LOCKED');
   });
 });

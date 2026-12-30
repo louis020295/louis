@@ -1063,6 +1063,7 @@ export type TradePlanOutcomeStatus =
 export type TradePlanExitReason =
   | 'STOP'
   | 'TP1'
+  | 'TP2'
   | 'TIME_STOP'
   | 'GAP_STOP'
   | 'BREAKEVEN'
