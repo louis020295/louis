@@ -118,6 +118,8 @@ export class BackgroundScannerScheduler {
     this.smcTopN = params.smcTopN ?? parseSchedulerSmcTopN();
   }
 
+  private isRunningOnce = false;
+
   public start(
     exchange: ExchangeId = 'binance_usdm',
     mode: 'live' | 'demo' = 'live',
@@ -128,8 +130,10 @@ export class BackgroundScannerScheduler {
     }
     if (!this.timer) {
       this.timer = setInterval(() => {
+        if (this.isRunningOnce) return;
         void this.runOnce(exchange, mode);
       }, this.intervalMs);
+      this.timer.unref?.();
     }
     return this.getStatus();
   }
@@ -151,6 +155,7 @@ export class BackgroundScannerScheduler {
     const targetExchange: ExchangeId =
       mode === 'demo' ? 'demo_synthetic' : exchange;
     const adapter = this.adapters[targetExchange] ?? this.adapters.binance_usdm;
+    this.isRunningOnce = true;
 
     try {
       const snapshot = await adapter.fetchMarketSnapshot();
@@ -289,6 +294,8 @@ export class BackgroundScannerScheduler {
         errorMessage: errorMsg,
         durationMs,
       });
+    } finally {
+      this.isRunningOnce = false;
     }
   }
 

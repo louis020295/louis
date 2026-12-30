@@ -23,11 +23,15 @@ import {
 import { AutoBacktestControlPanel } from './components/AutoBacktestControlPanel.tsx';
 import { BtcCorrelationCard } from './components/BtcCorrelationCard.tsx';
 import { DerivativesStructureCard } from './components/DerivativesStructureCard.tsx';
+import { ExecutionVerdictCard } from './components/ExecutionVerdictCard.tsx';
 import { ExternalNotificationPanel } from './components/ExternalNotificationPanel.tsx';
 import { KeyLevelsSessionStrip } from './components/KeyLevelsSessionStrip.tsx';
 import { KlineSmcChart } from './components/KlineSmcChart.tsx';
 import { MarketBreadthSectorPanel } from './components/MarketBreadthSectorPanel.tsx';
 import { MicrostructureCard } from './components/MicrostructureCard.tsx';
+import { OrderFlowPanel } from './components/OrderFlowPanel.tsx';
+import { OmsControlPanel } from './components/OmsControlPanel.tsx';
+import { CyberQuantMatrixHero } from './components/CyberQuantMatrixHero.tsx';
 import { PositionRiskPlannerCard } from './components/PositionRiskPlannerCard.tsx';
 import {
   AddPositionSentinelInput,
@@ -131,6 +135,8 @@ function getTradeHorizonToneClass(
   }
 }
 
+let sharedAudioContext: AudioContext | null = null;
+
 function playAlertChime(): void {
   try {
     const AudioCtx =
@@ -138,7 +144,13 @@ function playAlertChime(): void {
       (window as unknown as { webkitAudioContext?: typeof AudioContext })
         .webkitAudioContext;
     if (!AudioCtx) return;
-    const ctx = new AudioCtx();
+    if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+      sharedAudioContext = new AudioCtx();
+    }
+    if (sharedAudioContext.state === 'suspended') {
+      void sharedAudioContext.resume().catch(() => {});
+    }
+    const ctx = sharedAudioContext;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -171,6 +183,10 @@ export default function App() {
   const [selectedTimeframe, setSelectedTimeframe] = useState<Timeframe>('15m');
   const [categoryFilter, setCategoryFilter] = useState<
     | 'ALL'
+    | 'GREEN_LIGHT'
+    | 'IFVG_READY'
+    | 'ICT_ACTIVE'
+    | 'ORDER_FLOW_ACTIVE'
     | 'WATCHLIST'
     | 'SMC_CONFIRMED'
     | 'EARLY_IGNITION'
@@ -190,6 +206,9 @@ export default function App() {
     'ALL'
   );
   const [multiChartSplit, setMultiChartSplit] = useState<boolean>(false);
+  const [smcOfLayoutMode, setSmcOfLayoutMode] = useState<
+    'split' | 'smc_only' | 'of_only'
+  >('split');
   const [detailTab, setDetailTab] = useState<DetailWorkstationTab>('chart_smc');
   const [detailExpanded, setDetailExpanded] = useState<boolean>(false);
 
@@ -200,6 +219,7 @@ export default function App() {
       // ignore storage errors
     }
     if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', themeMode === 'dark');
       document.body.classList.toggle('theme-light', themeMode === 'light');
     }
   }, [themeMode]);
@@ -1029,6 +1049,10 @@ export default function App() {
         body: JSON.stringify({
           candidate: symbolDetail.candidate,
           smcAnalysis: symbolDetail.smcAnalysis,
+          ifvgAnalysis: symbolDetail.ifvgAnalysis ?? null,
+          ictAnalysis: symbolDetail.ictAnalysis ?? null,
+          orderFlowAnalysis: symbolDetail.orderFlowAnalysis ?? null,
+          playbookDecision: symbolDetail.playbookDecision ?? null,
         }),
       });
       const data = await res.json();
@@ -2604,7 +2628,11 @@ export default function App() {
 
   // Initial load: prioritize critical primary market scan first so the live table renders within ~1-2s,
   // then yield briefly so React commits the table before starting secondary background analytics without contention.
+  const bootstrapDoneKeyRef = useRef<string>('');
   useEffect(() => {
+    const bootKey = `${dataMode}:${selectedExchange}`;
+    if (bootstrapDoneKeyRef.current === bootKey) return;
+    bootstrapDoneKeyRef.current = bootKey;
     let cancelled = false;
     const loadInitial = async () => {
       await executeMarketScan();
@@ -2631,21 +2659,10 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [
-    executeMarketScan,
-    fetchPaperLedger,
-    fetchBacktestReports,
-    fetchSchedulerStatus,
-    fetchAutoBacktestStatus,
-    fetchExternalNotifyStatus,
-    fetchPositionSentinelStatus,
-    fetchPaperMonitorAll,
-    fetchSystemDbHealth,
-    fetchWatchdogStatus,
-    fetchValidationReadiness,
-  ]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dataMode, selectedExchange]);
 
-  // Real-time Position Sentinel SSE stream + lightweight fallback poll
+  // Real-time Position Sentinel SSE stream + automatic fallback poll on error
   useEffect(() => {
     if (typeof EventSource === 'undefined') {
       const id = setInterval(() => {
@@ -2653,7 +2670,14 @@ export default function App() {
       }, 15000);
       return () => clearInterval(id);
     }
+    let fallbackId: ReturnType<typeof setInterval> | null = null;
     const es = new EventSource('/api/position-sentinel/stream');
+    es.onopen = () => {
+      if (fallbackId) {
+        clearInterval(fallbackId);
+        fallbackId = null;
+      }
+    };
     es.onmessage = (ev) => {
       try {
         const parsed = JSON.parse(ev.data) as PositionSentinelStatusResponse;
@@ -2664,7 +2688,15 @@ export default function App() {
         // ignore malformed SSE chunk
       }
     };
+    es.onerror = () => {
+      if (!fallbackId) {
+        fallbackId = setInterval(() => {
+          void fetchPositionSentinelStatus();
+        }, 15000);
+      }
+    };
     return () => {
+      if (fallbackId) clearInterval(fallbackId);
       es.close();
     };
   }, [fetchPositionSentinelStatus]);
@@ -2789,9 +2821,18 @@ export default function App() {
         (c) => c.symbol === selectedSymbol
       );
       const target = exists ? selectedSymbol : scanData.candidates[0].symbol;
+      if (
+        symbolDetail &&
+        symbolDetail.symbol === target &&
+        symbolDetail.primaryTimeframe === selectedTimeframe &&
+        symbolDetail.fetchedAt === scanData.fetchedAt
+      ) {
+        return;
+      }
       loadSymbolDetail(target, selectedTimeframe);
     }
-  }, [scanData, selectedTimeframe]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanData]);
 
   const nearMissRecords = useMemo(() => {
     if (!scanData || scanData.apiError) return [];
@@ -2947,6 +2988,38 @@ export default function App() {
       });
   }, [scanData]);
 
+  const greenLightCandidates = useMemo(
+    () =>
+      (scanData?.candidates ?? []).filter(
+        (c) => c.playbookDecision?.trafficLight === 'GREEN'
+      ),
+    [scanData]
+  );
+
+  const ifvgReadyCandidates = useMemo(
+    () =>
+      (scanData?.candidates ?? []).filter((c) =>
+        c.playbookDecision?.activePlaybooks.includes('SMC_IFVG')
+      ),
+    [scanData]
+  );
+
+  const ictActiveCandidates = useMemo(
+    () =>
+      (scanData?.candidates ?? []).filter((c) =>
+        c.playbookDecision?.activePlaybooks.includes('ICT_PO3_KILLZONE')
+      ),
+    [scanData]
+  );
+
+  const orderFlowActiveCandidates = useMemo(
+    () =>
+      (scanData?.candidates ?? []).filter((c) =>
+        c.playbookDecision?.activePlaybooks.includes('ORDER_FLOW_SETUP')
+      ),
+    [scanData]
+  );
+
   const filteredCandidates = useMemo(() => {
     if (!scanData || scanData.apiError) return [];
     const baseList =
@@ -2957,7 +3030,23 @@ export default function App() {
       if (categoryFilter === 'WATCHLIST' && !watchlist.includes(c.symbol)) {
         return false;
       }
-      if (categoryFilter === 'PULLBACK_READY') {
+      if (categoryFilter === 'GREEN_LIGHT') {
+        if (c.playbookDecision?.trafficLight !== 'GREEN') {
+          return false;
+        }
+      } else if (categoryFilter === 'IFVG_READY') {
+        if (!c.playbookDecision?.activePlaybooks.includes('SMC_IFVG')) {
+          return false;
+        }
+      } else if (categoryFilter === 'ICT_ACTIVE') {
+        if (!c.playbookDecision?.activePlaybooks.includes('ICT_PO3_KILLZONE')) {
+          return false;
+        }
+      } else if (categoryFilter === 'ORDER_FLOW_ACTIVE') {
+        if (!c.playbookDecision?.activePlaybooks.includes('ORDER_FLOW_SETUP')) {
+          return false;
+        }
+      } else if (categoryFilter === 'PULLBACK_READY') {
         // already filtered and sniper-sorted via pullbackReadyCandidates
       } else if (categoryFilter === 'SMC_CONFIRMED') {
         if (
@@ -5234,6 +5323,22 @@ export default function App() {
                   {(
                     [
                       { key: 'ALL', label: '全部標的' },
+                      {
+                        key: 'GREEN_LIGHT',
+                        label: `🟢 綠燈機會 (${greenLightCandidates.length})`,
+                      },
+                      {
+                        key: 'IFVG_READY',
+                        label: `IFVG (${ifvgReadyCandidates.length})`,
+                      },
+                      {
+                        key: 'ICT_ACTIVE',
+                        label: `ICT (${ictActiveCandidates.length})`,
+                      },
+                      {
+                        key: 'ORDER_FLOW_ACTIVE',
+                        label: `Order Flow (${orderFlowActiveCandidates.length})`,
+                      },
                       { key: 'WATCHLIST', label: `★ 自選 (${watchlist.length})` },
                       {
                         key: 'SMC_CONFIRMED',
@@ -5383,8 +5488,26 @@ export default function App() {
                               </button>
                             </td>
                             <td className="py-2.5 px-1.5 align-top font-semibold text-slate-100">
-                              <div className="tracking-tight truncate">
-                                {c.symbol}
+                              <div className="flex items-center gap-1.5 tracking-tight truncate">
+                                {c.playbookDecision && (
+                                  <span
+                                    title={c.playbookDecision.verdictHeadlineZh}
+                                    className={`inline-block h-2 w-2 rounded-full shrink-0 ${
+                                      c.playbookDecision.trafficLight === 'GREEN'
+                                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
+                                        : c.playbookDecision.trafficLight === 'YELLOW'
+                                          ? 'bg-amber-400'
+                                          : 'bg-slate-600'
+                                    }`}
+                                  />
+                                )}
+                                <span className="truncate">{c.symbol}</span>
+                                {c.playbookDecision?.grade &&
+                                  c.playbookDecision.grade !== 'NONE' && (
+                                    <span className="rounded bg-sky-500/15 px-1 py-0.2 text-[9px] font-mono text-sky-300">
+                                      {c.playbookDecision.grade}
+                                    </span>
+                                  )}
                               </div>
                               <div className="text-[10px] font-normal text-slate-400 truncate">
                                 {c.provenance.isDemo ? 'DEMO' : 'LIVE'} ·{' '}
@@ -6455,11 +6578,65 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* Template B: Cyber Quant Matrix Telemetry Strip + 4 Glowing Radial Playbook Gauges */}
+                  <CyberQuantMatrixHero
+                    symbol={symbolDetail.symbol}
+                    candidate={symbolDetail.candidate}
+                    smcAnalysis={symbolDetail.smcAnalysis}
+                    ictAnalysis={symbolDetail.ictAnalysis ?? symbolDetail.smcAnalysis?.ictAnalysis ?? null}
+                    orderFlow={symbolDetail.orderFlowAnalysis ?? null}
+                    decision={symbolDetail.playbookDecision ?? null}
+                  />
+
+                  {/* Unified Traffic-Light Execution Verdict & Decisive AI Co-Pilot */}
+                  {symbolDetail.playbookDecision && (
+                    <ExecutionVerdictCard
+                      decision={symbolDetail.playbookDecision}
+                      aiResult={geminiResult}
+                      aiLoading={geminiLoading}
+                      onGenerateAi={requestGeminiExplanation}
+                      onCreatePaperLimit={() => {
+                        const plan = symbolDetail.playbookDecision?.executionPlan;
+                        if (!plan) return;
+                        void submitPullbackLimitPaper({
+                          side: plan.side,
+                          entryPrice: plan.entryPrice,
+                          invalidationPrice: plan.stopLoss,
+                          targetPrice: plan.tp1,
+                          anchorLabel:
+                            symbolDetail.playbookDecision?.primaryPlaybook ?? 'PLAYBOOK',
+                          ttlMinutes: pullbackTtlMinutes,
+                        });
+                      }}
+                      onAddSentinel={() => {
+                        const plan = symbolDetail.playbookDecision?.executionPlan;
+                        if (!plan) return;
+                        void addPositionToSentinel({
+                          symbol: symbolDetail.symbol,
+                          exchange: symbolDetail.exchange,
+                          timeframe: symbolDetail.primaryTimeframe,
+                          side: plan.side,
+                          entryPrice: plan.entryPrice,
+                          invalidationPrice: plan.stopLoss,
+                          targetPrice: plan.tp1,
+                          leverage: 3,
+                          notes: `Playbook ${symbolDetail.playbookDecision?.primaryPlaybook ?? ''} (${symbolDetail.playbookDecision?.grade ?? ''})`,
+                        });
+                      }}
+                    />
+                  )}
+
+                  {/* Safe OMS Execution Skeleton & Live PortfolioRiskGuard Panel (Paper-Only Default) */}
+                  <OmsControlPanel
+                    decision={symbolDetail.playbookDecision ?? null}
+                    currentPrice={symbolDetail.candidate?.lastPrice ?? null}
+                  />
+
                   {/* Workstation 4-Tab Segmented Navigation */}
                   <div className="apple-segmented-track flex flex-wrap items-center gap-1 p-1 text-xs">
                     {(
                       [
-                        { key: 'chart_smc', label: '1. 結構看盤 & 關鍵位' },
+                        { key: 'chart_smc', label: '1. SMC ｜ Order Flow 同屏' },
                         { key: 'micro_deriv', label: '2. 籌碼與微結構' },
                         { key: 'btc_corr', label: '3. BTC 大盤連動' },
                         { key: 'planner_diag', label: '4. 風控試算 & 診斷' },
@@ -6772,12 +6949,36 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* Interactive Candlestick & SMC Structure Chart + Multi-Chart Split Toggle */}
-                      <div className="space-y-2">
+                      {/* Interactive Same-Screen Split: SMC/ICT Chart | Independent Order Flow Panel */}
+                      <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="font-semibold text-slate-200">
-                            互動式 K 線結構圖（支援滾輪縮放 / 拖曳平移 / 測距尺 / 關鍵位疊加）
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-slate-200">
+                              SMC 結構 ｜ Order Flow 同屏對照工作站
+                            </span>
+                            <div className="inline-flex rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-[11px]">
+                              {(
+                                [
+                                  { key: 'split', label: '並排同屏' },
+                                  { key: 'smc_only', label: '僅 SMC' },
+                                  { key: 'of_only', label: '僅 Order Flow' },
+                                ] as const
+                              ).map((modeBtn) => (
+                                <button
+                                  key={modeBtn.key}
+                                  type="button"
+                                  onClick={() => setSmcOfLayoutMode(modeBtn.key)}
+                                  className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                                    smcOfLayoutMode === modeBtn.key
+                                      ? 'bg-sky-500/20 text-sky-200 font-semibold'
+                                      : 'text-slate-400 hover:text-slate-200'
+                                  }`}
+                                >
+                                  {modeBtn.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"
@@ -6787,114 +6988,172 @@ export default function App() {
                               <Bell className="h-3 w-3" />
                               <span>設為條件告警</span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => setMultiChartSplit((v) => !v)}
-                              className={`rounded-lg border px-3 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
-                                multiChartSplit
-                                  ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 font-semibold'
-                                  : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-slate-100'
-                              }`}
-                            >
-                              {multiChartSplit
-                                ? '切換回單圖模式'
-                                : `多圖同框 (BTC + ${symbolDetail.symbol})`}
-                            </button>
+                            {smcOfLayoutMode !== 'of_only' && (
+                              <button
+                                type="button"
+                                onClick={() => setMultiChartSplit((v) => !v)}
+                                className={`rounded-lg border px-3 py-1 text-[11px] font-medium cursor-pointer transition-colors ${
+                                  multiChartSplit
+                                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-200 font-semibold'
+                                    : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-slate-100'
+                                }`}
+                              >
+                                {multiChartSplit
+                                  ? '切換回單圖模式'
+                                  : `BTC 基準對照`}
+                              </button>
+                            )}
                           </div>
                         </div>
 
-                        {multiChartSplit ? (
-                          <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-2">
-                            <KlineSmcChart
-                              symbol={symbolDetail.symbol}
-                              timeframe={symbolDetail.primaryTimeframe}
-                              klines={
-                                symbolDetail.klinesByTimeframe[
-                                  symbolDetail.primaryTimeframe
-                                ]?.klines || []
-                              }
-                              smcAnalysis={symbolDetail.smcAnalysis}
-                              liquidityPools={
-                                symbolDetail.derivativesStructure
-                                  ?.liquidityClusters ?? []
-                              }
-                              keyLevels={symbolDetail.keyLevelsSession}
-                              compact
-                            />
-                            {symbolDetail.symbol !== 'BTCUSDT' &&
-                            (symbolDetail.btcKlinesByTimeframe?.[
-                              symbolDetail.primaryTimeframe
-                            ]?.length ||
-                              symbolDetail.btcKlinesByTimeframe?.['15m']?.length) ? (
-                              <KlineSmcChart
-                                symbol="BTCUSDT"
-                                timeframe={
-                                  symbolDetail.btcKlinesByTimeframe?.[
-                                    symbolDetail.primaryTimeframe
-                                  ]?.length
-                                    ? symbolDetail.primaryTimeframe
-                                    : '15m'
-                                }
-                                klines={
-                                  symbolDetail.btcKlinesByTimeframe?.[
-                                    symbolDetail.primaryTimeframe
-                                  ]?.length
-                                    ? symbolDetail.btcKlinesByTimeframe[
+                        <div
+                          className={`grid grid-cols-1 gap-3 items-start ${
+                            smcOfLayoutMode === 'split' ? '@3xl:grid-cols-2' : ''
+                          }`}
+                        >
+                          {smcOfLayoutMode !== 'of_only' && (
+                            <div className="space-y-2.5 min-w-0">
+                              {multiChartSplit ? (
+                                <div className="grid grid-cols-1 gap-3">
+                                  <KlineSmcChart
+                                    symbol={symbolDetail.symbol}
+                                    timeframe={symbolDetail.primaryTimeframe}
+                                    klines={
+                                      symbolDetail.klinesByTimeframe[
                                         symbolDetail.primaryTimeframe
-                                      ]!
-                                    : symbolDetail.btcKlinesByTimeframe?.['15m'] ??
-                                      []
-                                }
-                                compact
-                                titleOverride={`BTCUSDT 大盤基準 (${
-                                  symbolDetail.btcKlinesByTimeframe?.[
+                                      ]?.klines || []
+                                    }
+                                    smcAnalysis={symbolDetail.smcAnalysis}
+                                    ifvgAnalysis={symbolDetail.ifvgAnalysis}
+                                    ictAnalysis={symbolDetail.ictAnalysis}
+                                    liquidityPools={
+                                      symbolDetail.derivativesStructure
+                                        ?.liquidityClusters ?? []
+                                    }
+                                    keyLevels={symbolDetail.keyLevelsSession}
+                                    compact
+                                  />
+                                  {symbolDetail.symbol !== 'BTCUSDT' &&
+                                  (symbolDetail.btcKlinesByTimeframe?.[
                                     symbolDetail.primaryTimeframe
-                                  ]?.length
-                                    ? symbolDetail.primaryTimeframe
-                                    : '15m'
-                                })`}
-                              />
-                            ) : (
-                              <KlineSmcChart
-                                symbol={symbolDetail.symbol}
-                                timeframe={
-                                  symbolDetail.primaryTimeframe === '1h'
-                                    ? '4h'
-                                    : '1h'
+                                  ]?.length ||
+                                    symbolDetail.btcKlinesByTimeframe?.['15m']
+                                      ?.length) ? (
+                                    <KlineSmcChart
+                                      symbol="BTCUSDT"
+                                      timeframe={
+                                        symbolDetail.btcKlinesByTimeframe?.[
+                                          symbolDetail.primaryTimeframe
+                                        ]?.length
+                                          ? symbolDetail.primaryTimeframe
+                                          : '15m'
+                                      }
+                                      klines={
+                                        symbolDetail.btcKlinesByTimeframe?.[
+                                          symbolDetail.primaryTimeframe
+                                        ]?.length
+                                          ? symbolDetail.btcKlinesByTimeframe[
+                                              symbolDetail.primaryTimeframe
+                                            ]!
+                                          : symbolDetail.btcKlinesByTimeframe?.[
+                                              '15m'
+                                            ] ?? []
+                                      }
+                                      compact
+                                      titleOverride={`BTCUSDT 大盤基準 (${
+                                        symbolDetail.btcKlinesByTimeframe?.[
+                                          symbolDetail.primaryTimeframe
+                                        ]?.length
+                                          ? symbolDetail.primaryTimeframe
+                                          : '15m'
+                                      })`}
+                                    />
+                                  ) : (
+                                    <KlineSmcChart
+                                      symbol={symbolDetail.symbol}
+                                      timeframe={
+                                        symbolDetail.primaryTimeframe === '1h'
+                                          ? '4h'
+                                          : '1h'
+                                      }
+                                      klines={
+                                        symbolDetail.klinesByTimeframe[
+                                          symbolDetail.primaryTimeframe === '1h'
+                                            ? '4h'
+                                            : '1h'
+                                        ]?.klines || []
+                                      }
+                                      compact
+                                      titleOverride={`${symbolDetail.symbol} · ${
+                                        symbolDetail.primaryTimeframe === '1h'
+                                          ? '4h'
+                                          : '1h'
+                                      } 高週期對照`}
+                                    />
+                                  )}
+                                </div>
+                              ) : (
+                                <KlineSmcChart
+                                  symbol={symbolDetail.symbol}
+                                  timeframe={symbolDetail.primaryTimeframe}
+                                  klines={
+                                    symbolDetail.klinesByTimeframe[
+                                      symbolDetail.primaryTimeframe
+                                    ]?.klines || []
+                                  }
+                                  smcAnalysis={symbolDetail.smcAnalysis}
+                                  ifvgAnalysis={symbolDetail.ifvgAnalysis}
+                                  ictAnalysis={symbolDetail.ictAnalysis}
+                                  liquidityPools={
+                                    symbolDetail.derivativesStructure
+                                      ?.liquidityClusters ?? []
+                                  }
+                                  keyLevels={symbolDetail.keyLevelsSession}
+                                />
+                              )}
+                              {symbolDetail.ifvgAnalysis?.detected && (
+                                <div className="rounded-xl border border-purple-500/35 bg-purple-950/20 px-3 py-2 text-xs text-purple-200">
+                                  <span className="font-semibold text-purple-300 mr-1.5">
+                                    IFVG 反轉缺口：
+                                  </span>
+                                  <span>{symbolDetail.ifvgAnalysis.summaryZh}</span>
+                                </div>
+                              )}
+                              {symbolDetail.ictAnalysis?.available && (
+                                <div className="rounded-xl border border-teal-500/35 bg-teal-950/20 px-3 py-2 text-xs text-teal-100 space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-teal-300">
+                                      ICT 機構框架 ({symbolDetail.ictAnalysis.score} 分 · {symbolDetail.ictAnalysis.killzoneLabelZh})
+                                    </span>
+                                    <span className="text-[11px] text-teal-200/80">
+                                      {symbolDetail.ictAnalysis.amdLabelZh}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-200">
+                                    {symbolDetail.ictAnalysis.headlineZh}
+                                    {symbolDetail.ictAnalysis.primaryDraw && (
+                                      <span className="ml-2 text-amber-300">
+                                        ｜DOL 流動性目標：{symbolDetail.ictAnalysis.primaryDraw.labelZh} @ {symbolDetail.ictAnalysis.primaryDraw.price}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {smcOfLayoutMode !== 'smc_only' && (
+                            <div className="min-w-0">
+                              <OrderFlowPanel
+                                orderFlow={symbolDetail.orderFlowAnalysis}
+                                confluence={
+                                  symbolDetail.playbookDecision?.confluence
                                 }
-                                klines={
-                                  symbolDetail.klinesByTimeframe[
-                                    symbolDetail.primaryTimeframe === '1h'
-                                      ? '4h'
-                                      : '1h'
-                                  ]?.klines || []
-                                }
-                                compact
-                                titleOverride={`${symbolDetail.symbol} · ${
-                                  symbolDetail.primaryTimeframe === '1h'
-                                    ? '4h'
-                                    : '1h'
-                                } 高週期對照`}
+                                lastPrice={symbolDetail.candidate.lastPrice}
                               />
-                            )}
-                          </div>
-                        ) : (
-                          <KlineSmcChart
-                            symbol={symbolDetail.symbol}
-                            timeframe={symbolDetail.primaryTimeframe}
-                            klines={
-                              symbolDetail.klinesByTimeframe[
-                                symbolDetail.primaryTimeframe
-                              ]?.klines || []
-                            }
-                            smcAnalysis={symbolDetail.smcAnalysis}
-                            liquidityPools={
-                              symbolDetail.derivativesStructure
-                                ?.liquidityClusters ?? []
-                            }
-                            keyLevels={symbolDetail.keyLevelsSession}
-                          />
-                        )}
+                            </div>
+                          )}
+                        </div>
                       </div>
 
                       {/* Key Session Killzones, Funding Settlement Clock & PDH/PDL/DO/WO/VWAP Anchors */}
@@ -10811,6 +11070,10 @@ export default function App() {
         systemDbHealth={systemDbHealth}
         dbCheckLoading={dbCheckLoading}
         onRunSystemDbCheck={runSystemDbCheck}
+        watchdogStatus={watchdogStatus}
+        watchdogLoading={watchdogLoading}
+        onRunWatchdogCheck={runWatchdogCheck}
+        onUpdateWatchdogConfig={updateWatchdogConfig}
         onRefreshScan={() => executeMarketScan()}
         onSelectSymbolDetail={(sym) => {
           setActiveSection('radar');

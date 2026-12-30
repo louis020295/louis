@@ -1268,6 +1268,7 @@ function pendingHit(
   tp1: number | null
 ): PendingHit {
   if (side === 'LONG') {
+    if (tp1 != null && bar.open >= tp1) return 'CANCEL_TP';
     const tradedLimit = bar.low <= entry && bar.high >= entry;
     const hitStop = bar.low <= stop;
     const hitTp = tp1 != null && bar.high >= tp1;
@@ -1278,6 +1279,7 @@ function pendingHit(
     if (bar.open <= entry && bar.open > stop) return 'FILL';
     return 'NONE';
   }
+  if (tp1 != null && bar.open <= tp1) return 'CANCEL_TP';
   const tradedLimit = bar.high >= entry && bar.low <= entry;
   const hitStop = bar.high >= stop;
   const hitTp = tp1 != null && bar.low <= tp1;
@@ -1345,7 +1347,7 @@ function settleNumbers(params: {
   let exitReason = params.exitReason;
   if (params.atBreakeven || params.exitReason === 'BREAKEVEN') {
     exitReason = 'BREAKEVEN';
-    if (Math.abs(netR) < band) status = 'BREAKEVEN';
+    if (Math.abs(netR) <= band) status = 'BREAKEVEN';
     else if (netR > 0) status = 'CLOSED_WIN';
     else status = 'CLOSED_LOSS';
   } else if (params.exitReason === 'TIME_STOP') {
@@ -1388,7 +1390,14 @@ export function simulateTradePlan(
   const side = plan.side;
   const entry = plan.entry.price;
   const initialStop = plan.stop.price;
-  const tp1 = plan.targets.find((target) => !target.displayOnly)?.price ?? null;
+  const activeTargets = plan.targets.filter((target) => !target.displayOnly && target.closePct > 0);
+  const tp1Target = activeTargets[0] ?? null;
+  const tp2Target = activeTargets.length >= 2 && tp1Target && tp1Target.closePct < 100 ? activeTargets[1] : null;
+  const tp1 = tp1Target?.price ?? null;
+  const tp2 = tp2Target?.price ?? null;
+  const usePartialTp = tp1 != null && tp2 != null && tp1Target != null && tp1Target.closePct > 0 && tp1Target.closePct < 100;
+  const w1 = usePartialTp ? tp1Target!.closePct / 100 : 1;
+  const w2 = 1 - w1;
   const expiry = Math.max(1, plan.entry.expiresAfterBars);
   const risk = Math.max(Math.abs(entry - initialStop), 1e-12);
 
@@ -1419,10 +1428,43 @@ export function simulateTradePlan(
   let stop = initialStop;
   let armOnNext = false;
   let beArmed = false;
+  let tp1Filled = false;
+  let leg1Costs: TradeCostCalculationResult | null = null;
   let mfeR = 0;
   let maeR = 0;
   const maxHold = Math.max(1, plan.timeStop.maxBarsAfterFill);
   const bePrice = plan.breakeven.price;
+
+  const combineTwoLegs = (
+    leg1: TradeCostCalculationResult,
+    leg2Outcome: TradePlanOutcome,
+    finalReason: TradePlanExitReason
+  ): TradePlanOutcome => {
+    const leg2Gross = leg2Outcome.grossR;
+    const leg2Net = leg2Outcome.netR;
+    const leg2CostR = leg2Outcome.costs?.totalCostR ?? Math.max(0, leg2Gross - leg2Net);
+    const grossR = Number((w1 * leg1.grossRMultiple + w2 * leg2Gross).toFixed(4));
+    const netR = Number((w1 * leg1.netRMultiple + w2 * leg2Net).toFixed(4));
+    const totalCostR = Number((w1 * leg1.totalCostR + w2 * leg2CostR).toFixed(4));
+    const band = plan.flatBandR ?? 0.05;
+    const status: TradePlanOutcomeStatus =
+      netR > band ? 'CLOSED_WIN' : netR < -band ? 'CLOSED_LOSS' : 'BREAKEVEN';
+    return {
+      ...leg2Outcome,
+      status,
+      exitReason: finalReason,
+      grossR,
+      netR,
+      costs: leg2Outcome.costs
+        ? {
+            ...leg2Outcome.costs,
+            grossRMultiple: grossR,
+            netRMultiple: netR,
+            totalCostR,
+          }
+        : leg2Outcome.costs,
+    };
+  };
 
   for (let i = fillIdx; i < bars.length; i++) {
     const bar = bars[i];
@@ -1433,17 +1475,17 @@ export function simulateTradePlan(
       armOnNext = false;
     }
     const onFillBar = i === fillIdx;
+    const gapFill =
+      onFillBar && (side === 'LONG' ? bar.open <= entry : bar.open >= entry);
     let fav: number;
     let adv: number;
     if (onFillBar) {
       if (side === 'LONG') {
-        const gapFill = bar.open <= entry;
         fav = gapFill
           ? (bar.high - entry) / risk
           : (Math.max(bar.close, entry) - entry) / risk;
         adv = (entry - bar.low) / risk;
       } else {
-        const gapFill = bar.open >= entry;
         fav = gapFill
           ? (entry - bar.low) / risk
           : (entry - Math.min(bar.close, entry)) / risk;
@@ -1461,7 +1503,7 @@ export function simulateTradePlan(
         side === 'LONG' ? bar.open <= stop : bar.open >= stop;
       if (gapped) {
         const atBe = beArmed && Math.abs(stop - bePrice) <= Math.max(Math.abs(bePrice) * 1e-8, 1e-8);
-        return settleNumbers({
+        const leg2 = settleNumbers({
           plan,
           fillBar: bars[fillIdx],
           exitBar: bar,
@@ -1474,6 +1516,7 @@ export function simulateTradePlan(
           exitReason: atBe ? 'BREAKEVEN' : 'GAP_STOP',
           atBreakeven: atBe,
         });
+        return tp1Filled && leg1Costs ? combineTwoLegs(leg1Costs, leg2, 'TP1') : leg2;
       }
     }
 
@@ -1483,11 +1526,24 @@ export function simulateTradePlan(
         : side === 'LONG'
           ? bar.low <= stop
           : bar.high >= stop;
-    const hitTp =
-      tp1 != null && (side === 'LONG' ? bar.high >= tp1 : bar.low <= tp1);
+    const hitTp1 =
+      !tp1Filled &&
+      tp1 != null &&
+      (onFillBar && !gapFill
+        ? side === 'LONG'
+          ? bar.close >= tp1
+          : bar.close <= tp1
+        : side === 'LONG'
+          ? bar.high >= tp1
+          : bar.low <= tp1);
+    const hitTp2 =
+      tp1Filled &&
+      tp2 != null &&
+      (side === 'LONG' ? bar.high >= tp2 : bar.low <= tp2);
+
     if (hitStop) {
       const atBe = beArmed && Math.abs(stop - bePrice) <= Math.max(Math.abs(bePrice) * 1e-8, 1e-8);
-      return settleNumbers({
+      const leg2 = settleNumbers({
         plan,
         fillBar: bars[fillIdx],
         exitBar: bar,
@@ -1500,24 +1556,64 @@ export function simulateTradePlan(
         exitReason: atBe ? 'BREAKEVEN' : 'STOP',
         atBreakeven: atBe,
       });
+      return tp1Filled && leg1Costs ? combineTwoLegs(leg1Costs, leg2, 'TP1') : leg2;
     }
-    if (hitTp && tp1 != null) {
-      return settleNumbers({
+
+    if (hitTp1 && tp1 != null) {
+      if (!usePartialTp) {
+        return settleNumbers({
+          plan,
+          fillBar: bars[fillIdx],
+          exitBar: bar,
+          exitPrice: tp1,
+          exitIsLimitFill: true,
+          mfeR,
+          maeR,
+          fillBarIdx: fillIdx,
+          exitBarIdx: i,
+          exitReason: 'TP1',
+          atBreakeven: false,
+        });
+      }
+      // Lock in partial leg 1 at TP1 (maker fill) and arm breakeven for remaining runner on next bar
+      leg1Costs = calculateTradeTradingCosts({
+        direction: plan.side,
+        entryPrice: plan.entry.price,
+        invalidationPrice: plan.stop.price,
+        exitPrice: tp1,
+        entryTimeMs: bars[fillIdx].openTime,
+        exitTimeMs: bar.closeTime || bar.openTime,
+        entryOrderType: 'LIMIT',
+        exitIsLimitFill: true,
+        fundingRatePer8h: plan.fundingRate,
+        fundingIntervalHours: plan.fundingIntervalHours,
+        fundingIntervalFallback: false,
+        symbol: plan.symbol,
+        costConfig: plan.costs,
+      });
+      tp1Filled = true;
+      armOnNext = true;
+    }
+
+    if (hitTp2 && tp2 != null && leg1Costs) {
+      const leg2 = settleNumbers({
         plan,
         fillBar: bars[fillIdx],
         exitBar: bar,
-        exitPrice: tp1,
+        exitPrice: tp2,
         exitIsLimitFill: true,
         mfeR,
         maeR,
         fillBarIdx: fillIdx,
         exitBarIdx: i,
-        exitReason: 'TP1',
+        exitReason: 'TP2',
         atBreakeven: false,
       });
+      return combineTwoLegs(leg1Costs, leg2, 'TP2');
     }
+
     if (held >= maxHold) {
-      return settleNumbers({
+      const leg2 = settleNumbers({
         plan,
         fillBar: bars[fillIdx],
         exitBar: bar,
@@ -1530,6 +1626,7 @@ export function simulateTradePlan(
         exitReason: 'TIME_STOP',
         atBreakeven: false,
       });
+      return tp1Filled && leg1Costs ? combineTwoLegs(leg1Costs, leg2, 'TP1') : leg2;
     }
     const closeR = side === 'LONG' ? (bar.close - entry) / risk : (entry - bar.close) / risk;
     if (!beArmed && !armOnNext && closeR + 1e-12 >= plan.breakeven.triggerR) {
@@ -1539,7 +1636,7 @@ export function simulateTradePlan(
 
   const last = bars[bars.length - 1];
   if (cfg?.closeOpenAtEnd && last) {
-    return settleNumbers({
+    const leg2 = settleNumbers({
       plan,
       fillBar: bars[fillIdx],
       exitBar: last,
@@ -1552,6 +1649,7 @@ export function simulateTradePlan(
       exitReason: 'TIME_STOP',
       atBreakeven: false,
     });
+    return tp1Filled && leg1Costs ? combineTwoLegs(leg1Costs, leg2, 'TP1') : leg2;
   }
   return blankOutcome('OPEN', 'OPEN', {
     filled: true,

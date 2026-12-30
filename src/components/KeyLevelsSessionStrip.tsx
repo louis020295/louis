@@ -29,9 +29,10 @@ export const KeyLevelsSessionStrip: React.FC<KeyLevelsSessionStripProps> = ({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
+    if (!data) return;
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [data]);
 
   if (!data) return null;
 

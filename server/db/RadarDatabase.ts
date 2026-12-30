@@ -3385,6 +3385,7 @@ export class RadarDatabase {
             ? Number(r.trailing_stop_price)
             : null,
         breakeven_armed: r.breakeven_armed ? 1 : 0,
+        exit_reason: r.exit_reason ? String(r.exit_reason) : null,
       }));
 
       const payload = {
@@ -3393,7 +3394,7 @@ export class RadarDatabase {
         entries: serializedRows,
       };
       const tmpPath = `${this.ledgerCheckpointPath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
       fs.renameSync(tmpPath, this.ledgerCheckpointPath);
       this.lastLedgerPriceCheckpointAtMs = Date.now();
     } catch {
@@ -3448,8 +3449,8 @@ export class RadarDatabase {
           strategy_track, fill_status, filled_at, entry_anchor_label,
           expires_at, expired_reason,
           gross_pnl_r, net_pnl_r, fee_cost_r, slippage_cost_r, funding_cost_r, total_cost_r, cost_config_json,
-          trailing_stop_price, breakeven_armed
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          trailing_stop_price, breakeven_armed, exit_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       const updateNewerStateStmt = this.db.prepare(`
@@ -3457,7 +3458,7 @@ export class RadarDatabase {
         SET current_price = ?, exit_price = ?, status = ?, pnl_r = ?, pnl_percent = ?,
             closed_at = ?, fill_status = ?, filled_at = ?, expires_at = ?, expired_reason = ?, notes = ?,
             gross_pnl_r = ?, net_pnl_r = ?, fee_cost_r = ?, slippage_cost_r = ?, funding_cost_r = ?, total_cost_r = ?,
-            invalidation_price = ?, trailing_stop_price = ?, breakeven_armed = ?
+            invalidation_price = ?, trailing_stop_price = ?, breakeven_armed = ?, exit_reason = ?
         WHERE id = ?
       `);
 
@@ -3482,6 +3483,7 @@ export class RadarDatabase {
               ? Number(r.trailing_stop_price)
               : null;
           const checkpointBreakevenArmed = r.breakeven_armed ? 1 : 0;
+          const checkpointExitReason = r.exit_reason ? String(r.exit_reason) : null;
           const existing = existingById.get(id);
 
           if (!existing) {
@@ -3523,7 +3525,8 @@ export class RadarDatabase {
               Number(r.total_cost_r ?? 0),
               r.cost_config_json ? String(r.cost_config_json) : null,
               checkpointTrailingStop,
-              checkpointBreakevenArmed
+              checkpointBreakevenArmed,
+              checkpointExitReason
             );
             if (Number(info.changes ?? 0) > 0) {
               restoredCount++;
@@ -3567,6 +3570,7 @@ export class RadarDatabase {
                 Number(r.invalidation_price),
                 checkpointTrailingStop,
                 checkpointBreakevenArmed,
+                checkpointExitReason,
                 id
               );
               restoredCount++;

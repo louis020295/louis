@@ -41,6 +41,7 @@ export class PaperMonitorDatabase {
   public readonly radarDb: RadarDatabase;
   private readonly checkpointPath: string | null;
   private isRestoringCheckpoint = false;
+  private checkpointTimer: ReturnType<typeof setTimeout> | null = null;
 
   private get rawDb(): DatabaseSync {
     return this.radarDb.getRawDb();
@@ -370,6 +371,30 @@ export class PaperMonitorDatabase {
     if (!this.checkpointPath || this.isRestoringCheckpoint) {
       return;
     }
+    // Under automated tests flush immediately for deterministic restart tests;
+    // in production debounce to avoid blocking the event loop on every write.
+    if (process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === 'test') {
+      this.flushCheckpointToDisk();
+      return;
+    }
+    if (this.checkpointTimer) {
+      return;
+    }
+    this.checkpointTimer = setTimeout(() => {
+      this.checkpointTimer = null;
+      this.flushCheckpointToDisk();
+    }, 2000);
+    this.checkpointTimer.unref?.();
+  }
+
+  public flushCheckpointToDisk(): void {
+    if (this.checkpointTimer) {
+      clearTimeout(this.checkpointTimer);
+      this.checkpointTimer = null;
+    }
+    if (!this.checkpointPath || this.isRestoringCheckpoint) {
+      return;
+    }
     try {
       const runRows = this.rawDb
         .prepare(`SELECT * FROM paper_monitor_runs ORDER BY updated_at DESC`)
@@ -434,7 +459,7 @@ export class PaperMonitorDatabase {
       };
 
       const tmpPath = `${this.checkpointPath}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf8');
       fs.renameSync(tmpPath, this.checkpointPath);
     } catch {
       // Ignore checkpoint disk write errors in restricted environments
@@ -454,18 +479,19 @@ export class PaperMonitorDatabase {
         .get() as { cnt?: number } | undefined;
       const rawJson = fs.readFileSync(this.checkpointPath, 'utf8');
       const parsed = JSON.parse(rawJson) as Partial<MonitoringCheckpointFile>;
-      if (!parsed.windows || parsed.windows.length === 0) {
+      const hasWindows = Array.isArray(parsed.windows) && parsed.windows.length > 0;
+      const hasSignals = Array.isArray(parsed.signals) && parsed.signals.length > 0;
+      if (!hasWindows && !hasSignals) {
         return;
       }
-      const needsCycleRestore = Number(existingCycleCount?.cnt ?? 0) === 0;
+      const needsCycleRestore = hasWindows && Number(existingCycleCount?.cnt ?? 0) === 0;
       const needsSignalRestore =
-        Number(existingSigCount?.cnt ?? 0) === 0 &&
-        Array.isArray(parsed.signals) &&
-        parsed.signals.length > 0;
+        Number(existingSigCount?.cnt ?? 0) === 0 && hasSignals;
       if (!needsCycleRestore && !needsSignalRestore) {
         return;
       }
       this.isRestoringCheckpoint = true;
+      this.rawDb.exec('BEGIN IMMEDIATE;');
       try {
         const checkpointRunIds = new Set(
           (parsed.runs ?? []).map((r) => r.monitorRunId)
@@ -483,7 +509,7 @@ export class PaperMonitorDatabase {
           }
         }
         const checkpointWinIds = new Set(
-          parsed.windows.map((w) => w.monitoringWindowId)
+          (parsed.windows ?? []).map((w) => w.monitoringWindowId)
         );
         const existingWins = this.rawDb
           .prepare(`SELECT monitoring_window_id FROM paper_monitoring_windows`)
@@ -512,6 +538,14 @@ export class PaperMonitorDatabase {
         for (const out of parsed.outbox ?? []) {
           this.insertNotificationOutbox(out);
         }
+        this.rawDb.exec('COMMIT;');
+      } catch (restoreErr) {
+        try {
+          this.rawDb.exec('ROLLBACK;');
+        } catch {
+          // ignore rollback failure
+        }
+        throw restoreErr;
       } finally {
         this.isRestoringCheckpoint = false;
       }
@@ -1007,7 +1041,8 @@ export class PaperMonitorDatabase {
         holding_time_ms, status, entry_status, entry_window_status,
         status_reason, paper_ledger_id,
         signal_latency_ms, detection_latency_ms, source, stale, fallback, missing_data_json,
-        wait_reasons_json, evidences_json, decision_trace_json, is_demo, created_at, updated_at
+        wait_reasons_json, evidences_json, decision_trace_json, is_demo, created_at, updated_at,
+        trade_plan_json, plan_version, net_r, fill_status, mfe_r, mae_r, reached_skipped_level
       ) VALUES (
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
@@ -1020,7 +1055,8 @@ export class PaperMonitorDatabase {
         ?, ?, ?, ?,
         ?, ?,
         ?, ?, ?, ?, ?, ?,
-        ?, ?, ?, ?, ?, ?
+        ?, ?, ?, ?, ?, ?,
+        ?, ?, ?, ?, ?, ?, ?
       )
     `);
 
@@ -1070,7 +1106,14 @@ export class PaperMonitorDatabase {
       record.decisionTrace ? JSON.stringify(record.decisionTrace) : null,
       record.isDemo ? 1 : 0,
       record.createdAt,
-      record.updatedAt
+      record.updatedAt,
+      record.tradePlanJson ?? null,
+      record.planVersion ?? null,
+      record.netR ?? null,
+      record.fillStatus ?? null,
+      record.mfeR ?? null,
+      record.maeR ?? null,
+      record.reachedSkippedLevel == null ? null : record.reachedSkippedLevel ? 1 : 0
     );
 
     if (info.changes > 0) {

@@ -164,10 +164,10 @@ export function computeKeyLevelsAndSession(params: {
     for (const k of vwapBars) {
       const tp = (k.high + k.low + k.close) / 3;
       const weight =
-        Number.isFinite(k.quoteVolume) && k.quoteVolume > 0
-          ? k.quoteVolume
-          : Number.isFinite(k.volume) && k.volume > 0
-            ? k.volume * tp
+        Number.isFinite(k.volume) && k.volume > 0
+          ? k.volume
+          : Number.isFinite(k.quoteVolume) && k.quoteVolume > 0 && tp > 0
+            ? k.quoteVolume / tp
             : 0;
       if (weight > 0 && Number.isFinite(tp) && tp > 0) {
         sumTpWeight += tp * weight;

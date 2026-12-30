@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import crypto from 'crypto';
+import express, { NextFunction, Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
@@ -11,6 +12,7 @@ import {
   DemoExchangeAdapter,
   ExchangeAdapter,
   ExchangeApiUnavailableError,
+  SlidingWindowRateLimiter,
 } from './server/adapters/ExchangeAdapter.ts';
 import {
   NotificationGuardEngine,
@@ -34,6 +36,15 @@ import {
 import { computeDerivativesStructure } from './server/engine/DerivativesStructureEngine.ts';
 import { computeKeyLevelsAndSession } from './server/engine/KeyLevelsSessionEngine.ts';
 import { computeMarketMicrostructure } from './server/engine/MicrostructureEngine.ts';
+import { analyzeOrderFlow } from './server/engine/OrderFlowEngine.ts';
+import { detectInverseFairValueGaps } from './server/engine/IfvgDetector.ts';
+import { analyzeIctConcepts } from './server/engine/IctEngine.ts';
+import { evaluatePlaybookDecision } from './server/engine/PlaybookDecisionEngine.ts';
+import {
+  OrderExecutionEngine,
+  type OmsExecutionMode,
+  type OmsOrderIntent,
+} from './server/engine/OrderExecutionEngine.ts';
 import {
   classifySymbolSector,
   computeMarketBreadthAndSectors,
@@ -148,18 +159,125 @@ export function getRegisteredRoutes(
   return routes;
 }
 
+function asyncHandler(
+  fn: (req: Request, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+function isFaultInjectionAllowed(): boolean {
+  return (
+    process.env.NODE_ENV === 'test' ||
+    Boolean(process.env.NODE_TEST_CONTEXT) ||
+    process.env.ALLOW_TEST_FAULT_INJECTION === 'true'
+  );
+}
+
+function timingSafeSecretEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 export async function createApp(options: CreateAppOptions = {}) {
   const app = express();
+  for (const method of ['get', 'post', 'put', 'patch', 'delete'] as const) {
+    const orig = app[method].bind(app) as (...args: unknown[]) => unknown;
+    (app as unknown as Record<string, (...args: unknown[]) => unknown>)[method] = (
+      ...args: unknown[]
+    ) => {
+      if (args.length <= 1) return orig(...args);
+      const [routePath, ...handlers] = args;
+      const wrapped = handlers.map((h) =>
+        typeof h === 'function' && (h as (...a: unknown[]) => unknown).length <= 3
+          ? asyncHandler(h as (req: Request, res: Response, next: NextFunction) => Promise<void> | void)
+          : h
+      );
+      return orig(routePath, ...wrapped);
+    };
+  }
   app.use(express.json({ limit: '2mb' }));
+
+  // Baseline security headers & configurable CORS allowlist
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.length > 0) {
+      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Api-Key');
+      }
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
+  // Optional production admin/mutation auth middleware when RADAR_ADMIN_API_KEY is configured
+  const protectedMutationPrefixes = [
+    '/api/system/',
+    '/api/notify/external/',
+    '/api/position-sentinel/',
+    '/api/paper-ledger',
+    '/api/oms/',
+    '/api/scheduler/control',
+    '/api/smc-scan/',
+    '/api/paper-monitor/',
+    '/api/auto-backtest/',
+  ];
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const adminKey = (process.env.RADAR_ADMIN_API_KEY || '').trim();
+    if (!adminKey) {
+      next();
+      return;
+    }
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+    const requiresAuth = protectedMutationPrefixes.some((p) => req.path.startsWith(p));
+    if (!requiresAuth) {
+      next();
+      return;
+    }
+    const authHeader = String(req.headers.authorization || '');
+    const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const headerKey = String(req.headers['x-api-key'] || '').trim();
+    const candidateKey = bearer || headerKey;
+    if (!candidateKey || !timingSafeSecretEquals(candidateKey, adminKey)) {
+      res.status(401).json({
+        error: 'UNAUTHORIZED: 需要有效的 RADAR_ADMIN_API_KEY (Authorization: Bearer 或 x-api-key)',
+      });
+      return;
+    }
+    next();
+  });
 
   const db = new RadarDatabase(options.customDbPath);
 
   const adapters: Record<ExchangeId, ExchangeAdapter> = {
     binance_usdm:
-      options.customAdapters?.binance_usdm ?? new BinanceFuturesAdapter(),
+      options.customAdapters?.binance_usdm ??
+      new BinanceFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(600, 60_000) }),
     bybit_linear:
-      options.customAdapters?.bybit_linear ?? new BybitFuturesAdapter(),
-    bingx_swap: options.customAdapters?.bingx_swap ?? new BingXFuturesAdapter(),
+      options.customAdapters?.bybit_linear ??
+      new BybitFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(500, 60_000) }),
+    bingx_swap:
+      options.customAdapters?.bingx_swap ??
+      new BingXFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(300, 60_000) }),
     demo_synthetic:
       options.customAdapters?.demo_synthetic ?? new DemoExchangeAdapter(),
   };
@@ -415,6 +533,7 @@ export async function createApp(options: CreateAppOptions = {}) {
 
     try {
       if (
+        isFaultInjectionAllowed() &&
         resolvedMode === 'live' &&
         req.headers['x-simulate-exchange-failure'] === '1'
       ) {
@@ -1120,7 +1239,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         };
       }
 
-      // Attach informational BTC K-line overlap summary using preloaded cached/demo K-lines — zero extra HTTP calls
+      // Attach informational BTC K-line overlap summary + 4-Playbook Traffic-Light decision using preloaded cached/demo K-lines — zero extra HTTP calls
       for (const candidateItem of scanResult.candidates) {
         const symKlines = cachedKlinesMap.get(candidateItem.symbol);
         const hasCached =
@@ -1133,6 +1252,72 @@ export async function createApp(options: CreateAppOptions = {}) {
           btcKlines15m: btcK15,
           btcKlines1h: btcK1h,
           hasCachedData: hasCached,
+        });
+
+        const k15mCached = symKlines?.['15m'] ?? [];
+        const cachedSmcEntry = atomicSmcMap.get(candidateItem.symbol) as
+          | Partial<SmcAnalysisResult>
+          | undefined;
+        const cachedAtr =
+          typeof cachedSmcEntry?.atr14 === 'number' && cachedSmcEntry.atr14 > 0
+            ? cachedSmcEntry.atr14
+            : null;
+        const cachedIfvg =
+          k15mCached.length >= 6
+            ? detectInverseFairValueGaps(k15mCached, { atr14: cachedAtr })
+            : cachedSmcEntry?.ifvgAnalysis ?? null;
+        const cachedIct =
+          cachedSmcEntry?.ictAnalysis ??
+          (k15mCached.length >= 12
+            ? analyzeIctConcepts({
+                symbol: candidateItem.symbol,
+                timeframe: '15m',
+                klines: k15mCached,
+                atr14: cachedAtr,
+                premiumDiscount: cachedSmcEntry?.premiumDiscount ?? null,
+                fvg: cachedSmcEntry?.fvg ?? null,
+                ifvgAnalysis: cachedIfvg,
+              })
+            : null);
+        const cachedOf =
+          k15mCached.length >= 8
+            ? analyzeOrderFlow({
+                symbol: candidateItem.symbol,
+                timeframe: '15m',
+                klines: k15mCached,
+                atr14: cachedAtr,
+              })
+            : null;
+        const lightSmc = cachedSmcEntry
+          ? ({
+              ...cachedSmcEntry,
+              actionState: candidateItem.smcActionState,
+              intendedDirection: candidateItem.intendedDirection,
+              tradePlan: cachedSmcEntry.tradePlan ?? null,
+            } as SmcAnalysisResult)
+          : null;
+        const btcRegimeState = scanResult.btcMarketRegime?.state;
+        const btcHtfBias: 'BULL' | 'BEAR' | 'NEUTRAL' | null =
+          btcRegimeState === 'BULL_TREND'
+            ? 'BULL'
+            : btcRegimeState === 'BEAR_TREND'
+              ? 'BEAR'
+              : null;
+        candidateItem.playbookDecision = evaluatePlaybookDecision({
+          symbol: candidateItem.symbol,
+          lastPrice: candidateItem.lastPrice,
+          smcAnalysis: lightSmc,
+          ifvgAnalysis: cachedIfvg,
+          ictAnalysis: cachedIct,
+          orderFlow: cachedOf,
+          earlyIgnition: candidateItem.earlyIgnition ?? null,
+          isLowLiquidity: candidateItem.isLowLiquidity,
+          stale: candidateItem.provenance?.stale ?? false,
+          btcHtfBias,
+          relativeBtcStrengthPct:
+            typeof candidateItem.relativeBtcStrength === 'number'
+              ? candidateItem.relativeBtcStrength
+              : null,
         });
       }
 
@@ -1189,6 +1374,7 @@ export async function createApp(options: CreateAppOptions = {}) {
           entryZoneSummary: c.entryZoneSummary,
           tradeHorizon: c.tradeHorizon,
           missingGates: c.missingGates,
+          playbookDecision: c.playbookDecision,
         }));
         const compactSmcStatus = scanResult.smcScanStatus
           ? {
@@ -2255,6 +2441,48 @@ export async function createApp(options: CreateAppOptions = {}) {
         }
       });
 
+      const primaryTfKlines =
+        primaryTimeframe === '5m'
+          ? k5m.klines
+          : primaryTimeframe === '1h'
+            ? k1h.klines
+            : primaryTimeframe === '4h'
+              ? k4h.klines
+              : k15m.klines;
+      const ifvgAnalysis =
+        smcAnalysis.ifvgAnalysis ??
+        detectInverseFairValueGaps(primaryTfKlines, { atr14: smcAnalysis.atr14 });
+      const ictAnalysis =
+        smcAnalysis.ictAnalysis ??
+        analyzeIctConcepts({
+          symbol,
+          timeframe: primaryTimeframe,
+          klines: primaryTfKlines,
+          atr14: smcAnalysis.atr14,
+          premiumDiscount: smcAnalysis.premiumDiscount ?? null,
+          fvg: smcAnalysis.fvg ?? null,
+          ifvgAnalysis,
+        });
+      const orderFlowAnalysis = analyzeOrderFlow({
+        symbol,
+        timeframe: primaryTimeframe,
+        klines: primaryTfKlines,
+        atr14: smcAnalysis.atr14,
+        microstructure,
+      });
+      const playbookDecision = evaluatePlaybookDecision({
+        symbol,
+        lastPrice: candidate.lastPrice,
+        smcAnalysis,
+        ifvgAnalysis,
+        ictAnalysis,
+        orderFlow: orderFlowAnalysis,
+        earlyIgnition: candidate.earlyIgnition ?? null,
+        isLowLiquidity: candidate.isLowLiquidity,
+        stale: detailProvenance.stale,
+      });
+      candidate.playbookDecision = playbookDecision;
+
       const responsePayload: SymbolDetailResponse = {
         safety: TRADING_SAFETY_FLAGS,
         mode: resolvedMode,
@@ -2297,6 +2525,10 @@ export async function createApp(options: CreateAppOptions = {}) {
           },
         },
         smcAnalysis,
+        ifvgAnalysis,
+        ictAnalysis,
+        orderFlowAnalysis,
+        playbookDecision,
         entryZoneAnalysis,
         tradeHorizon,
         btcCorrelation,
@@ -3358,6 +3590,135 @@ export async function createApp(options: CreateAppOptions = {}) {
     });
   });
 
+  // 7B. Safe OMS Execution Skeleton + Shared PortfolioRiskGuard + Kill-Switch + Reconciliation (Defaults strictly to PAPER_ONLY)
+  const orderExecutionEngine = new OrderExecutionEngine({
+    mode: 'PAPER_ONLY',
+    onAlert: (ev) => {
+      if (
+        ev.event === 'KILL_SWITCH_ENGAGED' ||
+        ev.event === 'ORDER_FILLED' ||
+        ev.event === 'ORDER_AWAITING_CONFIRM'
+      ) {
+        console.log(`[OMS:${ev.event}] ${ev.detailZh}`);
+      }
+    },
+  });
+  app.locals.orderExecutionEngine = orderExecutionEngine;
+
+  app.get('/api/oms/status', (_req: Request, res: Response) => {
+    res.json(orderExecutionEngine.getStatus());
+  });
+
+  app.post('/api/oms/mode', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { mode?: OmsExecutionMode };
+    const allowedModes: OmsExecutionMode[] = [
+      'PAPER_ONLY',
+      'SEMI_AUTO_CONFIRM',
+      'AUTO_PAPER',
+      'LIVE_ENABLED',
+    ];
+    if (!body.mode || !allowedModes.includes(body.mode)) {
+      res.status(400).json({ error: 'INVALID_OMS_MODE', allowedModes });
+      return;
+    }
+    const result = orderExecutionEngine.setMode(body.mode);
+    if (!result.ok) {
+      res.status(403).json({
+        error: 'LIVE_EXECUTION_LOCKED',
+        detailZh: result.detailZh,
+        status: orderExecutionEngine.getStatus(),
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      detailZh: result.detailZh,
+      status: orderExecutionEngine.getStatus(),
+    });
+  });
+
+  app.post('/api/oms/submit', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Partial<OmsOrderIntent>;
+    if (
+      !body.symbol ||
+      (body.side !== 'LONG' && body.side !== 'SHORT') ||
+      typeof body.entryPrice !== 'number' ||
+      typeof body.stopLoss !== 'number' ||
+      typeof body.tp1 !== 'number'
+    ) {
+      res.status(400).json({
+        error: 'INVALID_ORDER_INTENT',
+        detailZh: '缺少必要委託欄位：symbol、side (LONG/SHORT)、entryPrice、stopLoss、tp1',
+      });
+      return;
+    }
+    const order = await orderExecutionEngine.submitOrderIntent({
+      clientOrderId: body.clientOrderId,
+      symbol: body.symbol,
+      side: body.side,
+      entryPrice: body.entryPrice,
+      stopLoss: body.stopLoss,
+      tp1: body.tp1,
+      tp2: body.tp2 ?? null,
+      sizeMultiplier: body.sizeMultiplier,
+      orderType: body.orderType,
+      playbook: body.playbook,
+      trafficLight: body.trafficLight,
+    });
+    res.json({
+      order,
+      status: orderExecutionEngine.getStatus(),
+    });
+  });
+
+  app.post('/api/oms/orders/:id/confirm', async (req: Request, res: Response) => {
+    const order = await orderExecutionEngine.confirmOrder(String(req.params.id || ''));
+    if (!order) {
+      res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    res.json({ order, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/orders/:id/cancel', async (req: Request, res: Response) => {
+    const order = await orderExecutionEngine.cancelOrder(String(req.params.id || ''));
+    if (!order) {
+      res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    res.json({ order, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/orders/:id/close', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { exitPrice?: number };
+    if (typeof body.exitPrice !== 'number' || !(body.exitPrice > 0)) {
+      res.status(400).json({ error: 'INVALID_EXIT_PRICE' });
+      return;
+    }
+    const order = await orderExecutionEngine.closeOrder(String(req.params.id || ''), body.exitPrice);
+    if (!order) {
+      res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    res.json({ order, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/kill-switch', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { action?: 'engage' | 'reset'; reason?: string };
+    if (body.action === 'reset') {
+      orderExecutionEngine.resetKillSwitch();
+      res.json({ ok: true, status: orderExecutionEngine.getStatus() });
+      return;
+    }
+    const result = await orderExecutionEngine.engageKillSwitch(body.reason || '使用者手動緊急熔斷');
+    res.json({ ok: true, ...result, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/reconcile', async (_req: Request, res: Response) => {
+    const report = await orderExecutionEngine.reconcileWithExchange();
+    res.json({ report, status: orderExecutionEngine.getStatus() });
+  });
+
   // 8. Background Scanner Scheduler Endpoints (Dry-Run Notifications Only)
   app.get('/api/scheduler/status', (_req: Request, res: Response) => {
     res.json(scheduler.getStatus());
@@ -3470,6 +3831,7 @@ export async function createApp(options: CreateAppOptions = {}) {
 
     try {
       if (
+        isFaultInjectionAllowed() &&
         resolvedMode === 'live' &&
         req.headers['x-simulate-exchange-failure'] === '1'
       ) {
@@ -3854,9 +4216,10 @@ export async function createApp(options: CreateAppOptions = {}) {
     );
     const createBackup = req.body?.createBackup !== false;
     const simulateBusyRetries =
+      isFaultInjectionAllowed() &&
       typeof req.body?.simulateBusyRetries === 'number' &&
       req.body.simulateBusyRetries > 0
-        ? req.body.simulateBusyRetries
+        ? Math.min(20, Math.floor(req.body.simulateBusyRetries))
         : 0;
     res.json(
       smcBatchScanner.runDatabaseCheck({
@@ -4323,7 +4686,10 @@ export async function createApp(options: CreateAppOptions = {}) {
         return;
       }
 
-      if (simulateHttpStatus === 429 || simulateHttpStatus === 503) {
+      if (
+        isFaultInjectionAllowed() &&
+        (simulateHttpStatus === 429 || simulateHttpStatus === 503)
+      ) {
         await paperShadowMonitor.start({
           exchange,
           runImmediateCycle: false,
@@ -4909,6 +5275,13 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
   );
 
+  app.use('/api', (req: Request, res: Response) => {
+    res.status(404).json({
+      error: `API_NOT_FOUND: ${req.method} ${req.originalUrl}`,
+      safety: TRADING_SAFETY_FLAGS,
+    });
+  });
+
   if (!options.skipViteMiddleware) {
     if (process.env.NODE_ENV !== 'production') {
       process.env.DISABLE_HMR = 'true';
@@ -4952,11 +5325,13 @@ export async function createApp(options: CreateAppOptions = {}) {
 
   app.locals.paperShadowMonitor = paperShadowMonitor;
   app.locals.smcBatchScanner = smcBatchScanner;
+  app.locals.scheduler = scheduler;
   app.locals.autoBacktestScheduler = autoBacktestScheduler;
   app.locals.externalNotificationService = externalNotificationService;
   app.locals.positionSentinel = positionSentinel;
   app.locals.systemWatchdog = systemWatchdog;
   app.locals.backtestService = backtestService;
+  app.locals.paperMonitorDb = paperMonitorDb;
   app.locals.radarDb = db;
   return app;
 }
@@ -5042,7 +5417,7 @@ if (
     });
 
     let shuttingDown = false;
-    const handleGracefulProcessShutdown = (signal: string) => {
+    const handleGracefulProcessShutdown = (signal: string, exitCode = 0) => {
       if (shuttingDown) return;
       shuttingDown = true;
       const watchdog = app.locals.systemWatchdog as
@@ -5056,6 +5431,12 @@ if (
         | undefined;
       if (sentinel) {
         sentinel.stop();
+      }
+      const bgScheduler = app.locals.scheduler as
+        | BackgroundScannerScheduler
+        | undefined;
+      if (bgScheduler) {
+        bgScheduler.stop();
       }
       const autoBt = app.locals.autoBacktestScheduler as
         | AutoBacktestScheduler
@@ -5073,9 +5454,23 @@ if (
         | SmcBatchScanService
         | undefined;
       if (scanner) {
-        scanner.gracefulShutdown('binance_usdm', `process_${signal}`);
+        for (const ex of ['binance_usdm', 'bybit_linear', 'bingx_swap'] as const) {
+          try {
+            scanner.gracefulShutdown(ex, `process_${signal}`);
+          } catch {
+            // ignore non-active exchange shutdown error
+          }
+        }
       }
       const closeDbAndExit = () => {
+        const pmDb = app.locals.paperMonitorDb as PaperMonitorDatabase | undefined;
+        if (pmDb) {
+          try {
+            pmDb.flushCheckpointToDisk();
+          } catch {
+            // ignore checkpoint flush error
+          }
+        }
         const radarDb = app.locals.radarDb as RadarDatabase | undefined;
         if (radarDb) {
           try {
@@ -5084,7 +5479,7 @@ if (
             // ignore shutdown close error
           }
         }
-        process.exit(0);
+        process.exit(exitCode);
       };
       const forceTimer = setTimeout(() => {
         server.closeAllConnections?.();
@@ -5098,13 +5493,14 @@ if (
       });
     };
 
-    process.once('SIGTERM', () => handleGracefulProcessShutdown('SIGTERM'));
-    process.once('SIGINT', () => handleGracefulProcessShutdown('SIGINT'));
+    process.once('SIGTERM', () => handleGracefulProcessShutdown('SIGTERM', 0));
+    process.once('SIGINT', () => handleGracefulProcessShutdown('SIGINT', 0));
     process.on('unhandledRejection', (reason) => {
       console.error('[CryptoMarketRadar Phase 2] Unhandled Rejection:', reason);
     });
     process.on('uncaughtException', (err) => {
-      console.error('[CryptoMarketRadar Phase 2] Uncaught Exception:', err);
+      console.error('[CryptoMarketRadar Phase 2] Fatal Uncaught Exception:', err);
+      handleGracefulProcessShutdown('uncaughtException', 1);
     });
   });
 }

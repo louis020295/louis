@@ -104,12 +104,21 @@ export type BacktestPlanSimulation =
 export function simulateBacktestPlanTrade(
   plan: TradePlan | null | undefined,
   confirmedKlines: Kline[],
-  pointInTimeFundingRate: number | null
+  pointInTimeFundingRate: number | null,
+  overrides?: {
+    costConfig?: TradingCostConfig;
+    fundingIntervalHours?: number;
+  }
 ): BacktestPlanSimulation | null {
   if (!plan || plan.status !== 'VALID') return null;
-  const priced = pointInTimeFundingRate == null
-    ? plan
-    : { ...plan, fundingRate: pointInTimeFundingRate };
+  const priced: TradePlan = {
+    ...plan,
+    ...(pointInTimeFundingRate != null ? { fundingRate: pointInTimeFundingRate } : {}),
+    ...(overrides?.costConfig ? { costs: overrides.costConfig } : {}),
+    ...(overrides?.fundingIntervalHours && overrides.fundingIntervalHours > 0
+      ? { fundingIntervalHours: overrides.fundingIntervalHours }
+      : {}),
+  };
   const outcome = evaluateSharedTradePlanForBacktest(priced, confirmedKlines);
   const future = confirmedKlines.filter(
     (bar) => bar.openTime > priced.createdAtBarCloseMs
@@ -661,10 +670,19 @@ export class BacktestEngine {
       }
     };
 
+    const barsPer24h = Math.max(1, Math.round((24 * 60 * 60 * 1000) / tfDurationMs));
+    const effectiveVolumeTimeframe = '15m' as const;
+    const effectiveAggregationWindow =
+      DEFAULT_AGGREGATION_WINDOWS[effectiveVolumeTimeframe];
+
     const simulatePlanTrade = (
       plan: TradePlan | null | undefined,
       pointInTimeFundingRate: number | null
-    ) => simulateBacktestPlanTrade(plan, confirmedKlines, pointInTimeFundingRate);
+    ) =>
+      simulateBacktestPlanTrade(plan, confirmedKlines, pointInTimeFundingRate, {
+        costConfig: resolvedCostConfig,
+        fundingIntervalHours: input.fundingIntervalHours ?? undefined,
+      });
 
     // Walk forward bar-by-bar strictly without lookahead
     // At any evaluated index i >= 30, historical baseline MUST strictly use ONLY the 30 confirmed bars BEFORE bar i: [i - 30, i)
@@ -682,8 +700,8 @@ export class BacktestEngine {
         exchange,
         currentVolume: signalBar.quoteVolume,
         historicalVolumes: baselineQuoteVolumes,
-        volumeTimeframe: '15m',
-        aggregationWindow: DEFAULT_AGGREGATION_WINDOWS['15m'],
+        volumeTimeframe: effectiveVolumeTimeframe,
+        aggregationWindow: effectiveAggregationWindow,
         volumeMetric: 'quoteVolume',
         baseProvenance: provenance,
       });
@@ -776,15 +794,21 @@ export class BacktestEngine {
       const pointInTimeFunding = pitOiFunding.fundingRate;
 
       const lookbackRefBar =
-        visibleHistory[Math.max(0, visibleHistory.length - 24)];
+        visibleHistory[Math.max(0, visibleHistory.length - barsPer24h)];
       const rollingChangePct =
         lookbackRefBar.open > 0
           ? ((signalBar.close - lookbackRefBar.open) / lookbackRefBar.open) *
             100
           : 0;
-      const rollingQuoteVol24 = visibleHistory
-        .slice(-24)
-        .reduce((sum, b) => sum + b.quoteVolume, 0);
+      const volWindowBars = visibleHistory.slice(-barsPer24h);
+      const rawRollingQuoteVol = volWindowBars.reduce(
+        (sum, b) => sum + (Number.isFinite(b.quoteVolume) ? Math.max(0, b.quoteVolume) : 0),
+        0
+      );
+      const rollingQuoteVol24 =
+        volWindowBars.length > 0 && volWindowBars.length < barsPer24h
+          ? rawRollingQuoteVol * (barsPer24h / volWindowBars.length)
+          : rawRollingQuoteVol;
 
       // Run the exact same MarketScanner rule engine on the point-in-time bar snapshot (no future bars, no future OI/Funding)
       const barTicker: MarketTicker = {
@@ -795,7 +819,7 @@ export class BacktestEngine {
         bidPrice: Number((signalBar.close * 0.9999).toPrecision(8)),
         askPrice: Number((signalBar.close * 1.0001).toPrecision(8)),
         priceChangePercent24h: Number(rollingChangePct.toFixed(2)),
-        quoteVolume24h: Math.max(rollingQuoteVol24, 25_000_000),
+        quoteVolume24h: rollingQuoteVol24 > 0 ? rollingQuoteVol24 : 0,
         latestConfirmed15mQuoteVolume: signalBar.quoteVolume,
         fundingRate: pointInTimeFunding,
         nextFundingTime: signalBar.closeTime + 3600_000,
@@ -807,7 +831,7 @@ export class BacktestEngine {
       const stepScan = runMarketScan([barTicker], provenance, {
         exchange,
         mode: provenance.isDemo ? 'demo' : 'live',
-        volumeTimeframe: '15m',
+        volumeTimeframe: effectiveVolumeTimeframe,
         currentVolume15mMap: new Map([[symbol, signalBar.quoteVolume]]),
         historicalVolumeMap: new Map([[symbol, baselineQuoteVolumes]]),
       });
@@ -837,6 +861,10 @@ export class BacktestEngine {
         },
         openInterest: pointInTimeOi,
         fundingRate: pointInTimeFunding,
+        fundingIntervalHours: input.fundingIntervalHours ?? null,
+        costConfig: resolvedCostConfig,
+        quoteVolume24h: barTicker.quoteVolume24h,
+        priceChangePercent24h: barTicker.priceChangePercent24h,
         historicalVolume: volAnomaly,
         isLowLiquidity: stepCandidate?.isLowLiquidity ?? false,
         extremeFunding: stepCandidate?.extremeFunding ?? false,
@@ -961,7 +989,7 @@ export class BacktestEngine {
             historyPassed:
               volAnomaly.status === 'READY' && !volAnomaly.baselineUnstable,
             liquidityPassed: !(stepCandidate?.isLowLiquidity ?? false),
-            momentumPassed: Math.abs(rollingChangePct) >= 0,
+            momentumPassed: Math.abs(rollingChangePct) >= 3.0,
             smcPassed: isTradeSignal,
             oiFundingPointInTimePassed: true,
           },
