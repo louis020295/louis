@@ -30,6 +30,7 @@ import { KlineSmcChart } from './components/KlineSmcChart.tsx';
 import { MarketBreadthSectorPanel } from './components/MarketBreadthSectorPanel.tsx';
 import { MicrostructureCard } from './components/MicrostructureCard.tsx';
 import { OrderFlowPanel } from './components/OrderFlowPanel.tsx';
+import { OmsControlPanel } from './components/OmsControlPanel.tsx';
 import { PositionRiskPlannerCard } from './components/PositionRiskPlannerCard.tsx';
 import {
   AddPositionSentinelInput,
@@ -6613,6 +6614,12 @@ export default function App() {
                       }}
                     />
                   )}
+
+                  {/* Safe OMS Execution Skeleton & Live PortfolioRiskGuard Panel (Paper-Only Default) */}
+                  <OmsControlPanel
+                    decision={symbolDetail.playbookDecision ?? null}
+                    currentPrice={symbolDetail.candidate?.lastPrice ?? null}
+                  />
 
                   {/* Workstation 4-Tab Segmented Navigation */}
                   <div className="apple-segmented-track flex flex-wrap items-center gap-1 p-1 text-xs">

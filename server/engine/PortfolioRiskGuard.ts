@@ -130,6 +130,16 @@ export class PortfolioRiskGuard {
     this.activePositions.push(pos);
   }
 
+  /** Immediately releases an open position slot on close/cancel (used by live/paper OMS). */
+  releaseOpenPosition(id: string): void {
+    this.activePositions = this.activePositions.filter((p) => p.id !== id);
+  }
+
+  /** Releases all open position slots (used by emergency kill-switch flatten). */
+  clearOpenPositions(): void {
+    this.activePositions = [];
+  }
+
   /** Records a realized trade close and updates daily PnL, StoplossGuard, and LowProfitPairs locks. */
   recordClosedTrade(trade: ClosedTradeRecord): void {
     this.closedHistory.push(trade);

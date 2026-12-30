@@ -14,6 +14,7 @@ import { analyzeOrderFlow } from '../server/engine/OrderFlowEngine.ts';
 import { aggregateClosedHtfKlines } from '../server/engine/PlaybookBacktestEvaluator.ts';
 import { evaluatePlaybookDecision } from '../server/engine/PlaybookDecisionEngine.ts';
 import { PortfolioRiskGuard } from '../server/engine/PortfolioRiskGuard.ts';
+import { OrderExecutionEngine } from '../server/engine/OrderExecutionEngine.ts';
 import { evaluateSmcStructure, SMC_RULE_VERSION } from '../server/engine/SmcRuleEngine.ts';
 import {
   buildTradePlan,
@@ -1212,5 +1213,163 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
     });
     assert.equal(noL2OfOnly.primaryPlaybook, 'ORDER_FLOW_SETUP');
     assert.equal(noL2OfOnly.trafficLight, 'YELLOW', 'Standalone altcoin OrderFlow without live L2 book must stay YELLOW');
+  });
+
+  it('18. OrderExecutionEngine: hard-locks LIVE, validates brackets, enforces idempotency, semi-auto confirm, kill-switch & reconciliation', async () => {
+    const oms = new OrderExecutionEngine({ mode: 'LIVE_ENABLED' });
+    assert.equal(oms.getStatus().mode, 'PAPER_ONLY', 'LIVE_ENABLED must fall back to PAPER_ONLY without env unlock & live adapter');
+    assert.equal(oms.setMode('LIVE_ENABLED').ok, false, 'setMode(LIVE_ENABLED) must be rejected while locked');
+
+    // Invalid bracket (SL above entry for LONG) -> REJECTED
+    const bad = await oms.submitOrderIntent({
+      symbol: 'BTCUSDT',
+      side: 'LONG',
+      entryPrice: 70000,
+      stopLoss: 71000,
+      tp1: 72000,
+    });
+    assert.equal(bad.status, 'REJECTED');
+    assert.equal(bad.blockReason, 'INVALID_BRACKET');
+
+    // Switch to SEMI_AUTO_CONFIRM -> holds in AWAITING_CONFIRMATION + idempotent
+    assert.equal(oms.setMode('SEMI_AUTO_CONFIRM').ok, true);
+    const ord1 = await oms.submitOrderIntent({
+      clientOrderId: 'idem-btc-1',
+      symbol: 'BTCUSDT',
+      side: 'LONG',
+      entryPrice: 70000,
+      stopLoss: 69000,
+      tp1: 71250,
+      tp2: 72800,
+      orderType: 'LIMIT',
+    });
+    assert.equal(ord1.status, 'AWAITING_CONFIRMATION');
+    assert.equal(ord1.bracket.tp1ClosePct, 50);
+    assert.equal(ord1.bracket.tp2ClosePct, 50);
+
+    const dup = await oms.submitOrderIntent({
+      clientOrderId: 'idem-btc-1',
+      symbol: 'BTCUSDT',
+      side: 'LONG',
+      entryPrice: 70000,
+      stopLoss: 69000,
+      tp1: 71250,
+      tp2: 72800,
+    });
+    assert.equal(dup.id, ord1.id, 'Duplicate clientOrderId must return existing order');
+
+    // Confirm order -> syncs hard stop on adapter + healthy reconciliation
+    const confirmed = await oms.confirmOrder(ord1.id);
+    assert.equal(confirmed?.status, 'OPEN');
+    assert.equal(confirmed?.bracket.hardStopSyncedOnExchange, true);
+
+    const rec = await oms.reconcileWithExchange();
+    assert.equal(rec.healthy, true);
+    assert.equal(rec.localOpenCount, 1);
+    assert.equal(rec.exchangeOpenCount, 1);
+
+    // Engage Kill-Switch -> cancels open order and blocks new orders
+    const ks = await oms.engageKillSwitch('Unit test emergency');
+    assert.equal(ks.canceledCount, 1);
+    const blocked = await oms.submitOrderIntent({
+      clientOrderId: 'after-ks',
+      symbol: 'ETHUSDT',
+      side: 'LONG',
+      entryPrice: 2000,
+      stopLoss: 1950,
+      tp1: 2100,
+    });
+    assert.equal(blocked.status, 'BLOCKED_BY_RISK_GUARD');
+    assert.equal(blocked.blockReason, 'KILL_SWITCH_ACTIVE');
+  });
+
+  it('19. API Integration: /api/oms/* endpoints enforce PAPER_ONLY lock, semi-auto confirm, reconcile, and admin key', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-oms-api-'));
+    const prevKey = process.env.RADAR_ADMIN_API_KEY;
+    process.env.RADAR_ADMIN_API_KEY = 'oms-secret-key';
+    const app = await createApp({
+      skipViteMiddleware: true,
+      customDbPath: path.join(tmpDir, 'oms.sqlite'),
+    });
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const addr = server.address() as { port: number };
+    const base = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // GET status is public & defaults to PAPER_ONLY
+      const stRes = await fetch(`${base}/api/oms/status`);
+      assert.equal(stRes.status, 200);
+      const stJson = (await stRes.json()) as { mode: string; liveExecutionUnlocked: boolean };
+      assert.equal(stJson.mode, 'PAPER_ONLY');
+      assert.equal(stJson.liveExecutionUnlocked, false);
+
+      // Unauthenticated mutation -> 401
+      const unauth = await fetch(`${base}/api/oms/mode`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'SEMI_AUTO_CONFIRM' }),
+      });
+      assert.equal(unauth.status, 401);
+
+      const authHeaders = {
+        'Content-Type': 'application/json',
+        'x-api-key': 'oms-secret-key',
+      };
+
+      // LIVE_ENABLED -> 403 locked
+      const liveAttempt = await fetch(`${base}/api/oms/mode`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ mode: 'LIVE_ENABLED' }),
+      });
+      assert.equal(liveAttempt.status, 403);
+
+      // Switch to SEMI_AUTO_CONFIRM -> submit -> confirm -> reconcile
+      const modeOk = await fetch(`${base}/api/oms/mode`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ mode: 'SEMI_AUTO_CONFIRM' }),
+      });
+      assert.equal(modeOk.status, 200);
+
+      const subRes = await fetch(`${base}/api/oms/submit`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          symbol: 'SOLUSDT',
+          side: 'LONG',
+          entryPrice: 100,
+          stopLoss: 98,
+          tp1: 102.5,
+          tp2: 105.5,
+        }),
+      });
+      assert.equal(subRes.status, 200);
+      const subJson = (await subRes.json()) as { order: { id: string; status: string } };
+      assert.equal(subJson.order.status, 'AWAITING_CONFIRMATION');
+
+      const confRes = await fetch(`${base}/api/oms/orders/${subJson.order.id}/confirm`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      assert.equal(confRes.status, 200);
+      const confJson = (await confRes.json()) as { order: { status: string; bracket: { hardStopSyncedOnExchange: boolean } } };
+      assert.equal(confJson.order.status, 'OPEN');
+      assert.equal(confJson.order.bracket.hardStopSyncedOnExchange, true);
+
+      const recRes = await fetch(`${base}/api/oms/reconcile`, {
+        method: 'POST',
+        headers: authHeaders,
+      });
+      assert.equal(recRes.status, 200);
+      const recJson = (await recRes.json()) as { report: { healthy: boolean } };
+      assert.equal(recJson.report.healthy, true);
+    } finally {
+      if (prevKey === undefined) delete process.env.RADAR_ADMIN_API_KEY;
+      else process.env.RADAR_ADMIN_API_KEY = prevKey;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

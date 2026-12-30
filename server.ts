@@ -41,6 +41,11 @@ import { detectInverseFairValueGaps } from './server/engine/IfvgDetector.ts';
 import { analyzeIctConcepts } from './server/engine/IctEngine.ts';
 import { evaluatePlaybookDecision } from './server/engine/PlaybookDecisionEngine.ts';
 import {
+  OrderExecutionEngine,
+  type OmsExecutionMode,
+  type OmsOrderIntent,
+} from './server/engine/OrderExecutionEngine.ts';
+import {
   classifySymbolSector,
   computeMarketBreadthAndSectors,
 } from './server/engine/SectorBreadthEngine.ts';
@@ -227,6 +232,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     '/api/notify/external/',
     '/api/position-sentinel/',
     '/api/paper-ledger',
+    '/api/oms/',
     '/api/scheduler/control',
     '/api/smc-scan/',
     '/api/paper-monitor/',
@@ -3582,6 +3588,135 @@ export async function createApp(options: CreateAppOptions = {}) {
       trackComparisonLive: db.getPaperTrackComparisonStats(false),
       trackComparisonAll: db.getPaperTrackComparisonStats(true),
     });
+  });
+
+  // 7B. Safe OMS Execution Skeleton + Shared PortfolioRiskGuard + Kill-Switch + Reconciliation (Defaults strictly to PAPER_ONLY)
+  const orderExecutionEngine = new OrderExecutionEngine({
+    mode: 'PAPER_ONLY',
+    onAlert: (ev) => {
+      if (
+        ev.event === 'KILL_SWITCH_ENGAGED' ||
+        ev.event === 'ORDER_FILLED' ||
+        ev.event === 'ORDER_AWAITING_CONFIRM'
+      ) {
+        console.log(`[OMS:${ev.event}] ${ev.detailZh}`);
+      }
+    },
+  });
+  app.locals.orderExecutionEngine = orderExecutionEngine;
+
+  app.get('/api/oms/status', (_req: Request, res: Response) => {
+    res.json(orderExecutionEngine.getStatus());
+  });
+
+  app.post('/api/oms/mode', (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { mode?: OmsExecutionMode };
+    const allowedModes: OmsExecutionMode[] = [
+      'PAPER_ONLY',
+      'SEMI_AUTO_CONFIRM',
+      'AUTO_PAPER',
+      'LIVE_ENABLED',
+    ];
+    if (!body.mode || !allowedModes.includes(body.mode)) {
+      res.status(400).json({ error: 'INVALID_OMS_MODE', allowedModes });
+      return;
+    }
+    const result = orderExecutionEngine.setMode(body.mode);
+    if (!result.ok) {
+      res.status(403).json({
+        error: 'LIVE_EXECUTION_LOCKED',
+        detailZh: result.detailZh,
+        status: orderExecutionEngine.getStatus(),
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      detailZh: result.detailZh,
+      status: orderExecutionEngine.getStatus(),
+    });
+  });
+
+  app.post('/api/oms/submit', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as Partial<OmsOrderIntent>;
+    if (
+      !body.symbol ||
+      (body.side !== 'LONG' && body.side !== 'SHORT') ||
+      typeof body.entryPrice !== 'number' ||
+      typeof body.stopLoss !== 'number' ||
+      typeof body.tp1 !== 'number'
+    ) {
+      res.status(400).json({
+        error: 'INVALID_ORDER_INTENT',
+        detailZh: '缺少必要委託欄位：symbol、side (LONG/SHORT)、entryPrice、stopLoss、tp1',
+      });
+      return;
+    }
+    const order = await orderExecutionEngine.submitOrderIntent({
+      clientOrderId: body.clientOrderId,
+      symbol: body.symbol,
+      side: body.side,
+      entryPrice: body.entryPrice,
+      stopLoss: body.stopLoss,
+      tp1: body.tp1,
+      tp2: body.tp2 ?? null,
+      sizeMultiplier: body.sizeMultiplier,
+      orderType: body.orderType,
+      playbook: body.playbook,
+      trafficLight: body.trafficLight,
+    });
+    res.json({
+      order,
+      status: orderExecutionEngine.getStatus(),
+    });
+  });
+
+  app.post('/api/oms/orders/:id/confirm', async (req: Request, res: Response) => {
+    const order = await orderExecutionEngine.confirmOrder(String(req.params.id || ''));
+    if (!order) {
+      res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    res.json({ order, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/orders/:id/cancel', async (req: Request, res: Response) => {
+    const order = await orderExecutionEngine.cancelOrder(String(req.params.id || ''));
+    if (!order) {
+      res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    res.json({ order, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/orders/:id/close', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { exitPrice?: number };
+    if (typeof body.exitPrice !== 'number' || !(body.exitPrice > 0)) {
+      res.status(400).json({ error: 'INVALID_EXIT_PRICE' });
+      return;
+    }
+    const order = await orderExecutionEngine.closeOrder(String(req.params.id || ''), body.exitPrice);
+    if (!order) {
+      res.status(404).json({ error: 'ORDER_NOT_FOUND' });
+      return;
+    }
+    res.json({ order, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/kill-switch', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { action?: 'engage' | 'reset'; reason?: string };
+    if (body.action === 'reset') {
+      orderExecutionEngine.resetKillSwitch();
+      res.json({ ok: true, status: orderExecutionEngine.getStatus() });
+      return;
+    }
+    const result = await orderExecutionEngine.engageKillSwitch(body.reason || '使用者手動緊急熔斷');
+    res.json({ ok: true, ...result, status: orderExecutionEngine.getStatus() });
+  });
+
+  app.post('/api/oms/reconcile', async (_req: Request, res: Response) => {
+    const report = await orderExecutionEngine.reconcileWithExchange();
+    res.json({ report, status: orderExecutionEngine.getStatus() });
   });
 
   // 8. Background Scanner Scheduler Endpoints (Dry-Run Notifications Only)
