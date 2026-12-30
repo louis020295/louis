@@ -7,9 +7,11 @@ import { describe, it } from 'node:test';
 import { createApp } from '../server.ts';
 import { PaperMonitorDatabase } from '../server/db/PaperMonitorDatabase.ts';
 import { RadarDatabase } from '../server/db/RadarDatabase.ts';
+import { analyzeIctConcepts } from '../server/engine/IctEngine.ts';
 import { detectInverseFairValueGaps } from '../server/engine/IfvgDetector.ts';
 import { computeKeyLevelsAndSession } from '../server/engine/KeyLevelsSessionEngine.ts';
 import { analyzeOrderFlow } from '../server/engine/OrderFlowEngine.ts';
+import { aggregateClosedHtfKlines } from '../server/engine/PlaybookBacktestEvaluator.ts';
 import { evaluatePlaybookDecision } from '../server/engine/PlaybookDecisionEngine.ts';
 import { evaluateSmcStructure, SMC_RULE_VERSION } from '../server/engine/SmcRuleEngine.ts';
 import {
@@ -705,6 +707,7 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
       assert.equal(symRes.status, 200);
       const symJson = (await symRes.json()) as SymbolDetailResponse;
       assert.ok(symJson.ifvgAnalysis !== undefined);
+      assert.ok(symJson.ictAnalysis !== undefined);
       assert.ok(symJson.orderFlowAnalysis !== undefined);
       assert.ok(symJson.playbookDecision !== undefined);
 
@@ -722,6 +725,7 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
           candidate: symJson.candidate,
           smcAnalysis: symJson.smcAnalysis,
           ifvgAnalysis: symJson.ifvgAnalysis,
+          ictAnalysis: symJson.ictAnalysis,
           orderFlowAnalysis: symJson.orderFlowAnalysis,
           playbookDecision: symJson.playbookDecision,
         }),
@@ -750,5 +754,103 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
       }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('11. IctEngine: detects London Silver Bullet Killzone, Asian Range, Bullish PO3 Judas Swing & ICT_PO3_KILLZONE playbook', () => {
+    const dayStart = Date.UTC(2026, 9, 15, 0, 0, 0);
+    const bars: Kline[] = [];
+    // 28 bars covering UTC 00:00 -> 06:45 (Asian Range 100.0 – 102.0, Midnight Open = 101.2)
+    for (let i = 0; i < 28; i++) {
+      const openTime = dayStart + i * 900_000;
+      const open = i === 0 ? 101.2 : i % 2 === 0 ? 100.6 : 101.3;
+      const close = i % 2 === 0 ? 101.3 : 100.7;
+      bars.push({
+        openTime,
+        open,
+        high: i === 10 || i === 20 ? 102.0 : 101.6,
+        low: i === 5 ? 100.0 : 100.4,
+        close,
+        volume: 100,
+        quoteVolume: 10_100,
+        closeTime: openTime + 900_000 - 1,
+        isClosed: true,
+      });
+    }
+    // UTC 07:00 (London Killzone + Silver Bullet): Judas Swing sweeps below Asian Low (100.0) to 99.1
+    bars.push({
+      openTime: dayStart + 28 * 900_000,
+      open: 100.4,
+      high: 100.5,
+      low: 99.1,
+      close: 99.5,
+      volume: 250,
+      quoteVolume: 25_000,
+      closeTime: dayStart + 29 * 900_000 - 1,
+      isClosed: true,
+    });
+    // UTC 07:15 (London Silver Bullet): Reclaims above Asian Low (100.0) while still in Discount below Midnight Open (101.2)
+    bars.push({
+      openTime: dayStart + 29 * 900_000,
+      open: 99.5,
+      high: 100.8,
+      low: 99.4,
+      close: 100.6,
+      volume: 320,
+      quoteVolume: 32_200,
+      closeTime: dayStart + 30 * 900_000 - 1,
+      isClosed: true,
+    });
+
+    const ict = analyzeIctConcepts({
+      symbol: 'ETHUSDT',
+      timeframe: '15m',
+      klines: bars,
+      atr14: 0.7,
+    });
+
+    assert.equal(ict.available, true);
+    assert.equal(ict.killzone, 'LONDON_KILLZONE');
+    assert.equal(ict.silverBullet, 'LONDON_SB');
+    assert.equal(ict.inKillzone, true);
+    assert.ok(ict.asianRange !== null);
+    assert.equal(ict.asianRange!.low, 100);
+    assert.equal(ict.asianRange!.high, 102);
+    assert.equal(ict.judasSwing.detected, true);
+    assert.equal(ict.judasSwing.direction, 'BULL_REVERSAL');
+    assert.equal(ict.bias, 'BULLISH');
+    assert.equal(ict.setupType, 'PO3_JUDAS_REVERSAL');
+    assert.ok(ict.score >= 52);
+
+    const decision = evaluatePlaybookDecision({
+      symbol: 'ETHUSDT',
+      lastPrice: 100.6,
+      ictAnalysis: ict,
+    });
+    assert.ok(decision.activePlaybooks.includes('ICT_PO3_KILLZONE'));
+    assert.equal(decision.side, 'LONG');
+  });
+
+  it('12. PlaybookBacktestEvaluator: aggregateClosedHtfKlines strictly excludes partially formed HTF bars (zero lookahead)', () => {
+    const start = Date.UTC(2026, 9, 15, 0, 0, 0);
+    // 6 consecutive 15m bars = 1 full 1h bar (00:00-00:59:59) + 2 partial bars of hour 01:00
+    const bars15m: Kline[] = Array.from({ length: 6 }, (_, i) => ({
+      openTime: start + i * 900_000,
+      open: 100 + i,
+      high: 102 + i,
+      low: 99 + i,
+      close: 101 + i,
+      volume: 10,
+      quoteVolume: 1000,
+      closeTime: start + (i + 1) * 900_000 - 1,
+      isClosed: true,
+    }));
+
+    const cutoff = bars15m[5].closeTime; // 01:29:59.999 -> hour 01:00 is NOT closed yet!
+    const h1 = aggregateClosedHtfKlines(bars15m, 3_600_000, cutoff);
+    assert.equal(h1.length, 1, 'Must emit ONLY the fully closed 00:00–00:59 1h bar and drop partial 01:00 bar');
+    assert.equal(h1[0].openTime, start);
+    assert.equal(h1[0].open, 100);
+    assert.equal(h1[0].close, 104); // bar index 3 close
+    assert.equal(h1[0].volume, 40);
   });
 });

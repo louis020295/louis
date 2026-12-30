@@ -1179,6 +1179,7 @@ export interface SmcAnalysisResult {
   eventSequence?: SmcEventSequenceState | null;
   signalDecision?: SignalDecision | null;
   ifvgAnalysis?: IfvgAnalysis | null;
+  ictAnalysis?: IctAnalysis | null;
 }
 
 export interface SymbolDetailResponse {
@@ -1211,6 +1212,7 @@ export interface SymbolDetailResponse {
   >;
   smcAnalysis: SmcAnalysisResult;
   ifvgAnalysis?: IfvgAnalysis | null;
+  ictAnalysis?: IctAnalysis | null;
   orderFlowAnalysis?: OrderFlowAnalysis | null;
   playbookDecision?: PlaybookDecision | null;
   entryZoneAnalysis?: EntryZoneAnalysis | null;
@@ -1309,6 +1311,7 @@ export interface GeminiExplainRequest {
   candidate: ScannedCandidate;
   smcAnalysis: SmcAnalysisResult;
   ifvgAnalysis?: IfvgAnalysis | null;
+  ictAnalysis?: IctAnalysis | null;
   orderFlowAnalysis?: OrderFlowAnalysis | null;
   playbookDecision?: PlaybookDecision | null;
 }
@@ -7397,6 +7400,7 @@ export interface OrderFlowAnalysis {
 export type PlaybookId =
   | 'SMC_OB_FVG'
   | 'SMC_IFVG'
+  | 'ICT_PO3_KILLZONE'
   | 'ORDER_FLOW_SETUP'
   | 'EARLY_IGNITION';
 
@@ -7465,5 +7469,115 @@ export interface PlaybookDecision {
   timingAdviceZh: string;
   orderTypeReasonZh: string;
   conflictWarningZh: string | null;
+  evaluatedAt: string;
+}
+
+// ============================================================================
+// ICT (Inner Circle Trader) Engine: Power of 3 (AMD), Killzone / Silver Bullet,
+// Breaker Block, Equal Highs/Lows Draw on Liquidity & OTE Confluence
+// ============================================================================
+
+export type IctKillzoneId =
+  | 'ASIA_RANGE'
+  | 'LONDON_KILLZONE'
+  | 'NY_AM_KILLZONE'
+  | 'NY_PM_KILLZONE'
+  | 'OFF_KILLZONE';
+
+export type IctSilverBulletWindow =
+  | 'LONDON_SB'
+  | 'NY_AM_SB'
+  | 'NY_PM_SB'
+  | 'NONE';
+
+export type IctAmdPhase =
+  | 'ACCUMULATION'
+  | 'MANIPULATION_SWEEP_LOW'
+  | 'MANIPULATION_SWEEP_HIGH'
+  | 'DISTRIBUTION_BULL'
+  | 'DISTRIBUTION_BEAR'
+  | 'NEUTRAL';
+
+export type IctSetupType =
+  | 'PO3_JUDAS_REVERSAL'
+  | 'SILVER_BULLET_FVG'
+  | 'BREAKER_OTE_CONFLUENCE'
+  | 'KILLZONE_LIQUIDITY_DRAW'
+  | 'NONE';
+
+export interface IctAsianRange {
+  high: number;
+  low: number;
+  mid: number;
+  rangePct: number;
+  barCount: number;
+  complete: boolean;
+  sweptHigh: boolean;
+  sweptLow: boolean;
+}
+
+export interface IctJudasSwing {
+  detected: boolean;
+  direction: 'BULL_REVERSAL' | 'BEAR_REVERSAL' | 'NONE';
+  sweptLevelType: 'ASIAN_LOW' | 'ASIAN_HIGH' | 'PDL' | 'PDH' | 'NONE';
+  sweptLevelPrice: number | null;
+  sweepExtremePrice: number | null;
+  sweepBarTime: number | null;
+  reclaimed: boolean;
+  ageBars: number | null;
+  summaryZh: string;
+}
+
+export interface IctBreakerBlock {
+  direction: 'BULL_BREAKER' | 'BEAR_BREAKER';
+  low: number;
+  high: number;
+  midpoint: number;
+  originTime: number;
+  brokenTime: number;
+  brokenBarIndex: number;
+  ageBars: number;
+  retested: boolean;
+  invalidated: boolean;
+  distancePct: number;
+}
+
+export interface IctLiquidityDraw {
+  type: 'EQH' | 'EQL' | 'ASIAN_HIGH' | 'ASIAN_LOW' | 'PDH' | 'PDL';
+  side: 'BUY_SIDE' | 'SELL_SIDE';
+  price: number;
+  distancePct: number;
+  touchCount: number;
+  labelZh: string;
+}
+
+export interface IctAnalysis {
+  symbol: string;
+  timeframe: Timeframe;
+  available: boolean;
+  bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+  score: number;
+  setupType: IctSetupType;
+  killzone: IctKillzoneId;
+  killzoneLabelZh: string;
+  inKillzone: boolean;
+  silverBullet: IctSilverBulletWindow;
+  silverBulletLabelZh: string;
+  amdPhase: IctAmdPhase;
+  amdLabelZh: string;
+  midnightOpen: number | null;
+  priceVsMidnightOpen: 'DISCOUNT_BELOW_MO' | 'PREMIUM_ABOVE_MO' | 'AT_MO' | 'UNKNOWN';
+  asianRange: IctAsianRange | null;
+  pdh: number | null;
+  pdl: number | null;
+  judasSwing: IctJudasSwing;
+  breakerBlocks: IctBreakerBlock[];
+  primaryBreaker: IctBreakerBlock | null;
+  liquidityDraws: IctLiquidityDraw[];
+  primaryDraw: IctLiquidityDraw | null;
+  oteAligned: boolean;
+  ifvgOrFvgAligned: boolean;
+  headlineZh: string;
+  evidenceZh: string[];
   evaluatedAt: string;
 }

@@ -87,7 +87,8 @@ function deriveDeterministicStance(req: GeminiExplainRequest): {
   smcOrderFlowSynthesisZh: string;
   invalidationAndExitPlanZh: string;
 } {
-  const { candidate, smcAnalysis, orderFlowAnalysis, playbookDecision, ifvgAnalysis } = req;
+  const { candidate, smcAnalysis, orderFlowAnalysis, playbookDecision, ifvgAnalysis, ictAnalysis } = req;
+  const resolvedIct = ictAnalysis ?? smcAnalysis.ictAnalysis ?? null;
   const decision = playbookDecision ?? candidate.playbookDecision ?? null;
   const plan = decision?.executionPlan ?? null;
 
@@ -150,9 +151,12 @@ function deriveDeterministicStance(req: GeminiExplainRequest): {
     ? `${orderFlowAnalysis.keySignalZh}（Delta ${orderFlowAnalysis.latestDeltaPct >= 0 ? '+' : ''}${orderFlowAnalysis.latestDeltaPct.toFixed(1)}%，CVD：${orderFlowAnalysis.cvdDivergence}${orderFlowAnalysis.volumeProfile ? `，POC ${orderFlowAnalysis.volumeProfile.poc}` : ''}）`
     : '尚未載入完整訂單流資料';
   const ifvgNote = ifvgAnalysis?.detected ? `；${ifvgAnalysis.summaryZh}` : '';
+  const ictNote = resolvedIct?.available
+    ? `；ICT：${resolvedIct.headlineZh}（${resolvedIct.amdLabelZh}${resolvedIct.primaryDraw ? `，流動性磁鐵 ${resolvedIct.primaryDraw.price}` : ''}）`
+    : '';
   const smcOrderFlowSynthesisZh = decision
-    ? `${decision.confluence.summaryZh}。訂單流摘要：${ofSummary}${ifvgNote}。`
-    : `SMC 狀態 ${smcAnalysis.actionState}；訂單流摘要：${ofSummary}${ifvgNote}。`;
+    ? `${decision.confluence.summaryZh}。訂單流摘要：${ofSummary}${ifvgNote}${ictNote}。`
+    : `SMC 狀態 ${smcAnalysis.actionState}；訂單流摘要：${ofSummary}${ifvgNote}${ictNote}。`;
 
   const invalidationAndExitPlanZh = plan
     ? `若收盤實體貫穿失效位 ${plan.stopLoss}，或連續出現反向主動失衡／吸收反轉，立即撤單或結束該筆模擬觀察；若 ${plan.expiresAfterBars} 根 K 線內未回踩觸發 ${plan.entryPrice}，限價單自動失效不再追價。`
@@ -279,6 +283,7 @@ export async function generateGeminiExplanation(
 
   const resolvedDecision = playbookDecision ?? candidate.playbookDecision ?? null;
   const resolvedIfvg = ifvgAnalysis ?? smcAnalysis.ifvgAnalysis ?? null;
+  const resolvedIct = req.ictAnalysis ?? smcAnalysis.ictAnalysis ?? null;
   const deterministicDesk = deriveDeterministicStance(req);
 
   const strictEvidencePayload = {
@@ -295,6 +300,22 @@ export async function generateGeminiExplanation(
     smcEvidences: smcAnalysis.evidences,
     ifvgSummary: resolvedIfvg?.summaryZh ?? null,
     ifvgPrimaryZone: resolvedIfvg?.primaryZone ?? null,
+    ictSummary: resolvedIct
+      ? {
+          bias: resolvedIct.bias,
+          score: resolvedIct.score,
+          setupType: resolvedIct.setupType,
+          killzone: resolvedIct.killzoneLabelZh,
+          silverBullet: resolvedIct.silverBulletLabelZh,
+          amdPhase: resolvedIct.amdLabelZh,
+          midnightOpen: resolvedIct.midnightOpen,
+          asianRange: resolvedIct.asianRange,
+          judasSwing: resolvedIct.judasSwing.detected ? resolvedIct.judasSwing : null,
+          primaryBreaker: resolvedIct.primaryBreaker,
+          primaryDraw: resolvedIct.primaryDraw,
+          headlineZh: resolvedIct.headlineZh,
+        }
+      : null,
     orderFlowSummary: orderFlowAnalysis
       ? {
           available: orderFlowAnalysis.available,

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, Ruler } from 'lucide-react';
 import {
+  IctAnalysis,
   IfvgAnalysis,
   KeyLevelsAndSessionAnalysis,
   Kline,
@@ -16,6 +17,7 @@ interface KlineSmcChartProps {
   klines: Kline[];
   smcAnalysis?: SmcAnalysisResult | null;
   ifvgAnalysis?: IfvgAnalysis | null;
+  ictAnalysis?: IctAnalysis | null;
   liquidityPools?: LiquidityPoolLevel[];
   keyLevels?: KeyLevelsAndSessionAnalysis | null;
   compact?: boolean;
@@ -43,6 +45,7 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
   klines,
   smcAnalysis,
   ifvgAnalysis = null,
+  ictAnalysis = null,
   liquidityPools = [],
   keyLevels = null,
   compact = false,
@@ -544,6 +547,115 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
                 </g>
               );
             })}
+
+          {/* ICT Breaker Blocks & Asian Range / Midnight Open Overlays */}
+          {(() => {
+            const resolvedIct = ictAnalysis ?? smcAnalysis?.ictAnalysis ?? null;
+            if (!resolvedIct?.available) return null;
+            const breakers = resolvedIct.breakerBlocks.slice(0, 2);
+            const asian = resolvedIct.asianRange;
+            const mo = resolvedIct.midnightOpen;
+            const inRange = (p: number | null | undefined): p is number =>
+              typeof p === 'number' && Number.isFinite(p) && p >= minLow && p <= maxHigh;
+            return (
+              <g>
+                {breakers.map((brk, idx) => {
+                  const topY = Math.min(priceToY(brk.high), priceToY(brk.low));
+                  const rectH = Math.max(4, Math.abs(priceToY(brk.low) - priceToY(brk.high)));
+                  const isBull = brk.direction === 'BULL_BREAKER';
+                  return (
+                    <g key={`ict-brk-${brk.originTime}-${idx}`}>
+                      <rect
+                        x={padLeft + plotWidth * 0.42}
+                        y={topY}
+                        width={plotWidth * 0.58}
+                        height={rectH}
+                        fill={isBull ? 'rgba(20, 184, 166, 0.14)' : 'rgba(234, 179, 8, 0.14)'}
+                        stroke={isBull ? 'rgba(45, 212, 191, 0.8)' : 'rgba(250, 204, 21, 0.8)'}
+                        strokeDasharray="3 3"
+                        strokeWidth={1}
+                      />
+                      <text
+                        x={padLeft + plotWidth * 0.43}
+                        y={topY - 3}
+                        fill={isBull ? '#5eead4' : '#fde047'}
+                        fontSize="9.5"
+                        fontFamily="SF Mono, JetBrains Mono, monospace"
+                      >
+                        {isBull ? 'ICT BULL BRK' : 'ICT BEAR BRK'} [{formatPrice(brk.low)}–{formatPrice(brk.high)}]
+                      </text>
+                    </g>
+                  );
+                })}
+                {inRange(mo) && (
+                  <g>
+                    <line
+                      x1={padLeft}
+                      y1={priceToY(mo)}
+                      x2={padLeft + plotWidth}
+                      y2={priceToY(mo)}
+                      stroke="rgba(56, 189, 248, 0.6)"
+                      strokeWidth={1}
+                      strokeDasharray="2 3"
+                    />
+                    <text
+                      x={padLeft + 4}
+                      y={priceToY(mo) - 3}
+                      fill="#7dd3fc"
+                      fontSize="9"
+                      fontFamily="SF Mono, JetBrains Mono, monospace"
+                    >
+                      ICT Midnight Open {formatPrice(mo)}
+                    </text>
+                  </g>
+                )}
+                {asian && inRange(asian.high) && (
+                  <g>
+                    <line
+                      x1={padLeft}
+                      y1={priceToY(asian.high)}
+                      x2={padLeft + plotWidth}
+                      y2={priceToY(asian.high)}
+                      stroke="rgba(251, 191, 36, 0.45)"
+                      strokeWidth={1}
+                      strokeDasharray="5 3"
+                    />
+                    <text
+                      x={padLeft + plotWidth - 110}
+                      y={priceToY(asian.high) - 3}
+                      fill="#fcd34d"
+                      fontSize="9"
+                      fontFamily="SF Mono, JetBrains Mono, monospace"
+                    >
+                      ASIA H {formatPrice(asian.high)}
+                    </text>
+                  </g>
+                )}
+                {asian && inRange(asian.low) && (
+                  <g>
+                    <line
+                      x1={padLeft}
+                      y1={priceToY(asian.low)}
+                      x2={padLeft + plotWidth}
+                      y2={priceToY(asian.low)}
+                      stroke="rgba(251, 191, 36, 0.45)"
+                      strokeWidth={1}
+                      strokeDasharray="5 3"
+                    />
+                    <text
+                      x={padLeft + plotWidth - 110}
+                      y={priceToY(asian.low) + 10}
+                      fill="#fcd34d"
+                      fontSize="9"
+                      fontFamily="SF Mono, JetBrains Mono, monospace"
+                    >
+                      ASIA L {formatPrice(asian.low)}
+                    </text>
+                  </g>
+                )}
+              </g>
+            );
+          })()}
 
           {/* BOS / MSS Structural Level Line */}
           {bosOrMss?.detected && bosOrMss.brokenLevel !== null && (

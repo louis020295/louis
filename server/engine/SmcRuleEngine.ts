@@ -51,6 +51,7 @@ import { resolveSignalDecision } from './SignalConfidence.ts';
 import type { CvdDivergenceType, SignalDecision, TradePlan, TradingCostConfig } from '../../src/types/market.ts';
 import { buildTradePlan, deriveEntryZoneFromPlan } from './TradePlan.ts';
 import { detectInverseFairValueGaps } from './IfvgDetector.ts';
+import { analyzeIctConcepts } from './IctEngine.ts';
 
 export const SMC_RULE_VERSION = 'v1.3.0-smc-trade-plan-step5';
 
@@ -1916,6 +1917,16 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
   });
 
   const ifvgAnalysis = detectInverseFairValueGaps(confirmedKlines, { atr14 });
+  const ictAnalysis = analyzeIctConcepts({
+    symbol,
+    timeframe: primaryTimeframe,
+    klines: confirmedKlines,
+    atr14,
+    premiumDiscount,
+    fvg,
+    ifvgAnalysis,
+    swingConfirmationBars: structureConfig.swingConfirmationBars,
+  });
 
   return {
     symbol,
@@ -1957,6 +1968,7 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
     eventSequence,
     signalDecision,
     ifvgAnalysis,
+    ictAnalysis,
   };
 }
 

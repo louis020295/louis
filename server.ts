@@ -38,6 +38,7 @@ import { computeKeyLevelsAndSession } from './server/engine/KeyLevelsSessionEngi
 import { computeMarketMicrostructure } from './server/engine/MicrostructureEngine.ts';
 import { analyzeOrderFlow } from './server/engine/OrderFlowEngine.ts';
 import { detectInverseFairValueGaps } from './server/engine/IfvgDetector.ts';
+import { analyzeIctConcepts } from './server/engine/IctEngine.ts';
 import { evaluatePlaybookDecision } from './server/engine/PlaybookDecisionEngine.ts';
 import {
   classifySymbolSector,
@@ -1259,6 +1260,19 @@ export async function createApp(options: CreateAppOptions = {}) {
           k15mCached.length >= 6
             ? detectInverseFairValueGaps(k15mCached, { atr14: cachedAtr })
             : cachedSmcEntry?.ifvgAnalysis ?? null;
+        const cachedIct =
+          cachedSmcEntry?.ictAnalysis ??
+          (k15mCached.length >= 12
+            ? analyzeIctConcepts({
+                symbol: candidateItem.symbol,
+                timeframe: '15m',
+                klines: k15mCached,
+                atr14: cachedAtr,
+                premiumDiscount: cachedSmcEntry?.premiumDiscount ?? null,
+                fvg: cachedSmcEntry?.fvg ?? null,
+                ifvgAnalysis: cachedIfvg,
+              })
+            : null);
         const cachedOf =
           k15mCached.length >= 8
             ? analyzeOrderFlow({
@@ -1281,6 +1295,7 @@ export async function createApp(options: CreateAppOptions = {}) {
           lastPrice: candidateItem.lastPrice,
           smcAnalysis: lightSmc,
           ifvgAnalysis: cachedIfvg,
+          ictAnalysis: cachedIct,
           orderFlow: cachedOf,
           earlyIgnition: candidateItem.earlyIgnition ?? null,
           isLowLiquidity: candidateItem.isLowLiquidity,
@@ -2419,6 +2434,17 @@ export async function createApp(options: CreateAppOptions = {}) {
       const ifvgAnalysis =
         smcAnalysis.ifvgAnalysis ??
         detectInverseFairValueGaps(primaryTfKlines, { atr14: smcAnalysis.atr14 });
+      const ictAnalysis =
+        smcAnalysis.ictAnalysis ??
+        analyzeIctConcepts({
+          symbol,
+          timeframe: primaryTimeframe,
+          klines: primaryTfKlines,
+          atr14: smcAnalysis.atr14,
+          premiumDiscount: smcAnalysis.premiumDiscount ?? null,
+          fvg: smcAnalysis.fvg ?? null,
+          ifvgAnalysis,
+        });
       const orderFlowAnalysis = analyzeOrderFlow({
         symbol,
         timeframe: primaryTimeframe,
@@ -2431,6 +2457,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         lastPrice: candidate.lastPrice,
         smcAnalysis,
         ifvgAnalysis,
+        ictAnalysis,
         orderFlow: orderFlowAnalysis,
         earlyIgnition: candidate.earlyIgnition ?? null,
         isLowLiquidity: candidate.isLowLiquidity,
@@ -2481,6 +2508,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         },
         smcAnalysis,
         ifvgAnalysis,
+        ictAnalysis,
         orderFlowAnalysis,
         playbookDecision,
         entryZoneAnalysis,

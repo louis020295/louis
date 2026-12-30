@@ -41,7 +41,7 @@ export function detectInverseFairValueGaps(
   if (confirmed.length < 6) return empty;
 
   const atr = options?.atr14 && options.atr14 > 0 ? options.atr14 : 0;
-  const minGapAtr = options?.minGapAtrRatio ?? 0.15;
+  const minGapAtr = options?.minGapAtrRatio ?? 0.45;
   const lookback = Math.max(12, options?.lookbackBars ?? 48);
   const maxZones = Math.max(1, options?.maxZones ?? 4);
   const startIdx = Math.max(1, confirmed.length - lookback);
@@ -61,12 +61,14 @@ export function detectInverseFairValueGaps(
       const gapHigh = prev.low;
       const gapSize = gapHigh - gapLow;
       const gapAtrRatio = atr > 0 ? gapSize / atr : 0;
-      const minAbsGap = atr > 0 ? atr * minGapAtr : curr.close * 0.0005;
+      const minAbsGap = atr > 0 ? atr * minGapAtr : curr.close * 0.0015;
       if (gapSize >= minAbsGap) {
         let invertedIdx = -1;
         for (let j = i + 2; j < confirmed.length; j++) {
           const bar = confirmed[j];
-          if (bar.close > gapHigh && bar.close > bar.open) {
+          const barRange = Math.max(bar.high - bar.low, 1e-12);
+          const bodyRatio = Math.abs(bar.close - bar.open) / barRange;
+          if (bar.close > gapHigh && bar.close > bar.open && bodyRatio >= 0.45) {
             invertedIdx = j;
             break;
           }
@@ -114,12 +116,14 @@ export function detectInverseFairValueGaps(
       const gapHigh = next.low;
       const gapSize = gapHigh - gapLow;
       const gapAtrRatio = atr > 0 ? gapSize / atr : 0;
-      const minAbsGap = atr > 0 ? atr * minGapAtr : curr.close * 0.0005;
+      const minAbsGap = atr > 0 ? atr * minGapAtr : curr.close * 0.0015;
       if (gapSize >= minAbsGap) {
         let invertedIdx = -1;
         for (let j = i + 2; j < confirmed.length; j++) {
           const bar = confirmed[j];
-          if (bar.close < gapLow && bar.close < bar.open) {
+          const barRange = Math.max(bar.high - bar.low, 1e-12);
+          const bodyRatio = Math.abs(bar.close - bar.open) / barRange;
+          if (bar.close < gapLow && bar.close < bar.open && bodyRatio >= 0.45) {
             invertedIdx = j;
             break;
           }

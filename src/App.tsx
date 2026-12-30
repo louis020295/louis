@@ -183,6 +183,7 @@ export default function App() {
     | 'ALL'
     | 'GREEN_LIGHT'
     | 'IFVG_READY'
+    | 'ICT_ACTIVE'
     | 'ORDER_FLOW_ACTIVE'
     | 'WATCHLIST'
     | 'SMC_CONFIRMED'
@@ -1047,6 +1048,7 @@ export default function App() {
           candidate: symbolDetail.candidate,
           smcAnalysis: symbolDetail.smcAnalysis,
           ifvgAnalysis: symbolDetail.ifvgAnalysis ?? null,
+          ictAnalysis: symbolDetail.ictAnalysis ?? null,
           orderFlowAnalysis: symbolDetail.orderFlowAnalysis ?? null,
           playbookDecision: symbolDetail.playbookDecision ?? null,
         }),
@@ -3000,6 +3002,14 @@ export default function App() {
     [scanData]
   );
 
+  const ictActiveCandidates = useMemo(
+    () =>
+      (scanData?.candidates ?? []).filter((c) =>
+        c.playbookDecision?.activePlaybooks.includes('ICT_PO3_KILLZONE')
+      ),
+    [scanData]
+  );
+
   const orderFlowActiveCandidates = useMemo(
     () =>
       (scanData?.candidates ?? []).filter((c) =>
@@ -3024,6 +3034,10 @@ export default function App() {
         }
       } else if (categoryFilter === 'IFVG_READY') {
         if (!c.playbookDecision?.activePlaybooks.includes('SMC_IFVG')) {
+          return false;
+        }
+      } else if (categoryFilter === 'ICT_ACTIVE') {
+        if (!c.playbookDecision?.activePlaybooks.includes('ICT_PO3_KILLZONE')) {
           return false;
         }
       } else if (categoryFilter === 'ORDER_FLOW_ACTIVE') {
@@ -5316,6 +5330,10 @@ export default function App() {
                         label: `IFVG (${ifvgReadyCandidates.length})`,
                       },
                       {
+                        key: 'ICT_ACTIVE',
+                        label: `ICT (${ictActiveCandidates.length})`,
+                      },
+                      {
                         key: 'ORDER_FLOW_ACTIVE',
                         label: `Order Flow (${orderFlowActiveCandidates.length})`,
                       },
@@ -6989,6 +7007,7 @@ export default function App() {
                                     }
                                     smcAnalysis={symbolDetail.smcAnalysis}
                                     ifvgAnalysis={symbolDetail.ifvgAnalysis}
+                                    ictAnalysis={symbolDetail.ictAnalysis}
                                     liquidityPools={
                                       symbolDetail.derivativesStructure
                                         ?.liquidityClusters ?? []
@@ -7066,6 +7085,7 @@ export default function App() {
                                   }
                                   smcAnalysis={symbolDetail.smcAnalysis}
                                   ifvgAnalysis={symbolDetail.ifvgAnalysis}
+                                  ictAnalysis={symbolDetail.ictAnalysis}
                                   liquidityPools={
                                     symbolDetail.derivativesStructure
                                       ?.liquidityClusters ?? []
@@ -7079,6 +7099,26 @@ export default function App() {
                                     IFVG 反轉缺口：
                                   </span>
                                   <span>{symbolDetail.ifvgAnalysis.summaryZh}</span>
+                                </div>
+                              )}
+                              {symbolDetail.ictAnalysis?.available && (
+                                <div className="rounded-xl border border-teal-500/35 bg-teal-950/20 px-3 py-2 text-xs text-teal-100 space-y-1">
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-semibold text-teal-300">
+                                      ICT 機構框架 ({symbolDetail.ictAnalysis.score} 分 · {symbolDetail.ictAnalysis.killzoneLabelZh})
+                                    </span>
+                                    <span className="text-[11px] text-teal-200/80">
+                                      {symbolDetail.ictAnalysis.amdLabelZh}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-200">
+                                    {symbolDetail.ictAnalysis.headlineZh}
+                                    {symbolDetail.ictAnalysis.primaryDraw && (
+                                      <span className="ml-2 text-amber-300">
+                                        ｜DOL 流動性目標：{symbolDetail.ictAnalysis.primaryDraw.labelZh} @ {symbolDetail.ictAnalysis.primaryDraw.price}
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
                               )}
                             </div>
