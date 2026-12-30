@@ -453,10 +453,16 @@ export function runMultiPlaybookHistoricalBacktest(params: {
   const allSignals: PlaybookSimulatedTrade[] = [];
   let totalBarsEvaluated = 0;
 
-  // Pre-build closed BTC 4h candles for zero-lookahead macro regime context on altcoins
+  // Pre-build closed BTC 1h & 4h candles for zero-lookahead macro regime & relative strength on altcoins
   const rawBtcSeries = (params.btcSeries ?? seriesBySymbol['BTCUSDT'] ?? [])
     .filter((k) => k && k.isClosed !== false)
     .sort((a, b) => a.openTime - b.openTime);
+  const btcAll1h =
+    useBtcRegimeFilter && rawBtcSeries.length > 0
+      ? timeframe === '1h'
+        ? rawBtcSeries
+        : aggregateClosedHtfKlines(rawBtcSeries, 3_600_000, rawBtcSeries[rawBtcSeries.length - 1].closeTime)
+      : [];
   const btcAll4h =
     useBtcRegimeFilter && rawBtcSeries.length > 0
       ? timeframe === '4h'
@@ -480,6 +486,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
     let busyUntilBarIdx = -1;
     let h1Ptr = 0;
     let h4Ptr = 0;
+    let btc1hPtr = 0;
     let btc4hPtr = 0;
 
     for (let i = warmupBars; i < klines.length - 2; i += stepStride) {
@@ -492,6 +499,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
 
       while (h1Ptr < all1h.length && all1h[h1Ptr].closeTime <= curBar.closeTime) h1Ptr++;
       while (h4Ptr < all4h.length && all4h[h4Ptr].closeTime <= curBar.closeTime) h4Ptr++;
+      while (btc1hPtr < btcAll1h.length && btcAll1h[btc1hPtr].closeTime <= curBar.closeTime) btc1hPtr++;
       while (btc4hPtr < btcAll4h.length && btcAll4h[btc4hPtr].closeTime <= curBar.closeTime) btc4hPtr++;
       const h1Slice = all1h.slice(Math.max(0, h1Ptr - 120), h1Ptr);
       const h4Slice = all4h.slice(Math.max(0, h4Ptr - 120), h4Ptr);
@@ -499,6 +507,18 @@ export function runMultiPlaybookHistoricalBacktest(params: {
         useBtcRegimeFilter && btc4hPtr >= 52
           ? resolveZeroLookaheadBtc4hBias(btcAll4h.slice(Math.max(0, btc4hPtr - 80), btc4hPtr))
           : null;
+      let relativeBtcStrengthPct: number | null = null;
+      if (useBtcRegimeFilter && h1Ptr >= 25 && btc1hPtr >= 25) {
+        const symNow = all1h[h1Ptr - 1].close;
+        const symPrev = all1h[h1Ptr - 25].close;
+        const btcNow = btcAll1h[btc1hPtr - 1].close;
+        const btcPrev = btcAll1h[btc1hPtr - 25].close;
+        if (symPrev > 0 && btcPrev > 0) {
+          const symRet = ((symNow - symPrev) / symPrev) * 100;
+          const btcRet = ((btcNow - btcPrev) / btcPrev) * 100;
+          relativeBtcStrengthPct = Number((symRet - btcRet).toFixed(2));
+        }
+      }
 
       const provenance = {
         source: 'Binance USD-M Historical Archive (data.binance.vision)',
@@ -543,6 +563,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
         isLowLiquidity: false,
         stale: false,
         btcHtfBias,
+        relativeBtcStrengthPct,
       });
 
       if (

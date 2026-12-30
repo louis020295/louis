@@ -1120,4 +1120,97 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
     assert.equal(blockLowProfit.allowed, false);
     assert.equal(blockLowProfit.reason, 'LOW_PROFIT_PAIR_LOCKED');
   });
+
+  it('17. PlaybookDecisionEngine: enforces Relative Strength vs BTC and L2-book guard on mid-cap altcoins', () => {
+    const altSmc = {
+      symbol: 'LINKUSDT',
+      primaryTimeframe: '1h',
+      actionState: 'WATCH',
+      intendedDirection: 'LONG',
+      atr14: 0.3,
+      mtfAlignment: {
+        aligned: true,
+        dominantDirection: 'BULL',
+        byTimeframe: { '15m': 'MISSING', '1h': 'BULL', '4h': 'BULL', '1d': 'MISSING' },
+        description: '1h + 4h BULL',
+      },
+    } as unknown as SmcAnalysisResult;
+
+    const altOfNoL2 = {
+      symbol: 'LINKUSDT',
+      timeframe: '1h',
+      available: true,
+      takerDataAvailable: true,
+      bias: 'BULLISH',
+      score: 68,
+      setupType: 'INITIATIVE_IMBALANCE',
+      keySignalZh: '買盤主動推升',
+      bars: [],
+      imbalanceEvents: [],
+      absorptionEvents: [],
+      cvdDivergence: null,
+      volumeProfile: null,
+      book: { available: false, bookBias: 'NEUTRAL', nearestBidWall: null, nearestAskWall: null },
+    } as unknown as OrderFlowAnalysis;
+
+    const altIfvg = {
+      detected: true,
+      bullishCount: 1,
+      bearishCount: 0,
+      activeZones: [],
+      primaryZone: {
+        direction: 'BULL_IFVG' as const,
+        originalFvgDirection: 'BEAR_FVG' as const,
+        low: 19.6,
+        high: 20.1,
+        midpoint: 19.85,
+        gapAtrRatio: 0.9,
+        originTime: 1_734_990_000_000,
+        invertedTime: 1_735_000_000_000,
+        invertedBarIndex: 10,
+        ageBars: 2,
+        retested: true,
+        invalidated: false,
+        distancePct: 0.4,
+      },
+      summaryZh: '多頭 IFVG 回測有效',
+    };
+
+    // 1) Altcoin LONG with negative RS vs BTC (-2.5%) -> downgraded to YELLOW
+    const weakAlt = evaluatePlaybookDecision({
+      symbol: 'LINKUSDT',
+      lastPrice: 19.95,
+      smcAnalysis: altSmc,
+      ifvgAnalysis: altIfvg,
+      orderFlow: altOfNoL2,
+      btcHtfBias: 'BULL',
+      relativeBtcStrengthPct: -2.5,
+    });
+    assert.equal(weakAlt.trafficLight, 'YELLOW', 'Altcoin LONG underperforming BTC must stay YELLOW');
+
+    // 2) Altcoin LONG with positive RS vs BTC (+3.2%) + IFVG -> earns GREEN
+    const strongAlt = evaluatePlaybookDecision({
+      symbol: 'LINKUSDT',
+      lastPrice: 19.95,
+      smcAnalysis: altSmc,
+      ifvgAnalysis: altIfvg,
+      orderFlow: altOfNoL2,
+      btcHtfBias: 'BULL',
+      relativeBtcStrengthPct: 3.2,
+    });
+    assert.equal(strongAlt.primaryPlaybook, 'SMC_IFVG');
+    assert.equal(strongAlt.trafficLight, 'GREEN', 'Altcoin LONG outperforming BTC with IFVG + aligned OF should earn GREEN');
+
+    // 3) Altcoin standalone ORDER_FLOW_SETUP without L2 book -> stays YELLOW
+    const noL2OfOnly = evaluatePlaybookDecision({
+      symbol: 'LINKUSDT',
+      lastPrice: 19.95,
+      smcAnalysis: altSmc,
+      orderFlow: altOfNoL2,
+      btcHtfBias: 'BULL',
+      relativeBtcStrengthPct: 3.2,
+    });
+    assert.equal(noL2OfOnly.primaryPlaybook, 'ORDER_FLOW_SETUP');
+    assert.equal(noL2OfOnly.trafficLight, 'YELLOW', 'Standalone altcoin OrderFlow without live L2 book must stay YELLOW');
+  });
 });

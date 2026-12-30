@@ -1290,6 +1290,13 @@ export async function createApp(options: CreateAppOptions = {}) {
               tradePlan: cachedSmcEntry.tradePlan ?? null,
             } as SmcAnalysisResult)
           : null;
+        const btcRegimeState = scanResult.btcMarketRegime?.state;
+        const btcHtfBias: 'BULL' | 'BEAR' | 'NEUTRAL' | null =
+          btcRegimeState === 'BULL_TREND'
+            ? 'BULL'
+            : btcRegimeState === 'BEAR_TREND'
+              ? 'BEAR'
+              : null;
         candidateItem.playbookDecision = evaluatePlaybookDecision({
           symbol: candidateItem.symbol,
           lastPrice: candidateItem.lastPrice,
@@ -1300,6 +1307,11 @@ export async function createApp(options: CreateAppOptions = {}) {
           earlyIgnition: candidateItem.earlyIgnition ?? null,
           isLowLiquidity: candidateItem.isLowLiquidity,
           stale: candidateItem.provenance?.stale ?? false,
+          btcHtfBias,
+          relativeBtcStrengthPct:
+            typeof candidateItem.relativeBtcStrength === 'number'
+              ? candidateItem.relativeBtcStrength
+              : null,
         });
       }
 

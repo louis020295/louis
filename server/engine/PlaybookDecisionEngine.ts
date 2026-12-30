@@ -37,6 +37,8 @@ export interface EvaluatePlaybookDecisionInput {
   minNetRR?: number;
   /** Optional BTC 4h macro trend bias so altcoin signals fighting BTC 4h stay YELLOW instead of GREEN. */
   btcHtfBias?: 'BULL' | 'BEAR' | 'NEUTRAL' | null;
+  /** Optional 24h relative strength vs BTC in percentage points (alt24h% - btc24h%). */
+  relativeBtcStrengthPct?: number | null;
 }
 
 function resolveSmcDirection(smc: SmcAnalysisResult | null | undefined): 'LONG' | 'SHORT' | 'NEUTRAL' {
@@ -589,6 +591,7 @@ export function evaluatePlaybookDecision(
               : 'NEUTRAL';
     const isCounterHtf = htfDir !== 'NEUTRAL' && resolvedSide !== htfDir;
     const isNonBtc = !symbol.toUpperCase().startsWith('BTC');
+    const isMajorLiquidCoin = /^(BTC|ETH|SOL|BNB|XRP|DOGE)USDT$/i.test(symbol);
     const btcDir: 'LONG' | 'SHORT' | 'NEUTRAL' =
       input.btcHtfBias === 'BULL'
         ? 'LONG'
@@ -596,6 +599,18 @@ export function evaluatePlaybookDecision(
           ? 'SHORT'
           : 'NEUTRAL';
     const isCounterBtcHtf = isNonBtc && btcDir !== 'NEUTRAL' && resolvedSide !== btcDir;
+    const rsVal =
+      typeof input.relativeBtcStrengthPct === 'number' && Number.isFinite(input.relativeBtcStrengthPct)
+        ? input.relativeBtcStrengthPct
+        : null;
+    const isCounterAltRs =
+      !isMajorLiquidCoin &&
+      rsVal !== null &&
+      ((resolvedSide === 'LONG' && rsVal < 0) || (resolvedSide === 'SHORT' && rsVal > 0));
+    const isAltOfWithoutL2 =
+      !isMajorLiquidCoin &&
+      primary.id === 'ORDER_FLOW_SETUP' &&
+      !orderFlow?.book?.available;
     const isAligned = confluence.status === 'ALIGNED';
     const multiPlaybookAligned =
       activePlaybooks.filter((p) => p.side === resolvedSide).length >= 2;
@@ -604,6 +619,8 @@ export function evaluatePlaybookDecision(
     const isAPlus =
       !isCounterHtf &&
       !isCounterBtcHtf &&
+      !isCounterAltRs &&
+      !isAltOfWithoutL2 &&
       !standaloneIctWatch &&
       (isAligned || (multiPlaybookAligned && primary.strength >= 70));
 
@@ -617,6 +634,16 @@ export function evaluatePlaybookDecision(
         : `逆 BTC 4h 大盤趨勢警告：BTC 4h 主結構偏${btcDir === 'LONG' ? '多' : '空'}，山寨幣逆大盤方向僅列黃燈輕倉觀察。`;
       timingAdviceZh = `逆 4h 主趨勢訊號僅列為黃燈觀察：若要參與，僅能於 ${executionPlan.entryPrice} 輕倉掛限價單並嚴守止損 ${executionPlan.stopLoss}。`;
       orderTypeReasonZh = '逆勢操作僅允許保守限價單（減半倉位），切勿市價追單。';
+    } else if (isCounterAltRs || isAltOfWithoutL2) {
+      trafficLight = 'YELLOW';
+      grade = isAligned ? 'A' : 'B';
+      timingStatus = 'PLACE_LIMIT_WAIT';
+      orderType = 'LIMIT';
+      conflictWarningZh = isCounterAltRs
+        ? `山寨幣對 BTC 相對強弱不符（RS ${rsVal! >= 0 ? '+' : ''}${rsVal!.toFixed(2)}%）：做多應選跑贏 BTC 的領漲幣，做空應選跑輸 BTC 的領跌幣。`
+        : '中盤山寨幣盤口較薄，單獨 K 線訂單流缺乏即時 L2 掛單深度佐證，僅列黃燈輕倉觀察（等 IFVG 位移或即時盤口牆確認）。';
+      timingAdviceZh = `山寨幣風控保護：列為黃燈觀察，若要參與僅建議輕倉掛回踩限價 ${executionPlan.entryPrice}。`;
+      orderTypeReasonZh = '山寨幣未達相對強弱／結構位移共振前不發綠燈，僅可輕倉掛限價等待。';
     } else if (standaloneIctWatch) {
       trafficLight = 'YELLOW';
       grade = isAligned && ictHasStructuralZone ? 'A' : 'B';
