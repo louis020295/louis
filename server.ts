@@ -79,6 +79,7 @@ import {
 } from './server/services/ExternalNotificationService.ts';
 import { generateGeminiExplanation } from './server/services/GeminiExplainService.ts';
 import { PaperShadowMonitor } from './server/services/PaperShadowMonitor.ts';
+import { FirestorePaperSync } from './server/services/FirestorePaperSync.ts';
 import { PositionSentinelService } from './server/services/PositionSentinelService.ts';
 import { SignalOutcomeTracker } from './server/services/SignalOutcomeTracker.ts';
 import { SmcBatchScanService } from './server/services/SmcBatchScanService.ts';
@@ -374,6 +375,44 @@ export async function createApp(options: CreateAppOptions = {}) {
     adapters,
     smcBatchScanner,
   });
+
+  const firestorePaperSync = new FirestorePaperSync();
+  if (firestorePaperSync.isEnabled() && process.env.NODE_ENV !== 'test') {
+    void firestorePaperSync
+      .hydrate()
+      .then(() => {
+        const meta = firestorePaperSync.getCloudMeta();
+        if (meta?.running && paperShadowMonitor) {
+          void paperShadowMonitor.start({
+            exchange: (meta.exchange as ExchangeId) || 'binance_usdm',
+            runImmediateCycle: false,
+            maxSymbolsPerCycle: 6,
+          });
+        }
+      })
+      .catch(() => {
+        // Non-fatal: falls back to local SQLite
+      });
+
+    const syncTimer = setInterval(() => {
+      try {
+        const st = paperShadowMonitor?.getStatus();
+        if (st) {
+          const sigs = paperMonitorDb.listTrackedSignals({
+            exchange: st.exchange,
+            includeBlocked: true,
+            limit: 150,
+          });
+          void firestorePaperSync.syncSignals(sigs);
+        }
+        const ledger = db.listPaperLedgerEntries(150);
+        void firestorePaperSync.syncLedgerEntries(ledger);
+      } catch {
+        // ignore periodic sync errors
+      }
+    }, 60_000);
+    syncTimer.unref?.();
+  }
 
   let latestLiveCandidates: ScannedCandidate[] = [];
   const externalNotificationService = new ExternalNotificationService({
@@ -3427,9 +3466,23 @@ export async function createApp(options: CreateAppOptions = {}) {
 
   // 7. Paper Trading Ledger Endpoints (Strictly PAPER ONLY / LIVE ORDERS DISABLED)
   app.get('/api/paper-ledger', (_req: Request, res: Response) => {
+    const localEntries = db.listPaperLedgerEntries(100);
+    if (firestorePaperSync.isEnabled() && localEntries.length > 0) {
+      void firestorePaperSync.syncLedgerEntries(localEntries);
+    }
+    const mergedMap = new Map(
+      firestorePaperSync.getCachedLedgerEntries().map((e) => [String(e.id), e])
+    );
+    for (const e of localEntries) {
+      mergedMap.set(String(e.id), e);
+    }
+    const entries = Array.from(mergedMap.values()).sort(
+      (a, b) => Number(b.id) - Number(a.id)
+    );
     res.json({
       safety: TRADING_SAFETY_FLAGS,
-      entries: db.listPaperLedgerEntries(100),
+      entries,
+      cloudSync: firestorePaperSync.getStatus(),
       trackComparisonLive: db.getPaperTrackComparisonStats(false),
       trackComparisonAll: db.getPaperTrackComparisonStats(true),
     });
@@ -4651,8 +4704,11 @@ export async function createApp(options: CreateAppOptions = {}) {
   // 10. Phase 5 & Phase 6: Paper Shadow Monitor, Signal Outcome Tracker & Notification Sandbox Endpoints
   app.get('/api/paper-monitor/status', (_req: Request, res: Response) => {
     const st = paperShadowMonitor.getStatus();
+    const cloudMeta = firestorePaperSync.getCloudMeta();
     res.json({
       ...st,
+      startedAt: cloudMeta?.startedAt ?? st.startedAt,
+      cloudSync: firestorePaperSync.getStatus(),
       consistencyErrors:
         (st as { consistencyErrors?: string[] }).consistencyErrors ?? [],
       snapshotConsistency: 'INDEPENDENT_ENDPOINT_SNAPSHOT' as const,
@@ -4707,7 +4763,16 @@ export async function createApp(options: CreateAppOptions = {}) {
         runImmediateCycle: Boolean(runImmediateCycle),
         maxSymbolsPerCycle: Number(maxSymbolsPerCycle) || 6,
       });
-      res.json(status);
+      void firestorePaperSync.saveTrialMeta({
+        running: true,
+        exchange: status.exchange,
+        startedAt: status.startedAt,
+      });
+      res.json({
+        ...status,
+        startedAt: firestorePaperSync.getCloudMeta()?.startedAt ?? status.startedAt,
+        cloudSync: firestorePaperSync.getStatus(),
+      });
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Paper Shadow Monitor 啟動失敗';
@@ -4719,7 +4784,17 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   app.post('/api/paper-monitor/pause', (_req: Request, res: Response) => {
-    res.json(paperShadowMonitor.pause());
+    const status = paperShadowMonitor.pause();
+    void firestorePaperSync.saveTrialMeta({
+      running: false,
+      exchange: status.exchange,
+      startedAt: status.startedAt,
+    });
+    res.json({
+      ...status,
+      startedAt: firestorePaperSync.getCloudMeta()?.startedAt ?? status.startedAt,
+      cloudSync: firestorePaperSync.getStatus(),
+    });
   });
 
   app.post('/api/paper-monitor/resume', async (req: Request, res: Response) => {
@@ -4734,7 +4809,16 @@ export async function createApp(options: CreateAppOptions = {}) {
       runImmediateCycle: Boolean(runImmediateCycle),
       maxSymbolsPerCycle: Number(maxSymbolsPerCycle) || 6,
     });
-    res.json(status);
+    void firestorePaperSync.saveTrialMeta({
+      running: true,
+      exchange: status.exchange,
+      startedAt: status.startedAt,
+    });
+    res.json({
+      ...status,
+      startedAt: firestorePaperSync.getCloudMeta()?.startedAt ?? status.startedAt,
+      cloudSync: firestorePaperSync.getStatus(),
+    });
   });
 
   app.get('/api/paper-monitor/signals', (req: Request, res: Response) => {
@@ -4743,11 +4827,28 @@ export async function createApp(options: CreateAppOptions = {}) {
     const limitRaw = Number(req.query.limit ?? 100);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 100;
 
-    const signals = paperMonitorDb.listTrackedSignals({
+    const localSignals = paperMonitorDb.listTrackedSignals({
       exchange: statusEnv.exchange,
       includeBlocked,
       limit,
     });
+    if (firestorePaperSync.isEnabled() && localSignals.length > 0) {
+      void firestorePaperSync.syncSignals(localSignals);
+    }
+
+    const mergedMap = new Map(
+      firestorePaperSync.getCachedSignals().map((s) => [s.signalId, s])
+    );
+    for (const s of localSignals) {
+      mergedMap.set(s.signalId, s);
+    }
+    const signals = Array.from(mergedMap.values())
+      .sort((a, b) =>
+        String(b.signalDetectedAt ?? '').localeCompare(
+          String(a.signalDetectedAt ?? '')
+        )
+      )
+      .slice(0, limit);
 
     res.json({
       databaseInstanceId: statusEnv.databaseInstanceId,
@@ -4759,6 +4860,7 @@ export async function createApp(options: CreateAppOptions = {}) {
       liveOrders: 'LIVE ORDERS DISABLED' as const,
       executionPolicy: 'NEVER AUTO-PLACE ORDERS' as const,
       safety: TRADING_SAFETY_FLAGS,
+      cloudSync: firestorePaperSync.getStatus(),
       signals,
     });
   });
