@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatTaipeiDateTime, formatTaipeiTime } from './utils/taipeiTime.ts';
 import {
+  Activity,
   AlertTriangle,
   Bell,
   BookOpen,
@@ -32,6 +33,7 @@ import { MicrostructureCard } from './components/MicrostructureCard.tsx';
 import { OrderFlowPanel } from './components/OrderFlowPanel.tsx';
 import { OmsControlPanel } from './components/OmsControlPanel.tsx';
 import { CyberQuantMatrixHero } from './components/CyberQuantMatrixHero.tsx';
+import { CyberRadarSidebar } from './components/CyberRadarSidebar.tsx';
 import { PositionRiskPlannerCard } from './components/PositionRiskPlannerCard.tsx';
 import {
   AddPositionSentinelInput,
@@ -201,7 +203,7 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState<boolean>(false);
   const [settingsHubTab, setSettingsHubTab] =
     useState<SettingsHubTab>('settings');
-  const [showMarketWeather, setShowMarketWeather] = useState<boolean>(true);
+  const [showMarketWeather, setShowMarketWeather] = useState<boolean>(false);
   const [sectorFilter, setSectorFilter] = useState<'ALL' | MarketSectorKey>(
     'ALL'
   );
@@ -3208,234 +3210,153 @@ export default function App() {
         </div>
       )}
 
-      {/* Apple Frosted-Glass Top Header: Strictly 3 zones with responsive wrap to prevent horizontal clipping */}
-      <header className="apple-glass-header sticky top-0 z-30 flex flex-wrap xl:flex-nowrap items-center justify-between gap-3 xl:gap-6 px-4 sm:px-6 py-3">
-        {/* Zone 1: Single text element wordmark */}
-        <a
-          href="#radar"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveSection('radar');
-          }}
-          className="text-[17px] font-semibold tracking-tight text-slate-100 whitespace-nowrap shrink-0 order-1"
-        >
-          加密貨幣全市場行情雷達
-        </a>
+      {/* Cyber Quant Obsidian Neon Command Header */}
+      <header className="cyber-header-glass sticky top-0 z-30">
+        <div className="cyber-scanline w-full" />
+        <div className="mx-auto flex max-w-[1760px] flex-wrap xl:flex-nowrap items-center justify-between gap-3 px-4 sm:px-6 py-2.5">
+          {/* Zone 1: Cyber Quant Brand + PAPER ONLY Safety Lock */}
+          <div className="flex items-center gap-3 shrink-0 order-1">
+            <a
+              href="#radar"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveSection('radar');
+              }}
+              className="flex items-center gap-2.5 group"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400/20 via-sky-400/20 to-violet-500/20 border border-sky-400/40 shadow-[0_0_16px_-4px_rgba(56,189,248,0.55)]">
+                <Activity className="h-4 w-4 text-sky-300" />
+              </span>
+              <div className="leading-tight">
+                <div className="flex items-center gap-2">
+                  <span className="text-[15px] font-extrabold tracking-tight bg-gradient-to-r from-emerald-300 via-sky-300 to-violet-300 bg-clip-text text-transparent">
+                    DATA HUNTER PRO
+                  </span>
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 cyber-pulse-dot" />
+                    PAPER ONLY
+                  </span>
+                </div>
+                <div className="text-[10px] font-mono text-slate-400">
+                  SMC · IFVG · ICT · Order Flow 量化矩陣
+                </div>
+              </div>
+            </a>
+          </div>
 
-        {/* Zone 2: Apple Segmented Navigation Bar */}
-        <nav className="apple-segmented-track flex items-center gap-1 text-xs font-medium text-slate-400 order-3 xl:order-2 w-full xl:w-auto max-w-full overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => setActiveSection('radar')}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'radar'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            全市場雷達與結構
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('divergence');
-              fetchDivergence();
-            }}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'divergence'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            跨交易所背離監控
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('backtest');
-              fetchBacktestReports();
-              if (!backtestResult && selectedSymbol) {
-                executeBacktest(selectedSymbol, selectedTimeframe);
-              }
-            }}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'backtest'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            無前視回測與報表
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('paper_ledger');
-              fetchPaperLedger();
-            }}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'paper_ledger'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            紙上交易帳本 ({paperLedger.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('position_sentinel');
-              void fetchPositionSentinelStatus();
-            }}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'position_sentinel'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            持倉哨兵 ({positionSentinelStatus?.summary.totalTracked ?? 0}
-            {(positionSentinelStatus?.summary.earlyReversalCount ?? 0) +
-              (positionSentinelStatus?.summary.thesisBrokenCount ?? 0) >
-            0
-              ? ` · ${(positionSentinelStatus?.summary.earlyReversalCount ?? 0) + (positionSentinelStatus?.summary.thesisBrokenCount ?? 0)}預警`
-              : ''}
-            )
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('notifications');
-              fetchSchedulerStatus();
-            }}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'notifications'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            背景排程與品管
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveSection('paper_quality');
-              fetchPaperMonitorAll();
-            }}
-            className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-              activeSection === 'paper_quality'
-                ? 'apple-segmented-pill-active font-semibold'
-                : 'hover:text-slate-100'
-            }`}
-          >
-            長期 Paper 品質
-          </button>
-        </nav>
+          {/* Zone 2: Streamlined 4-Tab Core Navigation */}
+          <nav className="apple-segmented-track flex items-center gap-1 text-xs font-medium text-slate-400 order-3 xl:order-2 w-full xl:w-auto max-w-full overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveSection('radar')}
+              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSection === 'radar'
+                  ? 'apple-segmented-pill-active font-bold text-sky-200'
+                  : 'hover:text-slate-100'
+              }`}
+            >
+              ⚡ 量化獵手終端
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('backtest');
+                fetchBacktestReports();
+                if (!backtestResult && selectedSymbol) {
+                  executeBacktest(selectedSymbol, selectedTimeframe);
+                }
+              }}
+              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSection === 'backtest'
+                  ? 'apple-segmented-pill-active font-bold text-sky-200'
+                  : 'hover:text-slate-100'
+              }`}
+            >
+              📊 無前視回測
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('paper_ledger');
+                fetchPaperLedger();
+              }}
+              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSection === 'paper_ledger'
+                  ? 'apple-segmented-pill-active font-bold text-sky-200'
+                  : 'hover:text-slate-100'
+              }`}
+            >
+              📒 模擬帳本 ({paperLedger.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSection('position_sentinel');
+                void fetchPositionSentinelStatus();
+              }}
+              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                activeSection === 'position_sentinel'
+                  ? 'apple-segmented-pill-active font-bold text-sky-200'
+                  : 'hover:text-slate-100'
+              }`}
+            >
+              🛡️ 持倉哨兵 ({positionSentinelStatus?.summary.totalTracked ?? 0}
+              {(positionSentinelStatus?.summary.earlyReversalCount ?? 0) +
+                (positionSentinelStatus?.summary.thesisBrokenCount ?? 0) >
+              0
+                ? ` · ${(positionSentinelStatus?.summary.earlyReversalCount ?? 0) + (positionSentinelStatus?.summary.thesisBrokenCount ?? 0)}預警`
+                : ''}
+              )
+            </button>
+          </nav>
 
-        {/* Zone 3: Unified Settings & Formulas Hub + Primary Scan Action */}
-        <div className="flex items-center gap-2 shrink-0 order-2 xl:order-3">
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsHubTab('settings');
-              setSettingsModalOpen(true);
-            }}
-            className="flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-amber-400/60 hover:text-amber-200 transition-all whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-amber-400" />
-            <span>設定與公式</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => executeMarketScan()}
-            disabled={scanLoading}
-            className="flex items-center gap-2 rounded-full bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 shadow-sm hover:bg-amber-400 disabled:opacity-50 transition-all whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${scanLoading ? 'animate-spin' : ''}`}
-            />
-            <span>{scanLoading ? '正在掃描全市場...' : '執行全市場掃描'}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Quiet Apple-Style Status & Safety Disclosure Strip */}
-      <div className="border-b border-white/[0.08] bg-slate-950/60 px-4 sm:px-6 py-2 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex flex-wrap items-center gap-2 font-mono text-amber-300">
-            <span className="inline-block h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
-            <span className="font-semibold">{TRADING_SAFETY_FLAGS.mode}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold">
-              {TRADING_SAFETY_FLAGS.liveOrders}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="font-semibold">
-              {TRADING_SAFETY_FLAGS.executionPolicy}
-            </span>
-            <span aria-hidden="true">·</span>
+          {/* Zone 3: Exchange Pill + Settings + Neon Scan CTA */}
+          <div className="flex items-center gap-2 shrink-0 order-2 xl:order-3">
             <button
               type="button"
               onClick={() => {
                 setSettingsHubTab('settings');
                 setSettingsModalOpen(true);
               }}
-              className="font-semibold text-slate-200 hover:text-amber-300 cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-300 hover:border-sky-400/50 hover:text-sky-200 transition cursor-pointer"
+              title="切換交易所或檢視系統設定"
             >
-              {dataMode === 'demo'
-                ? 'Demo 驗證模式 (DEMO_ONLY)'
-                : selectedExchange === 'bybit_linear'
-                  ? 'Bybit Linear (LIVE)'
-                  : selectedExchange === 'bingx_swap'
-                    ? 'BingX Swap (LIVE)'
-                    : 'Binance USDⓈ-M (LIVE)'}
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span>
+                {dataMode === 'demo'
+                  ? 'DEMO 模式'
+                  : selectedExchange === 'bybit_linear'
+                    ? 'Bybit LIVE'
+                    : selectedExchange === 'bingx_swap'
+                      ? 'BingX LIVE'
+                      : 'Binance LIVE'}
+              </span>
             </button>
-            <span aria-hidden="true">·</span>
-            <span className="font-sans text-slate-400">
-              快取狀態：
-              <strong
-                className={
-                  (smcScanStatus?.cacheStatusLabel ??
-                    scanData?.cacheStatusLabel) === '快取可用'
-                    ? 'text-emerald-400'
-                    : (smcScanStatus?.cacheStatusLabel ??
-                          scanData?.cacheStatusLabel) === '正在預熱'
-                      ? 'text-sky-400'
-                      : 'text-amber-400'
-                }
-              >
-                {smcScanStatus?.cacheStatusLabel ??
-                  scanData?.cacheStatusLabel ??
-                  '快取可用'}
-              </strong>{' '}
-              ({smcScanStatus?.cacheCoverageRate ?? scanData?.cacheCoverageRate ?? 100}%)
-            </span>
-            <span aria-hidden="true">·</span>
             <button
               type="button"
               onClick={() => {
-                setSettingsHubTab('controls');
+                setSettingsHubTab('settings');
                 setSettingsModalOpen(true);
               }}
-              className="font-mono text-slate-300 hover:text-amber-300 underline decoration-slate-600 underline-offset-2 cursor-pointer"
+              className="flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400/60 hover:text-sky-200 transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
-              SMC 佇列:{' '}
-              {smcScanStatus?.succeededCount ??
-                scanData?.smcScanStatus?.succeededCount ??
-                0}
-              /
-              {smcScanStatus?.totalJobs ??
-                scanData?.totalContractsScanned ??
-                0}
+              <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+              <span className="hidden sm:inline">設定</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => executeMarketScan()}
+              disabled={scanLoading}
+              className="cyber-neon-btn flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${scanLoading ? 'animate-spin' : ''}`}
+              />
+              <span>{scanLoading ? '掃描中...' : '全市場掃描'}</span>
             </button>
           </div>
-
-          {scanData?.provenance && (
-            <ProvenanceLine
-              provenance={scanData.provenance}
-              prefixLabel="全市場資料源"
-            />
-          )}
         </div>
-      </div>
+      </header>
 
       {/* Explicit Live API Failure Banner (Never Faking Live Data, Preserving 503 & Provenance) */}
       {scanError && (
@@ -4421,18 +4342,18 @@ export default function App() {
         {/* SECTION 1: Standalone Full Market Radar + Selected Symbol SMC/ICT Workstation */}
         {activeSection === 'radar' && (
           <div className="order-3 space-y-4">
-            {/* Compact Radar Workspace Toolbar */}
-            <div className="apple-bento-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Single-Row Cyber Quant Telemetry Ribbon */}
+            <div className="cyber-glass rounded-2xl flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
                     setCategoryFilter('ALL');
                     setSectorFilter('ALL');
                   }}
-                  className={`rounded-lg px-2.5 py-1 font-mono transition-colors cursor-pointer ${
+                  className={`rounded-lg px-2.5 py-1 font-mono transition cursor-pointer ${
                     categoryFilter === 'ALL' && sectorFilter === 'ALL'
-                      ? 'bg-slate-800 text-slate-100 font-semibold'
+                      ? 'bg-sky-500/20 text-sky-200 font-bold ring-1 ring-sky-400/40'
                       : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
@@ -4442,62 +4363,46 @@ export default function App() {
                   type="button"
                   onClick={() =>
                     setCategoryFilter(
-                      categoryFilter === '雷達多頭觀察' ? 'ALL' : '雷達多頭觀察'
+                      categoryFilter === 'GREEN_LIGHT' ? 'ALL' : 'GREEN_LIGHT'
                     )
                   }
-                  className={`rounded-lg px-2.5 py-1 font-mono transition-colors cursor-pointer ${
-                    categoryFilter === '雷達多頭觀察'
-                      ? 'bg-emerald-500/20 text-emerald-300 font-semibold ring-1 ring-emerald-500/50'
+                  className={`rounded-lg px-2.5 py-1 font-mono transition cursor-pointer ${
+                    categoryFilter === 'GREEN_LIGHT'
+                      ? 'bg-emerald-500/20 text-emerald-300 font-bold ring-1 ring-emerald-400/50'
                       : 'text-emerald-400/90 hover:bg-emerald-500/10'
                   }`}
                 >
-                  多頭雷達{' '}
-                  {scanData?.marketRadarLongCount ??
-                    scanData?.marketRadarCounts?.['雷達多頭觀察'] ??
-                    0}{' '}
-                  (SMC {scanData?.smcLongCandidateCount ?? 0})
+                  🟢 綠燈機會 {greenLightCandidates.length}
                 </button>
                 <button
                   type="button"
                   onClick={() =>
                     setCategoryFilter(
-                      categoryFilter === '雷達空頭觀察' ? 'ALL' : '雷達空頭觀察'
+                      categoryFilter === 'EARLY_IGNITION' ? 'ALL' : 'EARLY_IGNITION'
                     )
                   }
-                  className={`rounded-lg px-2.5 py-1 font-mono transition-colors cursor-pointer ${
-                    categoryFilter === '雷達空頭觀察'
-                      ? 'bg-rose-500/20 text-rose-300 font-semibold ring-1 ring-rose-500/50'
-                      : 'text-rose-400/90 hover:bg-rose-500/10'
+                  className={`rounded-lg px-2.5 py-1 font-mono transition cursor-pointer ${
+                    categoryFilter === 'EARLY_IGNITION'
+                      ? 'bg-cyan-500/20 text-cyan-200 font-bold ring-1 ring-cyan-400/50'
+                      : 'text-cyan-400/90 hover:bg-cyan-500/10'
                   }`}
                 >
-                  空頭雷達{' '}
-                  {scanData?.marketRadarShortCount ??
-                    scanData?.marketRadarCounts?.['雷達空頭觀察'] ??
-                    0}{' '}
-                  (SMC {scanData?.smcShortCandidateCount ?? 0})
+                  ⚡ 早鳥起漲 {earlyIgnitionCandidates.length}
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCategoryFilter(
-                      categoryFilter === '高風險' ? 'ALL' : '高風險'
-                    )
-                  }
-                  className={`rounded-lg px-2.5 py-1 font-mono transition-colors cursor-pointer ${
-                    categoryFilter === '高風險'
-                      ? 'bg-amber-500/20 text-amber-300 font-semibold ring-1 ring-amber-500/50'
-                      : 'text-amber-400/90 hover:bg-amber-500/10'
-                  }`}
-                >
-                  高風險 {scanData?.summaryCounts['高風險'] ?? 0}
-                </button>
-                <span className="font-mono text-slate-400 px-1 tabular-nums">
-                  BTC 24h:{' '}
-                  <strong className="text-slate-200">
+                <span className="hidden sm:inline text-slate-700">|</span>
+                <span className="font-mono text-slate-400 tabular-nums">
+                  BTC 24h{' '}
+                  <strong
+                    className={
+                      (scanData?.btcBenchmarkChange24h ?? 0) >= 0
+                        ? 'text-emerald-300'
+                        : 'text-rose-400'
+                    }
+                  >
                     {scanData?.btcBenchmarkChange24h !== null &&
                     scanData?.btcBenchmarkChange24h !== undefined
                       ? `${scanData.btcBenchmarkChange24h >= 0 ? '+' : ''}${scanData.btcBenchmarkChange24h.toFixed(2)}%`
-                      : 'N/A'}
+                      : '—'}
                   </strong>
                   {scanData?.btcMarketRegime &&
                     scanData.btcMarketRegime.state !== 'UNKNOWN' && (
@@ -4516,21 +4421,21 @@ export default function App() {
                           }
                         >
                           {scanData.btcMarketRegime.state === 'VOLATILITY_SPIKE'
-                            ? '大盤濾網：極端波動攔截山寨'
+                            ? '大盤：極端波動攔截'
                             : scanData.btcMarketRegime.state === 'BEAR_TREND'
-                              ? '大盤濾網：BTC 偏空壓制 (擋逆勢多)'
+                              ? '大盤：BTC 偏空壓制'
                               : scanData.btcMarketRegime.state === 'BULL_TREND'
-                                ? '大盤濾網：BTC 偏多推升 (擋逆勢空)'
-                                : '大盤濾網：震盪區間'}
+                                ? '大盤：BTC 偏多推升'
+                                : '大盤：震盪區間'}
                         </span>
                       </>
                     )}
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Quick Timeframe Pills */}
-                <div className="apple-segmented-track flex items-center gap-1">
+                <div className="apple-segmented-track flex items-center gap-0.5">
                   {(['5m', '15m', '1h', '4h'] as Timeframe[]).map((tf) => (
                     <button
                       key={tf}
@@ -4541,9 +4446,9 @@ export default function App() {
                           loadSymbolDetail(selectedSymbol, tf);
                         }
                       }}
-                      className={`px-2.5 py-1 text-xs font-mono transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                      className={`px-2.5 py-0.5 text-[11px] font-mono transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                         selectedTimeframe === tf
-                          ? 'apple-segmented-pill-active font-semibold'
+                          ? 'apple-segmented-pill-active font-bold text-sky-200'
                           : 'text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -4552,43 +4457,31 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Symbol Search */}
-                <div className="relative w-52 sm:w-60">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜尋幣種 (如 SOL, SUI, BTC)..."
-                    className="w-full rounded-xl border border-slate-800 bg-slate-950 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
-
                 <button
                   type="button"
                   onClick={() => setAlertDrawerOpen(true)}
-                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap transition-colors ${
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition ${
                     priceAlerts.some((r) => r.enabled && !r.triggered)
-                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                      : 'border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700 hover:text-slate-100'
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+                      : 'border-slate-800 bg-slate-950/80 text-slate-300 hover:border-sky-400/40'
                   }`}
                 >
-                  <Bell className="h-3.5 w-3.5" />
+                  <Bell className="h-3 w-3" />
                   <span>
-                    條件告警 (
-                    {priceAlerts.filter((r) => r.enabled && !r.triggered).length}
-                    )
+                    告警 ({priceAlerts.filter((r) => r.enabled && !r.triggered).length})
                   </span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowMarketWeather((v) => !v)}
-                  className="rounded-xl border border-slate-800 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-slate-700 hover:text-slate-100 cursor-pointer whitespace-nowrap"
+                  className={`rounded-xl border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap transition ${
+                    showMarketWeather
+                      ? 'border-sky-400/50 bg-sky-500/15 text-sky-200'
+                      : 'border-slate-800 bg-slate-950/80 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                  }`}
                 >
-                  {showMarketWeather
-                    ? '收合市場情報列'
-                    : '展開市場情報列'}
+                  {showMarketWeather ? '收合板塊情報' : '展開板塊情報'}
                 </button>
               </div>
             </div>
@@ -5304,361 +5197,44 @@ export default function App() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-5 xl:grid-cols-12 items-start">
-            {/* Left Column (42%): Streamlined 5-Column Candidate Table (Hidden when Right Workstation is Full-Width) */}
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12 items-start">
+            {/* Left Column (25% Sticky Cyber Quant Neon Radar Sidebar — Zero Black Void on Scroll) */}
             {!detailExpanded && (
-            <div className="xl:col-span-5 apple-bento-card overflow-hidden min-w-0">
-              <div className="flex flex-col gap-2.5 border-b border-slate-800/70 px-4 py-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 min-w-0">
-                    <h2 className="text-sm font-semibold tracking-tight text-slate-100">
-                      USDT 永續合約候選清單 ({filteredCandidates.length})
-                    </h2>
-                    <span className="text-[11px] font-medium text-amber-300 truncate">
-                      · 點擊任一標的查看右側工作站
-                    </span>
-                  </div>
-                </div>
-                <div className="apple-segmented-track flex flex-wrap items-center gap-1 p-1 text-[11px]">
-                  {(
-                    [
-                      { key: 'ALL', label: '全部標的' },
-                      {
-                        key: 'GREEN_LIGHT',
-                        label: `🟢 綠燈機會 (${greenLightCandidates.length})`,
-                      },
-                      {
-                        key: 'IFVG_READY',
-                        label: `IFVG (${ifvgReadyCandidates.length})`,
-                      },
-                      {
-                        key: 'ICT_ACTIVE',
-                        label: `ICT (${ictActiveCandidates.length})`,
-                      },
-                      {
-                        key: 'ORDER_FLOW_ACTIVE',
-                        label: `Order Flow (${orderFlowActiveCandidates.length})`,
-                      },
-                      { key: 'WATCHLIST', label: `★ 自選 (${watchlist.length})` },
-                      {
-                        key: 'SMC_CONFIRMED',
-                        label: `正式 SMC (${confirmedSmcCandidates.length})`,
-                      },
-                      {
-                        key: 'EARLY_IGNITION',
-                        label: `早鳥 (${earlyIgnitionCandidates.length})`,
-                      },
-                      {
-                        key: 'PULLBACK_READY',
-                        label: `回踩狙擊 (${pullbackReadyCandidates.length})`,
-                      },
-                      {
-                        key: 'SMC_WATCH',
-                        label: `接近 SMC (${watchApproachCandidates.length})`,
-                      },
-                      {
-                        key: 'NEAR_MISS',
-                        label: `差一點 (${nearMissSymbolSet.size})`,
-                      },
-                      { key: '準備觀察', label: '準備觀察' },
-                      { key: '雷達多頭觀察', label: '多頭雷達' },
-                      { key: '雷達空頭觀察', label: '空頭雷達' },
-                      { key: '多頭候選', label: '多頭候選' },
-                      { key: '空頭候選', label: '空頭候選' },
-                    ] as const
-                  ).map((f) => (
-                    <button
-                      key={f.key}
-                      type="button"
-                      onClick={() => {
-                        setCategoryFilter(f.key);
-                        if (f.key === 'ALL') {
-                          setSectorFilter('ALL');
-                        }
-                      }}
-                      className={`px-2 py-1 text-[11px] cursor-pointer transition-all whitespace-nowrap ${
-                        categoryFilter === f.key
-                          ? 'apple-segmented-pill-active text-amber-200 font-semibold'
-                          : 'rounded-lg text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="max-h-[760px] overflow-x-auto overflow-y-auto">
-                <table className="w-full border-collapse text-left text-xs table-fixed">
-                  <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#11131a] text-slate-400 text-[11px]">
-                    <tr>
-                      <th className="w-9 py-2.5 pl-3 pr-1 font-medium">★</th>
-                      <th className="w-[104px] py-2.5 px-1.5 font-medium">合約標的</th>
-                      <th className="py-2.5 px-1.5 font-medium">
-                        雙層分類 / SMC 狀態 / 訊號
-                      </th>
-                      <th className="w-[110px] py-2.5 px-1.5 text-right font-medium">
-                        價格 / 24h / BTC
-                      </th>
-                      <th className="w-[92px] py-2.5 pl-1.5 pr-3 text-right font-medium">
-                        Score / 量費
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/60 font-mono tabular-nums">
-                    {scanLoading ? (
-                      Array.from({ length: 8 }).map((_, idx) => (
-                        <tr key={idx} className="animate-pulse">
-                          <th
-                            colSpan={5}
-                            className="py-3.5 px-4 text-left font-normal text-slate-600"
-                          >
-                            正在載入並計算全市場規則證據...
-                          </th>
-                        </tr>
-                      ))
-                    ) : filteredCandidates.length === 0 ? (
-                      <tr>
-                        <td
-                          colSpan={5}
-                          className="py-12 text-center font-sans text-sm text-slate-400 px-4"
-                        >
-                          {scanError
-                            ? '即時資料不可用（候選清單已清空）。請重試即時連線，或手動按下「切換 Demo 驗證模式」。'
-                            : '無符合目前篩選條件之合約標的。'}
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredCandidates.map((c) => {
-                        const isSelected = c.symbol === selectedSymbol;
-                        const inWatchlist = watchlist.includes(c.symbol);
-                        const hv = c.historicalVolume;
-                        const rowSmcEvalStatus =
-                          isSelected && symbolDetail?.symbol === c.symbol
-                            ? symbolDetail.smcAnalysis.smcEvaluationStatus
-                            : c.smcEvaluationStatus;
-                        const rowSmcState =
-                          isSelected && symbolDetail?.symbol === c.symbol
-                            ? symbolDetail.smcAnalysis.actionState
-                            : c.smcActionState;
-                        const rowPlain = getPlainLanguageRowExplanation(
-                          c,
-                          rowSmcState,
-                          rowSmcEvalStatus
-                        );
-                        const btcCorr = c.btcCorrelation;
-                        const use15m = btcCorr?.pearson15m !== null;
-                        const btcOvVal = use15m
-                          ? btcCorr?.directionalOverlap15m
-                          : btcCorr?.directionalOverlap1h;
-                        const btcRVal = use15m ? btcCorr?.pearson15m : btcCorr?.pearson1h;
-
-                        return (
-                          <tr
-                            key={c.symbol}
-                            onClick={() =>
-                              loadSymbolDetail(c.symbol, selectedTimeframe)
-                            }
-                            className={`radar-table-row cursor-pointer ${
-                              isSelected
-                                ? 'bg-amber-500/12 text-slate-100'
-                                : 'hover:bg-slate-800/40 text-slate-300'
-                            }`}
-                          >
-                            <td
-                              className="py-2.5 pl-3 pr-1 align-top"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleWatchlist(c.symbol);
-                              }}
-                            >
-                              <button
-                                type="button"
-                                aria-label={`切換觀察清單 ${c.symbol}`}
-                                className={`p-1 rounded-md cursor-pointer transition-colors ${
-                                  inWatchlist
-                                    ? 'text-amber-400'
-                                    : 'text-slate-600 hover:text-slate-400'
-                                }`}
-                              >
-                                <Bookmark
-                                  className="h-3.5 w-3.5"
-                                  fill={inWatchlist ? 'currentColor' : 'none'}
-                                />
-                              </button>
-                            </td>
-                            <td className="py-2.5 px-1.5 align-top font-semibold text-slate-100">
-                              <div className="flex items-center gap-1.5 tracking-tight truncate">
-                                {c.playbookDecision && (
-                                  <span
-                                    title={c.playbookDecision.verdictHeadlineZh}
-                                    className={`inline-block h-2 w-2 rounded-full shrink-0 ${
-                                      c.playbookDecision.trafficLight === 'GREEN'
-                                        ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]'
-                                        : c.playbookDecision.trafficLight === 'YELLOW'
-                                          ? 'bg-amber-400'
-                                          : 'bg-slate-600'
-                                    }`}
-                                  />
-                                )}
-                                <span className="truncate">{c.symbol}</span>
-                                {c.playbookDecision?.grade &&
-                                  c.playbookDecision.grade !== 'NONE' && (
-                                    <span className="rounded bg-sky-500/15 px-1 py-0.2 text-[9px] font-mono text-sky-300">
-                                      {c.playbookDecision.grade}
-                                    </span>
-                                  )}
-                              </div>
-                              <div className="text-[10px] font-normal text-slate-400 truncate">
-                                {c.provenance.isDemo ? 'DEMO' : 'LIVE'} ·{' '}
-                                {c.isLowLiquidity ? '低流動' : '主流'}
-                              </div>
-                              <div className="text-[10px] font-normal text-slate-500 truncate">
-                                額 ${formatUsdCompact(c.quoteVolume24h)}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-1.5 align-top font-sans min-w-0">
-                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px]">
-                                <span
-                                  className={`font-semibold truncate ${getMarketRadarTextColor(
-                                    c.marketRadarCategory
-                                  )}`}
-                                >
-                                  {c.marketRadarCategory}
-                                </span>
-                                <span className="text-slate-600">·</span>
-                                {rowSmcEvalStatus === 'PENDING' ||
-                                rowSmcState === 'PENDING' ? (
-                                  <span className="font-mono text-[10px] text-slate-400 truncate">
-                                    SMC PENDING
-                                  </span>
-                                ) : (
-                                  <span
-                                    className={`font-mono text-[10px] font-semibold truncate ${getSmcStateColor(
-                                      rowSmcState
-                                    )}`}
-                                  >
-                                    {rowSmcState}
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                                <span className="truncate">
-                                  訊號：
-                                  <span
-                                    className={
-                                      c.finalTradeSignal === '多頭交易候選'
-                                        ? 'text-emerald-400 font-semibold'
-                                        : c.finalTradeSignal === '空頭交易候選'
-                                          ? 'text-rose-400 font-semibold'
-                                          : 'text-slate-300'
-                                    }
-                                  >
-                                    {c.finalTradeSignal}
-                                  </span>
-                                </span>
-                                {c.earlyIgnition &&
-                                  c.earlyIgnition.status !== 'NONE' && (
-                                    <span className="rounded bg-cyan-500/15 px-1 py-0.2 text-[9px] font-semibold text-cyan-300 shrink-0">
-                                      {c.earlyIgnition.direction === 'LONG'
-                                        ? '早鳥多'
-                                        : '早鳥空'}
-                                    </span>
-                                  )}
-                                {c.entryZoneSummary?.status ===
-                                  'OVEREXTENDED' && (
-                                  <span className="rounded bg-amber-500/15 px-1 py-0.2 text-[9px] font-semibold text-amber-300 shrink-0">
-                                    延伸警戒
-                                  </span>
-                                )}
-                              </div>
-                              <div
-                                className={`mt-0.5 text-[10px] font-sans truncate ${rowPlain.toneClass}`}
-                                title={rowPlain.headline}
-                              >
-                                {rowPlain.headline}
-                              </div>
-                              {c.tradeHorizon &&
-                                c.tradeHorizon.category !==
-                                  'PENDING_OR_NEUTRAL' && (
-                                  <div
-                                    className={`mt-0.5 text-[10px] font-mono tabular-nums truncate ${getTradeHorizonToneClass(
-                                      c.tradeHorizon.category
-                                    )}`}
-                                  >
-                                    {c.tradeHorizon.labelZh} ·{' '}
-                                    {c.tradeHorizon.holdingWindowZh}
-                                  </div>
-                                )}
-                            </td>
-                            <td className="py-2.5 px-1.5 align-top text-right">
-                              <div className="truncate font-semibold text-slate-100">
-                                ${formatPriceDynamic(c.lastPrice)}
-                              </div>
-                              <div
-                                className={`text-[11px] font-medium truncate ${
-                                  c.priceChangePercent24h >= 0
-                                    ? 'text-emerald-400'
-                                    : 'text-rose-400'
-                                }`}
-                              >
-                                {c.priceChangePercent24h >= 0 ? '+' : ''}
-                                {c.priceChangePercent24h.toFixed(2)}%
-                              </div>
-                              <div className="text-[10px] text-slate-400 truncate">
-                                {c.symbol === 'BTCUSDT'
-                                  ? 'BTC 基準'
-                                  : btcCorr?.status === 'READY' && btcOvVal != null
-                                    ? `重合 ${btcOvVal.toFixed(0)}% · r${btcRVal?.toFixed(2) ?? ''}`
-                                    : `vsBTC ${c.relativeBtcStrength >= 0 ? '+' : ''}${c.relativeBtcStrength.toFixed(1)}%`}
-                              </div>
-                            </td>
-                            <td className="py-2.5 pl-1.5 pr-3 align-top text-right">
-                              <div className="font-bold text-slate-100 truncate">
-                                {c.score}
-                                {c.scoreCapApplied && (
-                                  <span className="ml-0.5 text-[9px] font-normal text-amber-400">
-                                    (Cap)
-                                  </span>
-                                )}
-                              </div>
-                              <div
-                                className={`text-[10px] truncate ${
-                                  hv.status === 'READY' && hv.isHistoricalAnomaly
-                                    ? 'text-amber-300 font-semibold'
-                                    : 'text-slate-400'
-                                }`}
-                              >
-                                {hv.status === 'READY'
-                                  ? `RVOL ${hv.rvol}x`
-                                  : '累積中'}
-                              </div>
-                              <div
-                                className={`text-[10px] truncate ${
-                                  c.extremeFunding
-                                    ? 'text-amber-300 font-semibold'
-                                    : 'text-slate-400'
-                                }`}
-                              >
-                                {c.fundingRate !== null
-                                  ? `F ${(c.fundingRate * 100).toFixed(3)}%`
-                                  : 'F 缺失'}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              <CyberRadarSidebar
+                candidates={filteredCandidates}
+                selectedSymbol={selectedSymbol}
+                selectedTimeframe={selectedTimeframe}
+                searchQuery={searchQuery}
+                onSearchChange={setSearchQuery}
+                categoryFilter={categoryFilter}
+                onSelectCategory={(key) => {
+                  setCategoryFilter(key as typeof categoryFilter);
+                  if (key === 'ALL') {
+                    setSectorFilter('ALL');
+                  }
+                }}
+                filterOptions={[
+                  { key: 'ALL', label: '全部' },
+                  { key: 'GREEN_LIGHT', label: `🟢 綠燈 (${greenLightCandidates.length})` },
+                  { key: 'EARLY_IGNITION', label: `⚡ 早鳥 (${earlyIgnitionCandidates.length})` },
+                  { key: 'IFVG_READY', label: `IFVG (${ifvgReadyCandidates.length})` },
+                  { key: 'ICT_ACTIVE', label: `ICT (${ictActiveCandidates.length})` },
+                  { key: 'ORDER_FLOW_ACTIVE', label: `OF (${orderFlowActiveCandidates.length})` },
+                  { key: 'WATCHLIST', label: `★ (${watchlist.length})` },
+                ]}
+                watchlist={watchlist}
+                onToggleWatchlist={toggleWatchlist}
+                onSelectSymbol={(sym) => loadSymbolDetail(sym, selectedTimeframe)}
+                scanLoading={scanLoading}
+                scanError={scanError}
+                formatPrice={formatPriceDynamic}
+              />
             )}
 
-            {/* Right Column (58% split or 100% expanded): Tabbed Symbol Workstation */}
+            {/* Right Column (75% split or 100% expanded): Cyber Quant Command Workstation */}
             <div
               className={`${
-                detailExpanded ? 'xl:col-span-12' : 'xl:col-span-7'
+                detailExpanded ? 'xl:col-span-12' : 'xl:col-span-9'
               } min-w-0 space-y-4`}
             >
               {scanError ? (
@@ -5681,901 +5257,57 @@ export default function App() {
                 </div>
               ) : symbolDetail ? (
                 <div className="@container apple-bento-card p-4 sm:p-5 space-y-4 min-w-0 overflow-hidden">
-                  {/* Compact Workstation Header */}
-                  <div className="space-y-2.5 border-b border-slate-800/70 pb-3.5">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="flex-1 min-w-[240px] space-y-1">
-                        <div className="flex flex-wrap items-baseline gap-2.5">
-                          <h3 className="text-xl sm:text-2xl font-bold tracking-tight font-mono text-slate-100">
-                            {symbolDetail.symbol}
-                          </h3>
-                          <span className="font-mono text-base font-bold text-slate-100 tabular-nums">
-                            ${formatPriceDynamic(symbolDetail.candidate.lastPrice)}
-                          </span>
-                          <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${
-                              symbolDetail.candidate.priceChangePercent24h >= 0
-                                ? 'text-emerald-400'
-                                : 'text-rose-400'
-                            }`}
-                          >
-                            {symbolDetail.candidate.priceChangePercent24h >= 0 ? '+' : ''}
-                            {symbolDetail.candidate.priceChangePercent24h.toFixed(2)}%
-                          </span>
-                        </div>
-                        <div
-                          className={`text-xs font-semibold ${getMarketRadarTextColor(
-                            symbolDetail.candidate.marketRadarCategory
-                          )}`}
-                        >
-                          {symbolDetail.candidate.marketRadarCategory} (Score:{' '}
-                          {symbolDetail.candidate.score}
-                          {symbolDetail.smcAnalysis.signalDecision
-                            ? ` · 信心 ${symbolDetail.smcAnalysis.signalDecision.confidence}`
-                            : ''}
-                          {symbolDetail.candidate.scoreCapApplied
-                            ? ` / 原始 ${symbolDetail.candidate.rawScoreBeforeCap}`
-                            : ''}
-                          )
-                        </div>
-                      </div>
-
-                      {/* SMC/ICT Output State Box + Full-Width Toggle */}
-                      <div className="flex flex-wrap items-start gap-2 shrink-0">
-                        <div className="rounded-xl border border-slate-800/80 bg-slate-950/90 px-3 py-1.5 text-right">
-                          <div className="text-[10px] text-slate-400">
-                            第二層：SMC 評估狀態 ({symbolDetail.smcAnalysis.smcEvaluationStatus})
-                          </div>
-                          <div
-                            className={`text-sm font-bold font-mono tracking-wide ${getSmcStateColor(
-                              symbolDetail.smcAnalysis.actionState
-                            )}`}
-                          >
-                            {symbolDetail.smcAnalysis.actionState === 'PENDING'
-                              ? 'SMC 尚未評估'
-                              : symbolDetail.smcAnalysis.actionState}
-                          </div>
-                          <div className="mt-0.5 flex items-center justify-end gap-2 text-[10px] font-mono text-slate-400">
-                            <span>
-                              {symbolDetail.smcAnalysis.evaluatedAt
-                                ? formatTaipeiTime(symbolDetail.smcAnalysis.evaluatedAt)
-                                : formatTaipeiTime(symbolDetail.provenance.fetchedAt)}
-                              <span className="text-slate-500"> 台北</span>
-                            </span>
-                            <button
-                              type="button"
-                              disabled={smcQueueLoading}
-                              onClick={() =>
-                                refreshSingleSmcSymbol(symbolDetail.symbol)
-                              }
-                              className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-300 hover:bg-amber-500/20 cursor-pointer disabled:opacity-50"
-                            >
-                              重新評估單幣種 SMC
-                            </button>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => setDetailExpanded((v) => !v)}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 hover:border-amber-400/60 hover:text-amber-200 cursor-pointer whitespace-nowrap"
-                          title={
-                            detailExpanded
-                              ? '恢復左右雙欄視圖'
-                              : '展開全寬看盤工作站'
-                          }
-                        >
-                          {detailExpanded ? (
-                            <>
-                              <Minimize2 className="h-3.5 w-3.5" />
-                              <span>恢復雙欄</span>
-                            </>
-                          ) : (
-                            <>
-                              <Maximize2 className="h-3.5 w-3.5" />
-                              <span>展開全寬看盤</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
+                  {/* Sleek Cyber Quant Workstation Top Action Bar */}
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800/70 pb-3">
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                      <h3 className="text-lg sm:text-xl font-extrabold tracking-tight font-mono text-white">
+                        {symbolDetail.symbol}
+                      </h3>
+                      <span className="font-mono text-base font-extrabold text-slate-100 tabular-nums">
+                        ${formatPriceDynamic(symbolDetail.candidate.lastPrice)}
+                      </span>
+                      <span
+                        className={`font-mono text-xs font-bold tabular-nums px-2 py-0.5 rounded-full border ${
+                          symbolDetail.candidate.priceChangePercent24h >= 0
+                            ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                            : 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+                        }`}
+                      >
+                        {symbolDetail.candidate.priceChangePercent24h >= 0 ? '+' : ''}
+                        {symbolDetail.candidate.priceChangePercent24h.toFixed(2)}%
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-400">
+                        SMC: <strong className={getSmcStateColor(symbolDetail.smcAnalysis.actionState)}>{symbolDetail.smcAnalysis.actionState}</strong>
+                      </span>
                     </div>
 
-                    <ProvenanceLine
-                      provenance={symbolDetail.provenance}
-                      prefixLabel="單幣種詳情來源"
-                      smcEvaluationStatus={
-                        symbolDetail.smcAnalysis.smcEvaluationStatus
-                      }
-                    />
-
-                    {/* Slim Two-Layer Result Summary */}
-                    <div className="rounded-xl border border-slate-800/80 bg-slate-950/85 px-3.5 py-2.5 text-xs space-y-1">
-                      <div className="grid grid-cols-1 gap-1.5 @xl:grid-cols-3 font-mono text-[11px]">
-                        <div className="min-w-0 truncate">
-                          <span className="text-slate-400">第一層：市場雷達分類：</span>
-                          <strong
-                            className={getMarketRadarTextColor(
-                              symbolDetail.candidate.marketRadarCategory
-                            )}
-                          >
-                            {symbolDetail.candidate.marketRadarCategory}
-                          </strong>
-                        </div>
-                        <div className="min-w-0 truncate">
-                          <span className="text-slate-400">第二層：SMC 評估狀態：</span>
-                          <strong
-                            className={getSmcStateColor(
-                              symbolDetail.smcAnalysis.actionState
-                            )}
-                          >
-                            {symbolDetail.smcAnalysis.actionState === 'PENDING'
-                              ? 'SMC 尚未評估 (PENDING)'
-                              : `${symbolDetail.smcAnalysis.actionState} (${symbolDetail.smcAnalysis.smcEvaluationStatus})`}
-                          </strong>
-                        </div>
-                        <div className="min-w-0 truncate">
-                          <span className="text-slate-400">最終交易訊號：</span>
-                          <strong
-                            className={
-                              symbolDetail.candidate.finalTradeSignal ===
-                              '多頭交易候選'
-                                ? 'text-emerald-400'
-                                : symbolDetail.candidate.finalTradeSignal ===
-                                    '空頭交易候選'
-                                  ? 'text-rose-400'
-                                  : 'text-amber-300'
-                            }
-                          >
-                            {symbolDetail.candidate.finalTradeSignal}
-                          </strong>
-                        </div>
-                      </div>
-                      <div className="text-[11px] font-mono text-slate-400 truncate">
-                        SMC evaluatedAt:{' '}
-                        <span className="text-slate-300">
-                          {symbolDetail.smcAnalysis.evaluatedAt ??
-                            symbolDetail.candidate.smcEvaluatedAt ??
-                            symbolDetail.provenance.fetchedAt}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-300 break-words">
-                        <span className="text-slate-400 font-mono">原因：</span>
-                        {symbolDetail.smcAnalysis.actionState === 'PENDING'
-                          ? 'SMC 尚未評估／點擊載入單幣種結構（尚未載入完整 5m/15m/1h/4h K 線）'
-                          : symbolDetail.smcAnalysis.actionState === 'WAIT'
-                            ? symbolDetail.smcAnalysis.waitReasons.length > 0
-                              ? `尚未形成完整 MSS/FVG/OB 或多週期未確認（${symbolDetail.smcAnalysis.waitReasons.join('；')}）`
-                              : '尚未形成完整 MSS/FVG/OB 或多週期未確認'
-                            : symbolDetail.smcAnalysis.actionState === 'WATCH'
-                              ? '已偵測部分結構證據（如 FVG 或多週期方向一致），等待完整 BOS/MSS、流動性清掃與強勢位移確認（不可交易，finalTradeSignal=NONE）'
-                              : symbolDetail.smcAnalysis.actionState ===
-                                  'HIGH RISK'
-                                ? `高風險狀態（${symbolDetail.smcAnalysis.waitReasons.join('；') || '極端資金費率或低流動性高波動'}）`
-                                : `已確認完整 ${symbolDetail.smcAnalysis.actionState} 結構與多週期共振`}
-                      </div>
-                    </div>
-
-                    {/* Clear Trade Horizon Verdict (Short-Term vs Swing Holding Guide) */}
-                    {(() => {
-                      const th =
-                        symbolDetail.tradeHorizon ??
-                        symbolDetail.smcAnalysis.tradeHorizon ??
-                        symbolDetail.candidate.tradeHorizon;
-                      if (!th) return null;
-                      const isPending = th.category === 'PENDING_OR_NEUTRAL';
-                      const containerTone =
-                        th.category === 'SWING_EXTENDED'
-                          ? 'border-violet-500/35 bg-slate-950/90'
-                          : th.category === 'INTRADAY_TREND'
-                            ? 'border-sky-500/35 bg-slate-950/90'
-                            : th.category === 'SCALP_FAST'
-                              ? 'border-amber-500/35 bg-slate-950/90'
-                              : 'border-slate-800/80 bg-slate-950/80';
-                      return (
-                        <div
-                          id="trade-horizon-panel"
-                          className={`rounded-xl border px-3.5 py-2.5 text-xs space-y-2 ${containerTone}`}
-                        >
-                          <div className="flex flex-wrap items-baseline justify-between gap-2">
-                            <div className="flex flex-wrap items-baseline gap-2 min-w-0">
-                              <span className="font-semibold text-slate-200">
-                                長短線交易結論
-                              </span>
-                              <span className="text-slate-600" aria-hidden="true">
-                                ·
-                              </span>
-                              <span
-                                className={`text-sm font-bold ${getTradeHorizonToneClass(
-                                  th.category
-                                )}`}
-                              >
-                                {th.verdictShortZh}
-                              </span>
-                              <span className="text-slate-600" aria-hidden="true">
-                                ·
-                              </span>
-                              <span className="font-mono text-[11px] tabular-nums text-slate-200">
-                                建議持倉：{th.holdingWindowZh}
-                              </span>
-                            </div>
-                            <span className="text-[11px] font-mono text-slate-400">
-                              {isPending
-                                ? '先等待方向表態'
-                                : th.category === 'SWING_EXTENDED'
-                                  ? '具備高週期共振與抱單空間'
-                                  : th.category === 'INTRADAY_TREND'
-                                    ? '當日內順勢結案為主'
-                                    : '短線動能訊號，勿扛長單'}
-                            </span>
-                          </div>
-
-                          <div className="text-[11px] text-slate-300 leading-relaxed break-words">
-                            <span>{th.summaryZh}</span>{' '}
-                            <span className="text-slate-100 font-medium">
-                              操作準則：{th.executionPlaybookZh}
-                            </span>
-                          </div>
-
-                          <div className="grid grid-cols-2 gap-2 pt-1.5 border-t border-slate-800/70 @3xl:grid-cols-4 font-mono tabular-nums text-[11px]">
-                            {th.criteria.map((cr) => (
-                              <div key={cr.key} className="min-w-0 space-y-0.5">
-                                <div className="flex items-center justify-between gap-1 text-[10px]">
-                                  <span className="font-sans text-slate-400 truncate">
-                                    {cr.labelZh}
-                                  </span>
-                                  <span
-                                    className={
-                                      cr.passedForSwing
-                                        ? 'text-emerald-400 font-semibold shrink-0'
-                                        : 'text-amber-300 shrink-0'
-                                    }
-                                  >
-                                    {cr.passedForSwing ? '利長抱 ✓' : '偏短線'}
-                                  </span>
-                                </div>
-                                <div className="text-slate-100 font-semibold truncate">
-                                  {cr.valueText}
-                                </div>
-                                <div className="font-sans text-[10px] text-slate-400 leading-snug break-words">
-                                  {cr.impactZh}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Key Metrics Row: 2 cols split -> 4 cols wide, strictly overflow-protected */}
-                    <div className="grid grid-cols-2 gap-2.5 @3xl:grid-cols-4 font-mono tabular-nums text-xs">
-                      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5">
-                        <div className="font-sans text-[10px] text-slate-400 truncate">
-                          最新價格 / 盤口 Spread
-                        </div>
-                        <div className="mt-0.5 text-sm font-semibold text-slate-100 truncate">
-                          ${formatPriceDynamic(symbolDetail.candidate.lastPrice)}
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400 truncate">
-                          {symbolDetail.candidate.spreadPercent !== null
-                            ? `Spread ${symbolDetail.candidate.spreadPercent.toFixed(4)}%`
-                            : 'Spread 不可用'}
-                        </div>
-                      </div>
-                      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5">
-                        <div className="font-sans text-[10px] text-slate-400 truncate">
-                          Open Interest (OI) / Funding
-                        </div>
-                        <div className="mt-0.5 text-sm font-semibold text-slate-100 truncate">
-                          {symbolDetail.openInterest.openInterestValue !== null
-                            ? `$${formatUsdCompact(
-                                symbolDetail.openInterest.openInterestValue
-                              )}`
-                            : symbolDetail.openInterest.openInterest !== null
-                              ? `${symbolDetail.openInterest.openInterest}`
-                              : '缺失 (觸發 WAIT)'}
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400 truncate">
-                          Funding:{' '}
-                          <span
-                            className={
-                              symbolDetail.candidate.extremeFunding
-                                ? 'text-amber-300 font-semibold'
-                                : 'text-slate-200'
-                            }
-                          >
-                            {symbolDetail.candidate.fundingRate !== null
-                              ? `${(symbolDetail.candidate.fundingRate * 100).toFixed(4)}%`
-                              : '缺失'}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5">
-                        <div className="font-sans text-[10px] text-slate-400 truncate">
-                          歷史量能 RVOL / Z ({symbolDetail.candidate.historicalVolume.volumeTimeframe ?? '15m'})
-                        </div>
-                        <div className="mt-0.5 text-sm font-semibold text-amber-300 truncate">
-                          {symbolDetail.candidate.historicalVolume.status ===
-                          'READY'
-                            ? `${symbolDetail.candidate.historicalVolume.rvol}x (Z=${symbolDetail.candidate.historicalVolume.zScore})`
-                            : `${symbolDetail.candidate.historicalVolume.status} (Z=${symbolDetail.candidate.historicalVolume.rawRobustZScore ?? 'N/A'})`}
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400 truncate">
-                          {symbolDetail.candidate.historicalVolume.rollingMedian !==
-                          null
-                            ? `Med $${formatUsdCompact(
-                                symbolDetail.candidate.historicalVolume
-                                  .rollingMedian ?? 0
-                              )} / MAD $${formatUsdCompact(
-                                symbolDetail.candidate.historicalVolume.mad ?? 0
-                              )}`
-                            : `N=${symbolDetail.candidate.historicalVolume.sampleCount}/${symbolDetail.candidate.historicalVolume.minRequiredSamples}`}
-                        </div>
-                      </div>
-                      <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/70 p-2.5">
-                        <div className="font-sans text-[10px] text-slate-400 truncate">
-                          已確認 ATR(14) ({symbolDetail.primaryTimeframe})
-                        </div>
-                        <div className="mt-0.5 text-sm font-semibold text-slate-100 truncate">
-                          {symbolDetail.smcAnalysis.atr14 !== null
-                            ? `${symbolDetail.smcAnalysis.atr14} (${symbolDetail.smcAnalysis.atrPercent}%)`
-                            : 'K 線不足'}
-                        </div>
-                        <div className="mt-0.5 text-[10px] text-slate-400 truncate">
-                          24h 額 ${formatUsdCompact(symbolDetail.candidate.quoteVolume24h)}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Compact 5-Step Progress Strip & Primary Actions Bar */}
-                    {(() => {
-                      const plainGuide = buildPlainLanguageSmcSteps(
-                        symbolDetail,
-                        decisionTraceData ?? symbolDetail.candidate.decisionTrace
-                      );
-                      return (
-                        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-slate-800/80 bg-slate-950/85 px-3.5 py-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2 min-w-0">
-                            <span className="font-bold text-amber-300 shrink-0">
-                              {plainGuide.steps.length} 步闖關 {plainGuide.passedCount}/{plainGuide.steps.length}
-                            </span>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {plainGuide.steps.map((st, i) => (
-                                <span
-                                  key={i}
-                                  className={`h-2 w-4 rounded-full ${
-                                    st.passed ? 'bg-emerald-500' : 'bg-slate-800'
-                                  }`}
-                                  title={`第 ${st.stepNumber} 關: ${st.title} (${st.statusLabel})`}
-                                />
-                              ))}
-                            </div>
-                            <span className="text-[11px] text-slate-300 truncate">
-                              {plainGuide.recommendationTitle}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={requestGeminiExplanation}
-                              disabled={geminiLoading}
-                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                            >
-                              <Sparkles className="h-3 w-3" />
-                              <span>
-                                {geminiLoading
-                                  ? '生成中...'
-                                  : '產生 Gemini 證據解釋'}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={recordPaperObservation}
-                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium cursor-pointer whitespace-nowrap ${
-                                symbolDetail.entryZoneAnalysis?.status ===
-                                'OVEREXTENDED'
-                                  ? 'border-amber-500/50 bg-amber-950/30 text-amber-200 hover:bg-amber-950/50'
-                                  : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-950/50'
-                              }`}
-                            >
-                              {symbolDetail.entryZoneAnalysis?.status ===
-                              'OVEREXTENDED'
-                                ? '現價追高攔截 (建議回踩掛單)'
-                                : '登記紙上觀察帳本'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void quickGuardSymbolDetail()}
-                              disabled={positionSentinelLoading}
-                              className="rounded-lg border border-sky-500/40 bg-sky-950/30 px-2.5 py-1 text-[11px] font-medium text-sky-200 hover:bg-sky-950/50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                            >
-                              加入持倉哨兵守護
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                executeBacktest(
-                                  symbolDetail.symbol,
-                                  symbolDetail.primaryTimeframe
-                                );
-                                setActiveSection('backtest');
-                              }}
-                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-800 cursor-pointer whitespace-nowrap"
-                            >
-                              執行回測並存檔
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })()}
-
-                    {symbolDetail.btcMarketRegime &&
-                      symbolDetail.symbol !== 'BTCUSDT' &&
-                      (symbolDetail.btcMarketRegime.blocksLongAlts ||
-                        symbolDetail.btcMarketRegime.blocksShortAlts) && (
-                        <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-3 py-2 text-xs text-amber-200">
-                          大盤順逆勢濾網提示：{symbolDetail.btcMarketRegime.warningZh}
-                        </div>
-                      )}
-
-                    {overextendedChaseWarning &&
-                      overextendedChaseWarning.symbol === symbolDetail.symbol && (
-                        <div
-                          id="overextended-anti-chase-guard"
-                          className="rounded-xl border border-amber-500/60 bg-amber-950/35 p-3 text-xs space-y-2"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-amber-200">
-                              反追價保護：{symbolDetail.symbol}{' '}
-                              {overextendedChaseWarning.errorMessage ||
-                                '目前價格已過度偏離 FVG/OB 結構錨點 (OVEREXTENDED)，直接市價追單勝率較低。'}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setOverextendedChaseWarning(null)}
-                              className="text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
-                            >
-                              取消
-                            </button>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {(() => {
-                              const ez = symbolDetail.entryZoneAnalysis;
-                              if (
-                                !ez ||
-                                ez.idealPullbackEntry === null ||
-                                ez.stopLossPrice === null ||
-                                ez.targetPrice === null ||
-                                (ez.direction !== 'LONG' &&
-                                  ez.direction !== 'SHORT')
-                              ) {
-                                return null;
-                              }
-                              const pullbackDir = ez.direction;
-                              const pullbackEntry = ez.idealPullbackEntry;
-                              const pullbackStop = ez.stopLossPrice;
-                              const pullbackTarget = ez.targetPrice;
-                              const pullbackLabel = ez.anchorLabel;
-                              return (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setOverextendedChaseWarning(null);
-                                    void recordPullbackLimitPaper({
-                                      side: pullbackDir,
-                                      entryPrice: pullbackEntry,
-                                      invalidationPrice: pullbackStop,
-                                      targetPrice: pullbackTarget,
-                                      anchorLabel: pullbackLabel,
-                                      ttlMinutes: pullbackTtlMinutes,
-                                    });
-                                  }}
-                                  className="rounded-lg border border-emerald-400/60 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer"
-                                >
-                                  改掛 FVG/OB 回踩限價單 (${pullbackEntry})
-                                </button>
-                              );
-                            })()}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const mode =
-                                  overextendedChaseWarning.conflictMode;
-                                setOverextendedChaseWarning(null);
-                                void submitPaperObservation(mode, true);
-                              }}
-                              className="rounded-lg border border-rose-500/50 bg-rose-500/15 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 cursor-pointer"
-                            >
-                              仍承受追高風險以現價登記
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                    {/* Pre-Trade Duplicate & High-BTC Concentration Guard Banner */}
-                    {pendingPaperConflict &&
-                      pendingPaperConflict.symbol === symbolDetail.symbol && (
-                        <div
-                          id="paper-conflict-guard"
-                          className="rounded-xl border border-amber-500/60 bg-amber-950/35 p-3 text-xs space-y-2"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="font-bold text-amber-200 flex items-center gap-1.5">
-                              <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
-                              防呆攔截：{pendingPaperConflict.symbol} 同方向 (
-                              {pendingPaperConflict.side}) 已有進行中紙上單（
-                              {pendingPaperConflict.conflictingEntries
-                                .map(
-                                  (c) =>
-                                    `#${c.id} ${
-                                      c.fillStatus === 'WAITING_LIMIT'
-                                        ? '待觸價'
-                                        : '已成交'
-                                    } $${c.entryPrice}`
-                                )
-                                .join('、')}
-                              ）
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setPendingPaperConflict(null)}
-                              className="text-[11px] text-slate-400 hover:text-slate-200 cursor-pointer"
-                            >
-                              取消
-                            </button>
-                          </div>
-                          {pendingPaperConflict.highBtcSameSideCount >= 2 && (
-                            <div className="text-[11px] text-rose-200">
-                              組合風險提醒：帳本目前已有{' '}
-                              {pendingPaperConflict.highBtcSameSideCount}{' '}
-                              筆同向高 BTC 連動持倉 (r ≥ 0.70)，請留意整體大盤單邊曝險。
-                            </div>
-                          )}
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (pendingPaperConflict.kind === 'OBSERVATION') {
-                                  void submitPaperObservation('REPLACE');
-                                } else if (
-                                  pendingPaperConflict.kind === 'EARLY_IGNITION'
-                                ) {
-                                  void submitEarlyIgnitionPaper('REPLACE');
-                                } else if (pendingPaperConflict.pullbackParams) {
-                                  void submitPullbackLimitPaper(
-                                    pendingPaperConflict.pullbackParams,
-                                    'REPLACE'
-                                  );
-                                }
-                              }}
-                              className="rounded-lg border border-amber-400/60 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 cursor-pointer"
-                            >
-                              覆蓋舊單並開新單
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (pendingPaperConflict.kind === 'OBSERVATION') {
-                                  void submitPaperObservation('FORCE');
-                                } else if (
-                                  pendingPaperConflict.kind === 'EARLY_IGNITION'
-                                ) {
-                                  void submitEarlyIgnitionPaper('FORCE');
-                                } else if (pendingPaperConflict.pullbackParams) {
-                                  void submitPullbackLimitPaper(
-                                    pendingPaperConflict.pullbackParams,
-                                    'FORCE'
-                                  );
-                                }
-                              }}
-                              className="rounded-lg border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/25 cursor-pointer"
-                            >
-                              仍要並存加碼開單
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPendingPaperConflict(null);
-                                setActiveSection('paper_ledger');
-                              }}
-                              className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800 cursor-pointer"
-                            >
-                              前往帳本查看
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                    {!pendingPaperConflict &&
-                      activeSymbolOpenOrders.length > 0 && (
-                        <div className="rounded-xl border border-slate-800 bg-slate-950/90 px-3 py-1.5 text-[11px] text-amber-300/90 flex flex-wrap items-center justify-between gap-2">
-                          <span>
-                            目前已有 {activeSymbolOpenOrders.length} 筆{' '}
-                            {symbolDetail.symbol} 進行中紙上單（
-                            {activeSymbolOpenOrders
-                              .map(
-                                (o) =>
-                                  `#${o.id} ${o.side} ${
-                                    o.fillStatus === 'WAITING_LIMIT'
-                                      ? '待觸價'
-                                      : '已成交'
-                                  }`
-                              )
-                              .join('、')}
-                            ）
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setActiveSection('paper_ledger')}
-                            className="text-sky-300 hover:underline cursor-pointer"
-                          >
-                            查看帳本 →
-                          </button>
-                        </div>
-                      )}
-
-                    {/* Gemini AI Output Banner (shown immediately when triggered) */}
-                    {(geminiError || geminiResult) && (
-                      <div className="rounded-xl border border-amber-500/35 bg-slate-950 p-3 text-xs space-y-2">
-                        {geminiError && (
-                          <div className="text-rose-400 font-mono">{geminiError}</div>
-                        )}
-                        {geminiResult && (
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={smcQueueLoading}
+                        onClick={() => refreshSingleSmcSymbol(symbolDetail.symbol)}
+                        className="rounded-xl border border-sky-400/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 cursor-pointer disabled:opacity-50"
+                      >
+                        重新評估 SMC
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDetailExpanded((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-sky-400/60 hover:text-sky-200 cursor-pointer whitespace-nowrap"
+                      >
+                        {detailExpanded ? (
                           <>
-                            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-slate-400">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span>
-                                  鎖定分類:{' '}
-                                  <strong className="text-slate-200">
-                                    {geminiResult.lockedCategory}
-                                  </strong>
-                                </span>
-                                <span>·</span>
-                                <span>
-                                  鎖定 SMC:{' '}
-                                  <strong className="text-amber-300">
-                                    {geminiResult.lockedActionState}
-                                  </strong>
-                                </span>
-                                <span>·</span>
-                                <span>
-                                  WAIT 閘門驗證:{' '}
-                                  {String(geminiResult.guardrails.waitGateEnforced)}
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => setGeminiResult(null)}
-                                className="text-slate-400 hover:text-slate-200 cursor-pointer"
-                              >
-                                收合解釋
-                              </button>
-                            </div>
-                            <p className="text-slate-200 leading-relaxed bg-slate-900/70 p-2.5 rounded-lg border border-slate-800">
-                              {geminiResult.explanationZh}
-                            </p>
-                            <ProvenanceLine
-                              provenance={geminiResult.provenance}
-                              prefixLabel="解釋層來源"
-                            />
+                            <Minimize2 className="h-3.5 w-3.5" />
+                            <span>恢復雙欄</span>
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="h-3.5 w-3.5" />
+                            <span>展開全寬</span>
                           </>
                         )}
-                      </div>
-                    )}
-
-                    {/* Collapsible Decision Trace & 6-Gate Inspector Bar */}
-                    {(() => {
-                      const trace =
-                        decisionTraceData ?? symbolDetail.candidate.decisionTrace;
-                      if (!trace) return null;
-                      const histGate = trace.gates.history;
-                      const madRatioPct =
-                        histGate.madToMedianRatio !== null &&
-                        histGate.madToMedianRatio !== undefined
-                          ? `${(histGate.madToMedianRatio * 100).toFixed(2)}%`
-                          : 'N/A';
-                      return (
-                        <details className="group border border-slate-700/80 bg-slate-950 rounded-xl text-xs overflow-hidden">
-                          <summary className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 cursor-pointer select-none">
-                            <span className="font-semibold text-amber-300 font-mono flex items-center gap-1.5 min-w-0">
-                              <ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180 shrink-0" />
-                              <span className="truncate">
-                                Decision Trace 降級與安全閘門追蹤 (/api/symbol/
-                                {symbolDetail.symbol}/decision-trace)
-                              </span>
-                            </span>
-                            <span className="font-mono text-[10px] text-slate-300 truncate">
-                              marketRadar: <strong>{trace.marketRadarCategory}</strong> · SMCEval:{' '}
-                              <strong>{trace.smcEvaluationStatus}</strong> · SMC:{' '}
-                              <strong>{trace.smcActionState}</strong> → finalTradeSignal:{' '}
-                              <strong>{trace.finalTradeSignal}</strong>
-                            </span>
-                          </summary>
-
-                          <div className="border-t border-slate-800 p-3 space-y-2.5">
-                            <div className="grid grid-cols-2 gap-2 @xl:grid-cols-3 font-mono text-[11px]">
-                              <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-slate-400 truncate">
-                                    1. history gate
-                                  </span>
-                                  <span
-                                    className={
-                                      histGate.passed
-                                        ? 'text-emerald-400 font-bold shrink-0'
-                                        : 'text-amber-400 font-bold shrink-0'
-                                    }
-                                  >
-                                    {histGate.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-slate-200 truncate">
-                                  {histGate.sampleCount}/
-                                  {histGate.minRequiredSamples} · {histGate.status}
-                                </div>
-                                <div className="text-[10px] text-slate-400 truncate">
-                                  TF: {histGate.volumeTimeframe ?? '15m'} · MAD/Med: {madRatioPct}
-                                </div>
-                              </div>
-
-                              <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-slate-400 truncate">
-                                    2. liquidity gate
-                                  </span>
-                                  <span
-                                    className={
-                                      trace.gates.liquidity.passed
-                                        ? 'text-emerald-400 font-bold shrink-0'
-                                        : 'text-rose-400 font-bold shrink-0'
-                                    }
-                                  >
-                                    {trace.gates.liquidity.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-slate-200 truncate">
-                                  Vol ${formatUsdCompact(trace.gates.liquidity.quoteVolume24h)}
-                                </div>
-                                <div className="text-[10px] text-slate-400 truncate">
-                                  Spread:{' '}
-                                  {trace.gates.liquidity.spreadPercent !== null
-                                    ? `${trace.gates.liquidity.spreadPercent.toFixed(4)}%`
-                                    : 'null'}
-                                </div>
-                              </div>
-
-                              <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-slate-400 truncate">
-                                    3. momentum gate
-                                  </span>
-                                  <span
-                                    className={
-                                      trace.gates.momentum.passed
-                                        ? 'text-emerald-400 font-bold shrink-0'
-                                        : 'text-amber-400 font-bold shrink-0'
-                                    }
-                                  >
-                                    {trace.gates.momentum.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-slate-200 truncate">
-                                  24h:{' '}
-                                  {trace.gates.momentum.change24h >= 0 ? '+' : ''}
-                                  {trace.gates.momentum.change24h.toFixed(2)}%
-                                </div>
-                                <div className="text-[10px] text-slate-400 truncate">
-                                  門檻: |change24h| ≥ 3.0%
-                                </div>
-                              </div>
-
-                              <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-slate-400 truncate">
-                                    4. relativeBtc gate
-                                  </span>
-                                  <span
-                                    className={
-                                      trace.gates.relativeBtc.passed
-                                        ? 'text-emerald-400 font-bold shrink-0'
-                                        : 'text-amber-400 font-bold shrink-0'
-                                    }
-                                  >
-                                    {trace.gates.relativeBtc.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-slate-200 truncate">
-                                  vs BTC:{' '}
-                                  {trace.gates.relativeBtc.value >= 0 ? '+' : ''}
-                                  {trace.gates.relativeBtc.value.toFixed(2)}%
-                                </div>
-                                <div className="text-[10px] text-slate-400 truncate">
-                                  門檻: 同向 ≥ 1.2%
-                                </div>
-                              </div>
-
-                              <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-slate-400 truncate">
-                                    5. funding gate
-                                  </span>
-                                  <span
-                                    className={
-                                      trace.gates.funding.passed
-                                        ? 'text-emerald-400 font-bold shrink-0'
-                                        : 'text-rose-400 font-bold shrink-0'
-                                    }
-                                  >
-                                    {trace.gates.funding.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-slate-200 truncate">
-                                  {trace.gates.funding.value !== null
-                                    ? `${(trace.gates.funding.value * 100).toFixed(4)}%`
-                                    : 'null'}
-                                </div>
-                                <div className="text-[10px] text-slate-400 truncate">
-                                  門檻: |Funding| &lt; 0.05%
-                                </div>
-                              </div>
-
-                              <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-900/60 p-2">
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="text-slate-400 truncate">
-                                    6. smc gate
-                                  </span>
-                                  <span
-                                    className={
-                                      trace.gates.smc.passed
-                                        ? 'text-emerald-400 font-bold shrink-0'
-                                        : 'text-amber-400 font-bold shrink-0'
-                                    }
-                                  >
-                                    {trace.gates.smc.passed ? 'PASS' : 'FAIL'}
-                                  </span>
-                                </div>
-                                <div className="mt-1 text-slate-200 truncate">
-                                  {trace.gates.smc.actionState} ({trace.gates.smc.evaluationStatus})
-                                </div>
-                                <div className="text-[10px] text-slate-400 truncate">
-                                  第二層結構確認
-                                </div>
-                              </div>
-                            </div>
-
-                            {trace.downgradeReasons.length > 0 && (
-                              <div className="border-t border-slate-800 pt-2 space-y-1">
-                                <div className="font-semibold text-slate-300">
-                                  downgradeReasons (降級與分數封頂規則明細):
-                                </div>
-                                <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-slate-300 font-mono">
-                                  {trace.downgradeReasons.map((reason, idx) => (
-                                    <li key={idx} className="break-words">{reason}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                          </div>
-                        </details>
-                      );
-                    })()}
-
-                    {/* WAIT Gate Reasons Alert */}
-                    {symbolDetail.smcAnalysis.waitReasons.length > 0 && (
-                      <div className="rounded-xl border border-amber-500/40 bg-amber-950/25 px-3.5 py-2.5 text-xs text-amber-200 space-y-1">
-                        <div className="font-semibold text-amber-300 flex items-center gap-2">
-                          <Clock className="h-3.5 w-3.5 shrink-0" />
-                          <span>
-                            WAIT 安全閘門觸發原因（條件不足、OI 缺失或結構衝突時強制輸出 WAIT）：
-                          </span>
-                        </div>
-                        <ul className="list-disc pl-5 space-y-0.5 text-[11px] text-amber-100/90">
-                          {symbolDetail.smcAnalysis.waitReasons.map((r, idx) => (
-                            <li key={idx} className="break-words">{r}</li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
+                      </button>
+                    </div>
                   </div>
 
                   {/* Template B: Cyber Quant Matrix Telemetry Strip + 4 Glowing Radial Playbook Gauges */}
@@ -6586,50 +5318,6 @@ export default function App() {
                     ictAnalysis={symbolDetail.ictAnalysis ?? symbolDetail.smcAnalysis?.ictAnalysis ?? null}
                     orderFlow={symbolDetail.orderFlowAnalysis ?? null}
                     decision={symbolDetail.playbookDecision ?? null}
-                  />
-
-                  {/* Unified Traffic-Light Execution Verdict & Decisive AI Co-Pilot */}
-                  {symbolDetail.playbookDecision && (
-                    <ExecutionVerdictCard
-                      decision={symbolDetail.playbookDecision}
-                      aiResult={geminiResult}
-                      aiLoading={geminiLoading}
-                      onGenerateAi={requestGeminiExplanation}
-                      onCreatePaperLimit={() => {
-                        const plan = symbolDetail.playbookDecision?.executionPlan;
-                        if (!plan) return;
-                        void submitPullbackLimitPaper({
-                          side: plan.side,
-                          entryPrice: plan.entryPrice,
-                          invalidationPrice: plan.stopLoss,
-                          targetPrice: plan.tp1,
-                          anchorLabel:
-                            symbolDetail.playbookDecision?.primaryPlaybook ?? 'PLAYBOOK',
-                          ttlMinutes: pullbackTtlMinutes,
-                        });
-                      }}
-                      onAddSentinel={() => {
-                        const plan = symbolDetail.playbookDecision?.executionPlan;
-                        if (!plan) return;
-                        void addPositionToSentinel({
-                          symbol: symbolDetail.symbol,
-                          exchange: symbolDetail.exchange,
-                          timeframe: symbolDetail.primaryTimeframe,
-                          side: plan.side,
-                          entryPrice: plan.entryPrice,
-                          invalidationPrice: plan.stopLoss,
-                          targetPrice: plan.tp1,
-                          leverage: 3,
-                          notes: `Playbook ${symbolDetail.playbookDecision?.primaryPlaybook ?? ''} (${symbolDetail.playbookDecision?.grade ?? ''})`,
-                        });
-                      }}
-                    />
-                  )}
-
-                  {/* Safe OMS Execution Skeleton & Live PortfolioRiskGuard Panel (Paper-Only Default) */}
-                  <OmsControlPanel
-                    decision={symbolDetail.playbookDecision ?? null}
-                    currentPrice={symbolDetail.candidate?.lastPrice ?? null}
                   />
 
                   {/* Workstation 4-Tab Segmented Navigation */}
@@ -6660,295 +5348,6 @@ export default function App() {
                   {/* TAB 1: Interactive Chart + Multi-Timeframe + Key Levels + SMC Evidences */}
                   {detailTab === 'chart_smc' && (
                     <div className="space-y-4">
-                      {/* Early Ignition + Anti-Chase / Pullback Zone Strip */}
-                      {(symbolDetail.candidate.earlyIgnition?.status !== 'NONE' ||
-                        symbolDetail.entryZoneAnalysis) && (
-                        <div className="grid grid-cols-1 gap-2.5 @3xl:grid-cols-2">
-                          {symbolDetail.candidate.earlyIgnition &&
-                            symbolDetail.candidate.earlyIgnition.status !==
-                              'NONE' && (
-                              <div className="min-w-0 overflow-hidden rounded-xl border border-cyan-500/40 bg-cyan-950/20 px-3.5 py-2.5 text-xs space-y-1">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <span className="font-bold text-cyan-300">
-                                    早鳥起漲偵測 (
-                                    {symbolDetail.candidate.earlyIgnition
-                                      .direction === 'LONG'
-                                      ? '多頭點火'
-                                      : '空頭點火'}{' '}
-                                    ·{' '}
-                                    {
-                                      symbolDetail.candidate.earlyIgnition
-                                        .ignitionScore
-                                    }
-                                    分)
-                                  </span>
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    {symbolDetail.candidate.earlyIgnition
-                                      .invalidationPrice !== null && (
-                                      <span className="font-mono text-[10px] text-rose-300">
-                                        防守止損{' '}
-                                        {
-                                          symbolDetail.candidate.earlyIgnition
-                                            .invalidationPrice
-                                        }
-                                      </span>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={recordEarlyIgnitionPaper}
-                                      className="rounded-lg border border-cyan-400/50 bg-cyan-500/20 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/30 cursor-pointer shrink-0 whitespace-nowrap"
-                                    >
-                                      登記早鳥紙上單
-                                    </button>
-                                  </div>
-                                </div>
-                                <div className="text-[11px] text-slate-200 break-words">
-                                  {
-                                    symbolDetail.candidate.earlyIgnition
-                                      .headlineZh
-                                  }
-                                </div>
-                                <div className="text-[10px] text-cyan-200/80 break-words">
-                                  {
-                                    symbolDetail.candidate.earlyIgnition
-                                      .riskWarningZh
-                                  }
-                                </div>
-                              </div>
-                            )}
-
-                          {symbolDetail.entryZoneAnalysis && (() => {
-                            const ez = symbolDetail.entryZoneAnalysis;
-                            const distPct =
-                              ez.distanceToZonePct !== null
-                                ? Math.abs(ez.distanceToZonePct)
-                                : ez.idealPullbackEntry !== null
-                                  ? Math.abs(
-                                      ((ez.idealPullbackEntry -
-                                        symbolDetail.candidate.lastPrice) /
-                                        Math.max(
-                                          1e-9,
-                                          symbolDetail.candidate.lastPrice
-                                        )) *
-                                        100
-                                    )
-                                  : null;
-                            const distAtr = ez.distanceToZoneAtr;
-                            const isFarPullback =
-                              (distPct !== null && distPct > 3.5) ||
-                              (distAtr !== null && distAtr > 2.5);
-                            return (
-                              <div
-                                id="entry-pullback-panel"
-                                className={`min-w-0 overflow-hidden rounded-xl border px-3.5 py-2.5 text-xs space-y-1.5 ${
-                                  symbolDetail.candidate.earlyIgnition?.status ===
-                                  'NONE'
-                                    ? '@3xl:col-span-2'
-                                    : ''
-                                } ${
-                                  ez.status === 'OVEREXTENDED'
-                                    ? 'border-amber-500/45 bg-amber-950/25 text-amber-100'
-                                    : ez.status === 'NEAR_POI'
-                                      ? 'border-emerald-500/40 bg-emerald-950/20 text-emerald-100'
-                                      : ez.status === 'NEAR_PULLBACK_ZONE'
-                                        ? 'border-sky-500/35 bg-sky-950/20 text-sky-100'
-                                        : 'border-slate-800 bg-slate-950 text-slate-300'
-                                }`}
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-                                    <span className="font-bold">
-                                      {ez.headlineZh}
-                                    </span>
-                                    {symbolDetail.smcAnalysis.premiumDiscount?.labels.map(
-                                      (label) => (
-                                        <span
-                                          key={label}
-                                          className="rounded border border-violet-400/40 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] text-violet-200"
-                                        >
-                                          {label === 'IN_DISCOUNT'
-                                            ? '折價 IN_DISCOUNT'
-                                            : label === 'IN_PREMIUM'
-                                              ? '溢價 IN_PREMIUM'
-                                              : label === 'IN_OTE'
-                                                ? 'OTE IN_OTE'
-                                                : '均衡'}
-                                        </span>
-                                      )
-                                    )}
-                                    {symbolDetail.smcAnalysis.eventSequence && (
-                                      <span className="rounded border border-slate-600 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                                        序列{' '}
-                                        {symbolDetail.smcAnalysis.eventSequence.isComplete
-                                          ? '完成'
-                                          : `${symbolDetail.smcAnalysis.eventSequence.completedStepCount}/4`}
-                                        {symbolDetail.smcAnalysis.eventSequence.direction !==
-                                        'NONE'
-                                          ? ` · ${symbolDetail.smcAnalysis.eventSequence.direction}`
-                                          : ''}
-                                      </span>
-                                    )}
-                                    {distPct !== null && (
-                                      <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                                        距現價 {distPct.toFixed(2)}%
-                                        {distAtr !== null
-                                          ? ` · ${distAtr.toFixed(1)} ATR`
-                                          : ''}
-                                      </span>
-                                    )}
-                                    {isFarPullback && (
-                                      <span className="rounded border border-rose-500/50 bg-rose-950/60 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-rose-200">
-                                        掛單偏遠・易踏空
-                                      </span>
-                                    )}
-                                  </div>
-                                  {ez.idealPullbackEntry !== null &&
-                                    (ez.direction === 'LONG' ||
-                                      ez.direction === 'SHORT') && (
-                                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            createPullbackAlertRule(
-                                              ez.idealPullbackEntry!,
-                                              ez.direction as 'LONG' | 'SHORT',
-                                              `${ez.anchorLabel} 回踩提醒`
-                                            )
-                                          }
-                                          className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 cursor-pointer whitespace-nowrap"
-                                        >
-                                          一鍵設回踩告警 ({ez.idealPullbackEntry})
-                                        </button>
-                                        {ez.stopLossPrice !== null &&
-                                          ez.targetPrice !== null && (
-                                            <>
-                                              <select
-                                                aria-label="回踩限價掛單 TTL"
-                                                value={pullbackTtlMinutes}
-                                                onChange={(e) =>
-                                                  setPullbackTtlMinutes(
-                                                    Number(e.target.value)
-                                                  )
-                                                }
-                                                className="rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] text-slate-200 cursor-pointer"
-                                              >
-                                                <option value={120}>TTL 2h</option>
-                                                <option value={240}>TTL 4h</option>
-                                                <option value={720}>TTL 12h</option>
-                                                <option value={1440}>TTL 24h</option>
-                                              </select>
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  recordPullbackLimitPaper({
-                                                    side: ez.direction as
-                                                      | 'LONG'
-                                                      | 'SHORT',
-                                                    entryPrice:
-                                                      ez.idealPullbackEntry!,
-                                                    invalidationPrice:
-                                                      ez.stopLossPrice!,
-                                                    targetPrice: ez.targetPrice!,
-                                                    anchorLabel: ez.anchorLabel,
-                                                    ttlMinutes: pullbackTtlMinutes,
-                                                  })
-                                                }
-                                                className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer whitespace-nowrap"
-                                              >
-                                                掛回踩紙上限價單
-                                              </button>
-                                            </>
-                                          )}
-                                      </div>
-                                    )}
-                                </div>
-                                {(ez.planStatus ||
-                                  ez.riskPct != null ||
-                                  ez.netPullbackRR != null ||
-                                  (ez.planTargets && ez.planTargets.length > 0) ||
-                                  (ez.rejectReasons && ez.rejectReasons.length > 0)) && (
-                                  <div className="font-mono text-[10px] break-words opacity-90">
-                                    {ez.planStatus ? `計畫 ${ez.planStatus}` : '計畫'}
-                                    {ez.riskPct != null ? ` · 風險 ${ez.riskPct}%` : ''}
-                                    {ez.netPullbackRR != null
-                                      ? ` · 淨 R:R 1:${ez.netPullbackRR}`
-                                      : ''}
-                                    {ez.planTargets && ez.planTargets.length > 0
-                                      ? ` · ${ez.planTargets
-                                          .map((target) => `${target.label} ${target.price}`)
-                                          .join(' / ')}`
-                                      : ''}
-                                    {ez.skippedLevels && ez.skippedLevels.length > 0
-                                      ? ` · TP1 前有近端流動性 (${ez.skippedLevels[0].rr}R)`
-                                      : ''}
-                                    {ez.rejectReasons && ez.rejectReasons.length > 0
-                                      ? ` · ${ez.rejectReasons.join(', ')}`
-                                      : ''}
-                                  </div>
-                                )}
-                                <div className="text-[11px] opacity-90 break-words">
-                                  {ez.actionAdviceZh}
-                                </div>
-                              </div>
-                            );
-                          })()}
-                        </div>
-                      )}
-
-                      {/* Multi-Timeframe Direction Alignment Strip */}
-                      <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="font-semibold text-slate-200">
-                            多週期結構方向一致性 (5m / 15m / 1h / 4h)
-                          </span>
-                          <span className="font-mono text-[11px] text-slate-400">
-                            {symbolDetail.smcAnalysis.mtfAlignment.description}
-                          </span>
-                        </div>
-                        <div className="mt-2 grid grid-cols-2 @md:grid-cols-4 gap-2 font-mono text-xs">
-                          {(['5m', '15m', '1h', '4h'] as Timeframe[]).map((tf) => {
-                            const bias =
-                              symbolDetail.smcAnalysis.mtfAlignment.byTimeframe[tf];
-                            const tfMeta = symbolDetail.klinesByTimeframe[tf];
-                            return (
-                              <button
-                                key={tf}
-                                type="button"
-                                onClick={() => {
-                                  setSelectedTimeframe(tf);
-                                  loadSymbolDetail(symbolDetail.symbol, tf);
-                                }}
-                                className={`min-w-0 overflow-hidden rounded-lg border p-2 text-left transition-colors cursor-pointer ${
-                                  selectedTimeframe === tf
-                                    ? 'border-amber-500/60 bg-slate-900'
-                                    : 'border-slate-800 bg-slate-950 hover:border-slate-700'
-                                }`}
-                              >
-                                <div className="flex items-center justify-between gap-1">
-                                  <span className="font-bold text-slate-200">
-                                    {tf}
-                                  </span>
-                                  <span
-                                    className={
-                                      bias === 'BULL'
-                                        ? 'text-emerald-400 font-semibold'
-                                        : bias === 'BEAR'
-                                          ? 'text-rose-400 font-semibold'
-                                          : 'text-slate-400'
-                                    }
-                                  >
-                                    {bias}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 text-[10px] text-slate-400 truncate">
-                                  已收盤: {tfMeta?.confirmedCount ?? 0} 根
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
                       {/* Interactive Same-Screen Split: SMC/ICT Chart | Independent Order Flow Panel */}
                       <div className="space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -7157,6 +5556,72 @@ export default function App() {
                       </div>
 
                       {/* Key Session Killzones, Funding Settlement Clock & PDH/PDL/DO/WO/VWAP Anchors */}
+                  {/* Twin Cyber Quant Execution Command Row: Traffic-Light AI Verdict | Safe Paper OMS */}
+                  <div className="grid grid-cols-1 gap-4 @5xl:grid-cols-2 items-start">
+                  {/* Unified Traffic-Light Execution Verdict & Decisive AI Co-Pilot */}
+                  {symbolDetail.playbookDecision && (
+                    <ExecutionVerdictCard
+                      decision={symbolDetail.playbookDecision}
+                      aiResult={geminiResult}
+                      aiLoading={geminiLoading}
+                      onGenerateAi={requestGeminiExplanation}
+                      onCreatePaperLimit={() => {
+                        const plan = symbolDetail.playbookDecision?.executionPlan;
+                        if (!plan) return;
+                        void submitPullbackLimitPaper({
+                          side: plan.side,
+                          entryPrice: plan.entryPrice,
+                          invalidationPrice: plan.stopLoss,
+                          targetPrice: plan.tp1,
+                          anchorLabel:
+                            symbolDetail.playbookDecision?.primaryPlaybook ?? 'PLAYBOOK',
+                          ttlMinutes: pullbackTtlMinutes,
+                        });
+                      }}
+                      onAddSentinel={() => {
+                        const plan = symbolDetail.playbookDecision?.executionPlan;
+                        if (!plan) return;
+                        void addPositionToSentinel({
+                          symbol: symbolDetail.symbol,
+                          exchange: symbolDetail.exchange,
+                          timeframe: symbolDetail.primaryTimeframe,
+                          side: plan.side,
+                          entryPrice: plan.entryPrice,
+                          invalidationPrice: plan.stopLoss,
+                          targetPrice: plan.tp1,
+                          leverage: 3,
+                          notes: `Playbook ${symbolDetail.playbookDecision?.primaryPlaybook ?? ''} (${symbolDetail.playbookDecision?.grade ?? ''})`,
+                        });
+                      }}
+                    />
+                  )}
+
+                  {/* Safe OMS Execution Skeleton & Live PortfolioRiskGuard Panel (Paper-Only Default) */}
+                  <OmsControlPanel
+                    decision={symbolDetail.playbookDecision ?? null}
+                    currentPrice={symbolDetail.candidate?.lastPrice ?? null}
+                  />
+
+                  </div>
+
+                      {/* Compact Collapsible WAIT Safety Gate Drawer (Zero Clutter Default) */}
+                      {symbolDetail.smcAnalysis.waitReasons.length > 0 && (
+                        <details className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-3.5 py-2 text-xs text-amber-200">
+                          <summary className="cursor-pointer select-none font-semibold text-amber-300 flex items-center justify-between">
+                            <span className="flex items-center gap-2">
+                              <Clock className="h-3.5 w-3.5 shrink-0" />
+                              <span>安全閘門攔截原因（{symbolDetail.smcAnalysis.waitReasons.length} 項 · 點擊展開）</span>
+                            </span>
+                            <span className="text-[11px] text-amber-300/70">展開明細 ▾</span>
+                          </summary>
+                          <ul className="mt-2 list-disc pl-5 space-y-0.5 text-[11px] text-amber-100/90">
+                            {symbolDetail.smcAnalysis.waitReasons.map((r, idx) => (
+                              <li key={idx} className="break-words">{r}</li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+
                       <KeyLevelsSessionStrip data={symbolDetail.keyLevelsSession} />
 
                       {/* SMC/ICT Evidences Table (computed strictly on closed K-lines) */}
