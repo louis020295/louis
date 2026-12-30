@@ -138,7 +138,8 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
   if (!status) return null;
 
   return (
-    <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-3.5 space-y-3 text-xs">
+    <div className="cyber-glass relative overflow-hidden rounded-2xl p-4 space-y-3 text-xs">
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           {status.killSwitch.active ? (
@@ -146,12 +147,12 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
           ) : (
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
           )}
-          <span className="font-bold text-zinc-100">OMS 安全下單骨架 &amp; 組合風控保護網</span>
-          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+          <span className="font-extrabold text-slate-100">OMS 安全下單骨架 &amp; 組合風控保護網</span>
+          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold border border-emerald-400/40 bg-emerald-400/15 text-emerald-300">
             {status.liveExecutionUnlocked ? 'LIVE UNLOCKED' : 'PAPER ONLY · 實盤硬鎖定'}
           </span>
           {status.killSwitch.active && (
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
+            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/45">
               🚨 熔斷停機中
             </span>
           )}
@@ -163,10 +164,10 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
               key={m}
               disabled={loading}
               onClick={() => void callOms('/api/oms/mode', { mode: m })}
-              className={`px-2 py-1 rounded text-[10px] font-semibold border transition cursor-pointer ${
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
                 status.mode === m
-                  ? 'bg-sky-500/20 border-sky-500/50 text-sky-200'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-sky-500/20 border-sky-400/55 text-sky-200 shadow-[0_0_12px_-4px_rgba(56,189,248,0.5)]'
+                  : 'bg-slate-950/70 border-slate-800 text-slate-400 hover:text-slate-200'
               }`}
             >
               {m === 'PAPER_ONLY' ? '紙上模擬' : m === 'SEMI_AUTO_CONFIRM' ? '半自動確認' : '自動模擬'}
@@ -176,7 +177,7 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
           <button
             disabled={loading}
             onClick={() => void callOms('/api/oms/reconcile')}
-            className="px-2 py-1 rounded text-[10px] font-semibold border border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800 flex items-center gap-1 cursor-pointer"
+            className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-700 bg-slate-900/90 text-slate-200 hover:border-sky-400/50 flex items-center gap-1 cursor-pointer"
           >
             <RefreshCw className="w-3 h-3" /> 倉位對帳
           </button>
@@ -189,10 +190,10 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
                 reason: '前端一鍵緊急熔斷',
               })
             }
-            className={`px-2.5 py-1 rounded text-[10px] font-bold border flex items-center gap-1 cursor-pointer ${
+            className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold border flex items-center gap-1 cursor-pointer ${
               status.killSwitch.active
-                ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                : 'bg-rose-500/20 border-rose-500/40 text-rose-300 hover:bg-rose-500/30'
+                ? 'bg-emerald-500/20 border-emerald-400/45 text-emerald-300'
+                : 'bg-rose-500/20 border-rose-500/50 text-rose-300 hover:bg-rose-500/30'
             }`}
           >
             <Power className="w-3 h-3" />
@@ -203,31 +204,31 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
 
       {/* Risk Guard Summary Strip */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-        <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2.5 py-1.5">
-          <div className="text-zinc-400">持倉／同向限制</div>
-          <div className="font-semibold text-zinc-100 mt-0.5">
+        <div className="rounded-xl bg-slate-950/80 border border-slate-800/90 px-3 py-2">
+          <div className="text-slate-400">持倉／同向限制</div>
+          <div className="font-bold font-mono tabular-nums text-slate-100 mt-0.5">
             {status.counts.openOrFilled} / {status.riskConfig.maxConcurrentPositions} 倉（同向 ≤ {status.riskConfig.maxSameSidePositions}）
           </div>
         </div>
-        <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2.5 py-1.5">
-          <div className="text-zinc-400">單日虧損熔斷線</div>
-          <div className="font-semibold text-zinc-100 mt-0.5">{status.riskConfig.dailyLossLimitR} R／日</div>
+        <div className="rounded-xl bg-slate-950/80 border border-slate-800/90 px-3 py-2">
+          <div className="text-slate-400">單日虧損熔斷線</div>
+          <div className="font-bold font-mono tabular-nums text-rose-300 mt-0.5">{status.riskConfig.dailyLossLimitR} R／日</div>
         </div>
-        <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2.5 py-1.5">
-          <div className="text-zinc-400">待確認／已攔截</div>
-          <div className="font-semibold text-zinc-100 mt-0.5">
+        <div className="rounded-xl bg-slate-950/80 border border-slate-800/90 px-3 py-2">
+          <div className="text-slate-400">待確認／已攔截</div>
+          <div className="font-bold font-mono tabular-nums text-sky-300 mt-0.5">
             待確認 {status.counts.awaitingConfirmation} · 攔截 {status.riskStats.totalBlocked}
           </div>
         </div>
-        <div className="rounded-lg bg-zinc-900/80 border border-zinc-800 px-2.5 py-1.5 flex items-center justify-between gap-2">
+        <div className="rounded-xl bg-slate-950/80 border border-slate-800/90 px-3 py-2 flex items-center justify-between gap-2">
           <div>
-            <div className="text-zinc-400">快速送單 (Paper)</div>
-            <div className="text-[10px] text-zinc-500">含硬止損＋分批 TP</div>
+            <div className="text-slate-400">快速送單 (Paper)</div>
+            <div className="text-[10px] text-slate-500">含硬止損＋50/50 分批</div>
           </div>
           <button
             disabled={loading || !canSubmitCurrent || status.killSwitch.active}
             onClick={handleSubmitCurrent}
-            className="px-2.5 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 font-semibold disabled:opacity-40 flex items-center gap-1 cursor-pointer"
+            className="px-3 py-1.5 rounded-lg cyber-neon-btn font-extrabold disabled:opacity-40 flex items-center gap-1 cursor-pointer"
           >
             <Send className="w-3 h-3" /> 送單
           </button>

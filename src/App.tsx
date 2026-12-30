@@ -31,6 +31,7 @@ import { MarketBreadthSectorPanel } from './components/MarketBreadthSectorPanel.
 import { MicrostructureCard } from './components/MicrostructureCard.tsx';
 import { OrderFlowPanel } from './components/OrderFlowPanel.tsx';
 import { OmsControlPanel } from './components/OmsControlPanel.tsx';
+import { CyberQuantMatrixHero } from './components/CyberQuantMatrixHero.tsx';
 import { PositionRiskPlannerCard } from './components/PositionRiskPlannerCard.tsx';
 import {
   AddPositionSentinelInput,
@@ -6576,6 +6577,16 @@ export default function App() {
                       </div>
                     )}
                   </div>
+
+                  {/* Template B: Cyber Quant Matrix Telemetry Strip + 4 Glowing Radial Playbook Gauges */}
+                  <CyberQuantMatrixHero
+                    symbol={symbolDetail.symbol}
+                    candidate={symbolDetail.candidate}
+                    smcAnalysis={symbolDetail.smcAnalysis}
+                    ictAnalysis={symbolDetail.ictAnalysis ?? symbolDetail.smcAnalysis?.ictAnalysis ?? null}
+                    orderFlow={symbolDetail.orderFlowAnalysis ?? null}
+                    decision={symbolDetail.playbookDecision ?? null}
+                  />
 
                   {/* Unified Traffic-Light Execution Verdict & Decisive AI Co-Pilot */}
                   {symbolDetail.playbookDecision && (

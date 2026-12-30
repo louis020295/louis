@@ -98,7 +98,8 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
   const deltaMaxH = 56;
 
   return (
-    <div className="apple-subcard rounded-2xl border border-sky-500/25 p-4 space-y-3.5">
+    <div className="cyber-glass relative overflow-hidden rounded-2xl border border-sky-400/35 p-4 space-y-3.5 shadow-[0_0_24px_-10px_rgba(56,189,248,0.35)]">
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">

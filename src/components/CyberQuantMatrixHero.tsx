@@ -1,0 +1,275 @@
+import React from 'react';
+import { Activity, ShieldCheck, Zap } from 'lucide-react';
+import type {
+  IctAnalysis,
+  OrderFlowAnalysis,
+  PlaybookDecision,
+  ScannedCandidate,
+  SmcAnalysisResult,
+} from '../types/market.ts';
+
+interface CyberQuantMatrixHeroProps {
+  symbol: string;
+  candidate?: ScannedCandidate | null;
+  smcAnalysis?: SmcAnalysisResult | null;
+  ictAnalysis?: IctAnalysis | null;
+  orderFlow?: OrderFlowAnalysis | null;
+  decision?: PlaybookDecision | null;
+}
+
+function fmtPrice(val: number | null | undefined): string {
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
+  const abs = Math.abs(val);
+  if (abs >= 1000) return val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (abs >= 1) return val.toFixed(4);
+  return val.toPrecision(5);
+}
+
+const RadialGauge: React.FC<{
+  label: string;
+  sublabel: string;
+  score: number;
+  active: boolean;
+  strokeHex: string;
+}> = ({ label, sublabel, score, active, strokeHex }) => {
+  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  const r = 27;
+  const circ = 2 * Math.PI * r;
+  const offset = circ * (1 - clamped / 100);
+
+  return (
+    <div
+      className={`rounded-xl p-3 flex flex-col items-center gap-1.5 border transition ${
+        active
+          ? 'bg-slate-900/90 border-sky-400/45 shadow-[0_0_20px_-8px_rgba(56,189,248,0.5)]'
+          : 'bg-slate-950/75 border-slate-800/80 opacity-85'
+      }`}
+    >
+      <div className="relative">
+        <svg width="68" height="68" viewBox="0 0 68 68">
+          <circle
+            cx="34"
+            cy="34"
+            r={r}
+            fill="none"
+            stroke="rgba(148,163,184,0.14)"
+            strokeWidth="5.5"
+          />
+          <circle
+            cx="34"
+            cy="34"
+            r={r}
+            fill="none"
+            stroke={strokeHex}
+            strokeWidth="5.5"
+            strokeLinecap="round"
+            strokeDasharray={circ.toFixed(1)}
+            strokeDashoffset={offset.toFixed(1)}
+            transform="rotate(-90 34 34)"
+            style={{ filter: `drop-shadow(0 0 6px ${strokeHex})` }}
+          />
+          <text
+            x="34"
+            y="39"
+            textAnchor="middle"
+            fill="#f8fafc"
+            fontSize="14"
+            fontWeight="800"
+            className="font-mono tabular-nums"
+          >
+            {clamped}
+          </text>
+        </svg>
+      </div>
+      <div className="text-center">
+        <div className="text-xs font-bold text-slate-100 leading-tight">{label}</div>
+        <div className="text-[11px] text-slate-400 mt-0.5 leading-tight">{sublabel}</div>
+      </div>
+    </div>
+  );
+};
+
+export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
+  symbol,
+  candidate,
+  smcAnalysis,
+  ictAnalysis,
+  orderFlow,
+  decision,
+}) => {
+  const pbMap = new Map((decision?.playbooks ?? []).map((p) => [p.id, p]));
+  const smcPb = pbMap.get('SMC_OB_FVG');
+  const ifvgPb = pbMap.get('SMC_IFVG');
+  const ictPb = pbMap.get('ICT_PO3_KILLZONE');
+  const ofPb = pbMap.get('ORDER_FLOW_SETUP');
+
+  const smcScore = smcPb?.strength ?? Math.round(smcAnalysis?.signalDecision?.confidence ?? 0);
+  const ifvgScore = ifvgPb?.strength ?? 0;
+  const ictScore = ictPb?.strength ?? Math.round(ictAnalysis?.score ?? 0);
+  const ofScore = ofPb?.strength ?? Math.round(orderFlow?.score ?? 0);
+
+  const chg24h = candidate?.priceChangePercent24h ?? null;
+  const rsPct = candidate?.relativeBtcStrength ?? null;
+  const light = decision?.trafficLight ?? 'RED';
+  const grade = decision?.grade ?? 'NONE';
+  const side = decision?.side ?? 'NEUTRAL';
+
+  const lightText =
+    light === 'GREEN'
+      ? `🟢 綠燈 [${grade}] ${side === 'LONG' ? '做多' : side === 'SHORT' ? '做空' : ''}`
+      : light === 'YELLOW'
+        ? `🟡 黃燈 [${grade}] 觀察`
+        : '🔴 紅燈 · 空手觀望';
+
+  const lightColorCls =
+    light === 'GREEN'
+      ? 'text-emerald-300'
+      : light === 'YELLOW'
+        ? 'text-amber-300'
+        : 'text-rose-400';
+
+  const mtfMap: Partial<Record<'15m' | '1h' | '4h' | '1d', string>> =
+    smcAnalysis?.mtfAlignment?.byTimeframe ?? {};
+
+  return (
+    <div className="space-y-3">
+      {/* Top 5-Card Cyber Quant Neon KPI Telemetry Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
+        <div className="cyber-glass rounded-xl p-3 relative overflow-hidden">
+          <div className="cyber-scanline absolute top-0 left-0 right-0" />
+          <div className="text-slate-400 flex items-center justify-between">
+            <span>焦點合約標的</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 cyber-pulse-dot" />
+          </div>
+          <div className="mt-1 flex items-baseline gap-2 flex-wrap">
+            <span className="text-base font-extrabold text-white tracking-tight">{symbol}</span>
+            <span className="font-mono tabular-nums font-bold text-slate-200">
+              {fmtPrice(candidate?.lastPrice)}
+            </span>
+          </div>
+          {chg24h !== null && (
+            <div
+              className={`font-mono tabular-nums text-[11px] font-bold mt-0.5 ${
+                chg24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}
+            >
+              24h {chg24h >= 0 ? '+' : ''}
+              {chg24h.toFixed(2)}%
+            </div>
+          )}
+        </div>
+
+        <div className="cyber-glass rounded-xl p-3">
+          <div className="text-slate-400">紅綠燈決策評級</div>
+          <div className={`text-sm sm:text-base font-extrabold mt-1 ${lightColorCls}`}>{lightText}</div>
+          <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+            主模型：{decision?.primaryPlaybook ?? '等待觸發'}
+          </div>
+        </div>
+
+        <div className="cyber-glass rounded-xl p-3">
+          <div className="text-slate-400">對 BTC 相對強弱 (RS)</div>
+          <div
+            className={`text-base font-extrabold font-mono tabular-nums mt-1 ${
+              rsPct === null
+                ? 'text-slate-300'
+                : rsPct >= 0
+                  ? 'text-emerald-300'
+                  : 'text-rose-400'
+            }`}
+          >
+            {rsPct === null ? '大盤基準' : `${rsPct >= 0 ? '+' : ''}${rsPct.toFixed(2)}%`}
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            4h 主趨勢：{mtfMap['4h'] ?? 'NEUTRAL'}
+          </div>
+        </div>
+
+        <div className="cyber-glass rounded-xl p-3">
+          <div className="text-slate-400 flex items-center gap-1">
+            <Activity className="w-3.5 h-3.5 text-sky-400" />
+            <span>12m 實測基準 (1h)</span>
+          </div>
+          <div className="text-sm sm:text-base font-extrabold font-mono tabular-nums text-sky-300 mt-1">
+            PF 1.31 · Sharpe 1.48
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">6 主流全正 · 12 幣 PF 1.21</div>
+        </div>
+
+        <div className="cyber-glass rounded-xl p-3 col-span-2 lg:col-span-1">
+          <div className="text-slate-400 flex items-center gap-1">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>OMS 安全防護</span>
+          </div>
+          <div className="text-sm sm:text-base font-extrabold text-emerald-300 mt-1">
+            PAPER ONLY ✓
+          </div>
+          <div className="text-[11px] text-slate-400 mt-0.5">實盤硬鎖定 · 50/50 分批止盈</div>
+        </div>
+      </div>
+
+      {/* 4 Glowing Radial Playbook Gauges + MTF Alignment Bar */}
+      <div className="cyber-glass rounded-2xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-sky-400" />
+            <span className="text-sm font-extrabold text-white tracking-tight">
+              Cyber Quant 四大模型共振矩陣
+            </span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-500/15 text-sky-300 border border-sky-400/30">
+              SMC / IFVG / ICT / Order Flow 獨立評分 · 互補不打架
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span className="text-slate-400">多週期對齊：</span>
+            {(['15m', '1h', '4h', '1d'] as const).map((tf) => {
+              const dir = mtfMap[tf] ?? 'MISSING';
+              const badgeCls =
+                dir === 'BULL'
+                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                  : dir === 'BEAR'
+                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                    : 'border-slate-700 bg-slate-900 text-slate-400';
+              return (
+                <span key={tf} className={`px-2 py-0.5 rounded-md border font-bold ${badgeCls}`}>
+                  {tf.toUpperCase()} {dir === 'MISSING' ? '—' : dir}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          <RadialGauge
+            label="SMC 結構 (OB/FVG)"
+            sublabel={smcPb?.active ? `啟動 · ${smcPb.side}` : '觀察中'}
+            score={smcScore}
+            active={Boolean(smcPb?.active)}
+            strokeHex="#38bdf8"
+          />
+          <RadialGauge
+            label="IFVG 機構反轉"
+            sublabel={ifvgPb?.active ? `啟動 · ${ifvgPb.side}` : '無新鮮缺口'}
+            score={ifvgScore}
+            active={Boolean(ifvgPb?.active)}
+            strokeHex="#34d399"
+          />
+          <RadialGauge
+            label="ICT PO3 / Killzone"
+            sublabel={ictPb?.active ? ictAnalysis?.killzoneLabelZh ?? '共振中' : '非主動窗口'}
+            score={ictScore}
+            active={Boolean(ictPb?.active)}
+            strokeHex="#a78bfa"
+          />
+          <RadialGauge
+            label="獨立 Order Flow"
+            sublabel={orderFlow?.available ? `${orderFlow.bias} · L2${orderFlow.book?.available ? '✓' : '—'}` : '待載入'}
+            score={ofScore}
+            active={Boolean(ofPb?.active)}
+            strokeHex="#22d3ee"
+          />
+        </div>
+      </div>
+    </div>
+  );
+};

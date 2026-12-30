@@ -83,21 +83,21 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
   const lightStyles =
     decision.trafficLight === 'GREEN'
       ? {
-          border: 'border-emerald-500/45 bg-emerald-950/20',
-          pill: 'bg-emerald-500 text-slate-950',
+          border: 'cyber-glass border-emerald-400/50 shadow-[0_0_28px_-10px_rgba(52,211,153,0.45)]',
+          pill: 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.5)]',
           icon: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
           label: '綠燈 · 優質機會',
         }
       : decision.trafficLight === 'YELLOW'
         ? {
-            border: 'border-amber-500/45 bg-amber-950/20',
-            pill: 'bg-amber-400 text-slate-950',
+            border: 'cyber-glass border-amber-400/45 shadow-[0_0_24px_-10px_rgba(251,191,36,0.35)]',
+            pill: 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.4)]',
             icon: <Clock className="w-4 h-4 text-amber-400" />,
             label: '黃燈 · 埋伏／觀察',
           }
         : {
-            border: 'border-rose-500/35 bg-rose-950/15',
-            pill: 'bg-rose-500/85 text-white',
+            border: 'cyber-glass border-rose-500/40',
+            pill: 'bg-rose-500/90 text-white',
             icon: <XCircle className="w-4 h-4 text-rose-400" />,
             label: '紅燈 · 禁追／無優勢',
           };
@@ -106,7 +106,8 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
   const plan = decision.executionPlan;
 
   return (
-    <div className={`rounded-2xl border p-4 space-y-3.5 ${lightStyles.border}`}>
+    <div className={`relative overflow-hidden rounded-2xl border p-4 space-y-3.5 ${lightStyles.border}`}>
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
       {/* Top Row: Traffic Light + Grade + Order Type + Quick Actions */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
