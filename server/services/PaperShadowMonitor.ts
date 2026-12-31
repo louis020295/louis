@@ -1037,7 +1037,12 @@ export class PaperShadowMonitor {
             exchange: this.activeExchange,
             mode: 'live',
           })
-          .catch(() => {});
+          .catch((err) => {
+            console.error(
+              '[PaperShadowMonitor] prewarmFastLaneCache failed:',
+              err instanceof Error ? err.message : String(err)
+            );
+          });
       }
 
       this.scanRunId = this.radarDb.getSmcScanRunId(this.activeExchange);
