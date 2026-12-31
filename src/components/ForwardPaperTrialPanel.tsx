@@ -122,7 +122,13 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           </div>
           <p className="text-xs text-slate-400">
             背景自動掃描真實公開行情並將每個符合條件的模擬訊號寫入資料庫，自動追蹤限價成交、止盈、保本與止損結算，驗證滿 30 天實戰期望值。
+            {status?.exchange ? ` 目前交易所：${status.exchange}。` : ''}
           </p>
+          {status?.lastError ? (
+            <p className="text-xs text-rose-300 font-mono">
+              即時監控失敗：{status.lastError}（不自動切換 Demo）
+            </p>
+          ) : null}
         </div>
 
         {/* Action Buttons */}

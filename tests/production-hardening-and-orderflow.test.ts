@@ -1372,4 +1372,56 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('19. paper-monitor status/report honor exchange query and reject demo without faking data', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-pm-exchange-'));
+    let server: http.Server | null = null;
+    try {
+      const app = await createApp({
+        skipViteMiddleware: true,
+        customDbPath: path.join(tmpDir, 'api.sqlite'),
+      });
+      server = http.createServer(app);
+      await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
+      const addr = server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+      const bingxStatus = await fetch(
+        `${baseUrl}/api/paper-monitor/status?exchange=bingx_swap`
+      );
+      assert.equal(bingxStatus.status, 200);
+      const bingxJson = (await bingxStatus.json()) as {
+        exchange: string;
+        isDemo?: boolean;
+        fallback?: boolean;
+      };
+      assert.equal(bingxJson.exchange, 'bingx_swap');
+
+      const bingxReport = await fetch(
+        `${baseUrl}/api/paper-monitor/report?window=30d&exchange=bingx_swap`
+      );
+      assert.equal(bingxReport.status, 200);
+      const reportJson = (await bingxReport.json()) as { exchange?: string };
+      assert.equal(reportJson.exchange, 'bingx_swap');
+
+      const demoStatus = await fetch(
+        `${baseUrl}/api/paper-monitor/status?exchange=demo_synthetic`
+      );
+      assert.equal(demoStatus.status, 400);
+      const demoJson = (await demoStatus.json()) as {
+        error?: string;
+        isDemo?: boolean;
+        fallback?: boolean;
+      };
+      assert.equal(demoJson.isDemo, false);
+      assert.equal(demoJson.fallback, false);
+      assert.match(String(demoJson.error), /Demo/);
+    } finally {
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

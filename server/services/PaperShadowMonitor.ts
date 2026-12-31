@@ -2193,23 +2193,28 @@ export class PaperShadowMonitor {
     };
   }
 
-  public getStatus(nowMs = Date.now()): PaperMonitorStatusResponse {
-    this.syncEvaluatedCandidatesToOutcomeTracker(this.activeExchange);
+  public getStatus(
+    nowMs = Date.now(),
+    exchange?: ExchangeId
+  ): PaperMonitorStatusResponse {
+    const viewExchange =
+      exchange && exchange !== 'demo_synthetic' ? exchange : this.activeExchange;
+    this.syncEvaluatedCandidatesToOutcomeTracker(viewExchange);
     const statsVer = this.checkStatsVersionMonotonicity();
     this.syncCompletedSmcCyclesIntoWindow(nowMs);
     const windowState = this.refreshWindowLifecycle(nowMs);
     const smcSnapshot = this.radarDb.getAtomicSmcSnapshot(
-      this.activeExchange,
+      viewExchange,
       nowMs
     );
     this.scanRunId = smcSnapshot.scanRunId;
     const allSignals = this.paperMonitorDb.listTrackedSignals({
-      exchange: this.activeExchange,
+      exchange: viewExchange,
       includeBlocked: true,
       limit: 5000,
     });
     const outboxList = this.paperMonitorDb.listNotificationOutbox({
-      exchange: this.activeExchange,
+      exchange: viewExchange,
       limit: 500,
     });
 
@@ -2303,7 +2308,7 @@ export class PaperShadowMonitor {
       liveOrders: 'LIVE ORDERS DISABLED',
       executionPolicy: 'NEVER AUTO-PLACE ORDERS',
       safety: TRADING_SAFETY_FLAGS,
-      exchange: this.activeExchange,
+      exchange: viewExchange,
       ruleVersion: this.ruleVersion,
       startedAt: this.startedAt,
       lastHeartbeatAt: this.lastHeartbeatAt,
@@ -2624,20 +2629,23 @@ export class PaperShadowMonitor {
   public getReport(
     window: PaperMonitorReportWindow = '24h',
     nowMs = Date.now(),
-    reportAnchorAt?: string
+    reportAnchorAt?: string,
+    exchange?: ExchangeId
   ): PaperMonitorReportResponse {
+    const viewExchange =
+      exchange && exchange !== 'demo_synthetic' ? exchange : this.activeExchange;
     this.checkStatsVersionMonotonicity();
     const anchorMs =
       reportAnchorAt && Number.isFinite(Date.parse(reportAnchorAt))
         ? Date.parse(reportAnchorAt)
         : nowMs;
     const smcSnapshot = this.radarDb.getAtomicSmcSnapshot(
-      this.activeExchange,
+      viewExchange,
       anchorMs
     );
     const base = this.outcomeTracker.buildWindowReport({
       window,
-      exchange: this.activeExchange,
+      exchange: viewExchange,
       monitorRunId: this.monitorRunId,
       scanRunId: this.scanRunId,
       reportAnchorAt,

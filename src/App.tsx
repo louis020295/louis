@@ -3175,6 +3175,22 @@ export default function App() {
     setScanLoading(true);
     setDataMode('live');
     setSelectedExchange(exId);
+    void fetch('/api/paper-monitor/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        exchange: exId,
+        mode: 'live',
+        runImmediateCycle: true,
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setPaperMonitorStatus(d as PaperMonitorStatusResponse);
+      })
+      .catch(() => {
+        // Live monitor failure stays visible via status polling; never fall back to Demo.
+      });
   };
 
   const isDemoActive =
