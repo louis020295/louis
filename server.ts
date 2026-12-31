@@ -240,11 +240,28 @@ export async function createApp(options: CreateAppOptions = {}) {
   ];
   app.use((req: Request, res: Response, next: NextFunction) => {
     const adminKey = (process.env.RADAR_ADMIN_API_KEY || '').trim();
-    if (!adminKey) {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
       next();
       return;
     }
-    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    if (!adminKey) {
+      const isOmsMutation = req.path.startsWith('/api/oms/');
+      if (!isOmsMutation) {
+        next();
+        return;
+      }
+      const remote = String(req.socket.remoteAddress || '');
+      const isLoopback =
+        remote === '127.0.0.1' ||
+        remote === '::1' ||
+        remote === '::ffff:127.0.0.1';
+      if (!isLoopback) {
+        res.status(401).json({
+          error:
+            'UNAUTHORIZED: 未設定 RADAR_ADMIN_API_KEY 時，OMS 寫入僅允許本機 loopback 存取',
+        });
+        return;
+      }
       next();
       return;
     }

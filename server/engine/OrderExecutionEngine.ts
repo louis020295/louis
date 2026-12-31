@@ -19,6 +19,7 @@ import {
   type PortfolioRiskGuardStats,
   type RiskGuardBlockReason,
 } from './PortfolioRiskGuard.ts';
+import { calculateTradeTradingCosts } from './TradingCostModel.ts';
 
 export type OmsExecutionMode =
   | 'PAPER_ONLY'
@@ -521,12 +522,16 @@ export class OrderExecutionEngine {
     if (record.status === 'CLOSED' || record.status === 'CANCELED') return record;
 
     await this.adapter.closePositionMarket(record.symbol, record.side);
-    const risk = Math.max(Math.abs(record.entryPrice - record.bracket.hardStopLossPrice), 1e-9);
-    const rawR =
-      record.side === 'LONG'
-        ? (exitPrice - record.entryPrice) / risk
-        : (record.entryPrice - exitPrice) / risk;
-    const netR = Number((rawR - 0.08).toFixed(2));
+    const costs = calculateTradeTradingCosts({
+      direction: record.side,
+      entryPrice: record.entryPrice,
+      invalidationPrice: record.bracket.hardStopLossPrice,
+      exitPrice,
+      entryTimeMs: record.createdAtMs,
+      exitTimeMs: nowMs,
+      entryOrderType: 'MARKET',
+    });
+    const netR = Number(costs.netRMultiple.toFixed(2));
 
     record.status = 'CLOSED';
     record.exitPrice = exitPrice;

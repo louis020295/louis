@@ -22,7 +22,10 @@ import {
   TRADE_PLAN_PRESETS,
   type TradePlanInput,
 } from '../server/engine/TradePlan.ts';
-import { DEFAULT_TRADING_COST_CONFIG } from '../server/engine/TradingCostModel.ts';
+import {
+  calculateTradeTradingCosts,
+  DEFAULT_TRADING_COST_CONFIG,
+} from '../server/engine/TradingCostModel.ts';
 import { SignalOutcomeTracker } from '../server/services/SignalOutcomeTracker.ts';
 import { generateDeterministicSmcKlines } from '../server/adapters/ExchangeAdapter.ts';
 import type {
@@ -1365,6 +1368,29 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
       assert.equal(recRes.status, 200);
       const recJson = (await recRes.json()) as { report: { healthy: boolean } };
       assert.equal(recJson.report.healthy, true);
+
+      const closeRes = await fetch(`${base}/api/oms/orders/${subJson.order.id}/close`, {
+        method: 'POST',
+        headers: { ...authHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ exitPrice: 102.5 }),
+      });
+      assert.equal(closeRes.status, 200);
+      const closeJson = (await closeRes.json()) as {
+        order?: { realizedNetR?: number; createdAtMs?: number; closedAtMs?: number };
+      };
+      const expected = calculateTradeTradingCosts({
+        direction: 'LONG',
+        entryPrice: 100,
+        invalidationPrice: 98,
+        exitPrice: 102.5,
+        entryTimeMs: closeJson.order?.createdAtMs ?? Date.now(),
+        exitTimeMs: closeJson.order?.closedAtMs ?? Date.now(),
+        entryOrderType: 'MARKET',
+      });
+      assert.equal(
+        closeJson.order?.realizedNetR,
+        Number(expected.netRMultiple.toFixed(2))
+      );
     } finally {
       if (prevKey === undefined) delete process.env.RADAR_ADMIN_API_KEY;
       else process.env.RADAR_ADMIN_API_KEY = prevKey;
