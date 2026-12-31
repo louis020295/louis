@@ -33,6 +33,7 @@ import { MicrostructureCard } from './components/MicrostructureCard.tsx';
 import { OrderFlowPanel } from './components/OrderFlowPanel.tsx';
 import { OmsControlPanel } from './components/OmsControlPanel.tsx';
 import { CyberQuantMatrixHero } from './components/CyberQuantMatrixHero.tsx';
+import { ModelFitnessStrip } from './components/ModelFitnessStrip.tsx';
 import { CyberRadarSidebar } from './components/CyberRadarSidebar.tsx';
 import { ForwardPaperTrialPanel } from './components/ForwardPaperTrialPanel.tsx';
 import { PositionRiskPlannerCard } from './components/PositionRiskPlannerCard.tsx';
@@ -5405,6 +5406,14 @@ export default function App() {
                             : null,
                       };
                     })()}
+                  />
+
+                  {/* Single-Symbol 4-Model Historical Fitness & Market Regime Strip */}
+                  <ModelFitnessStrip
+                    symbol={symbolDetail.symbol}
+                    timeframe={symbolDetail.primaryTimeframe}
+                    mode={dataMode}
+                    exchange={selectedExchange}
                   />
 
                   {/* Workstation 4-Tab Segmented Navigation */}

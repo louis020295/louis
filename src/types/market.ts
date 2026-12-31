@@ -7583,3 +7583,97 @@ export interface IctAnalysis {
   evidenceZh: string[];
   evaluatedAt: string;
 }
+
+export type MarketRegimeType = 'BULLISH' | 'BEARISH' | 'RANGING';
+
+export type FitnessModelId = 'SMC' | 'IFVG' | 'ICT' | 'ORDER_FLOW';
+
+export interface MarketRegimeSnapshot {
+  regime: MarketRegimeType;
+  labelZh: string;
+  ema20: number | null;
+  ema50: number | null;
+  atr14: number | null;
+  adx14: number | null;
+  emaSpreadAtr: number | null;
+  barTimeMs: number | null;
+}
+
+export interface ModelFitnessRegimeStats {
+  regime: MarketRegimeType;
+  labelZh: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number | null;
+  totalNetR: number;
+  avgNetR: number | null;
+  sufficientSample: boolean; // trades >= 3
+}
+
+export interface ModelFitnessTradeRecord {
+  signalBarIndex: number;
+  signalTimeMs: number;
+  side: 'LONG' | 'SHORT';
+  regime: MarketRegimeType;
+  entryPrice: number;
+  stopLoss: number;
+  takeProfit: number;
+  exitPrice: number;
+  outcome: 'WIN' | 'LOSS' | 'TIMEOUT_WIN' | 'TIMEOUT_LOSS';
+  netR: number;
+  holdingBars: number;
+}
+
+export interface ModelFitnessModelResult {
+  modelId: FitnessModelId;
+  labelZh: string;
+  isProxy: boolean;
+  proxyNoteZh?: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number | null;
+  totalNetR: number;
+  avgNetR: number | null;
+  insufficientSample: boolean; // trades < 5
+  longTrades: number;
+  longWinRatePct: number | null;
+  longNetR: number;
+  shortTrades: number;
+  shortWinRatePct: number | null;
+  shortNetR: number;
+  byRegime: Record<MarketRegimeType, ModelFitnessRegimeStats>;
+  bestRegimeTagZh: string | null; // e.g. '偏多強' | '偏空優' | '震盪優'
+  currentRegimeNetR: number;
+  currentRegimeWinRatePct: number | null;
+  currentRegimeTrades: number;
+  recentTrades: ModelFitnessTradeRecord[];
+}
+
+export interface SymbolModelFitnessReport {
+  symbol: string;
+  timeframe: Timeframe;
+  lookbackBars: number;
+  actualBarsEvaluated: number;
+  approxDays: number;
+  currentRegime: MarketRegimeSnapshot;
+  regimeDistribution: Record<MarketRegimeType, number>;
+  models: ModelFitnessModelResult[];
+  topPickModelId: FitnessModelId | null;
+  topPickLabelZh: string | null;
+  topPickBasis: 'CURRENT_REGIME' | 'OVERALL_FALLBACK' | 'NONE';
+  topPickNoteZh: string;
+  settlementConfig: {
+    stopAtrMultiple: number;
+    rewardRiskRatio: number;
+    maxHoldingBars: number;
+    roundTripCostPct: number;
+    minOverallSamples: number;
+    minRegimeSamples: number;
+  };
+  orderFlowProxyDisclosureZh: string;
+  computedAt: string;
+  cached: boolean;
+  computeMs: number;
+}

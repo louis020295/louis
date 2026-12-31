@@ -39,6 +39,7 @@ import { computeMarketMicrostructure } from './server/engine/MicrostructureEngin
 import { analyzeOrderFlow } from './server/engine/OrderFlowEngine.ts';
 import { detectInverseFairValueGaps } from './server/engine/IfvgDetector.ts';
 import { analyzeIctConcepts } from './server/engine/IctEngine.ts';
+import { evaluateSymbolModelFitness } from './server/engine/ModelFitnessEvaluator.ts';
 import { evaluatePlaybookDecision } from './server/engine/PlaybookDecisionEngine.ts';
 import {
   OrderExecutionEngine,
@@ -2115,6 +2116,128 @@ export async function createApp(options: CreateAppOptions = {}) {
           apiError: '即時資料不可用',
           apiErrorDetail: errorMsg,
           safety: TRADING_SAFETY_FLAGS,
+        });
+      }
+    }
+  );
+
+  // 2A. Single-Symbol 4-Model Historical Fitness & Regime Stratification (2-Tier Cached, Non-Blocking)
+  const fitnessKlinesCache = new Map<
+    string,
+    { fetchedAtMs: number; klines: Kline[] }
+  >();
+  const fitnessReportCache = new Map<
+    string,
+    { computedAtMs: number; report: ReturnType<typeof evaluateSymbolModelFitness> }
+  >();
+
+  app.get(
+    '/api/symbol/:symbol/model-fitness',
+    async (req: Request, res: Response) => {
+      const symbol = (req.params.symbol || 'BTCUSDT').toUpperCase();
+      const modeParam =
+        typeof req.query.mode === 'string' ? req.query.mode : 'live';
+      const exchange =
+        typeof req.query.exchange === 'string' ? req.query.exchange : undefined;
+      const tfParam = (req.query.timeframe as Timeframe) || '1h';
+      const validTimeframes: Timeframe[] = ['5m', '15m', '1h', '4h'];
+      const timeframe: Timeframe = validTimeframes.includes(tfParam)
+        ? tfParam
+        : '1h';
+
+      const rawBars = Number(req.query.bars ?? 300);
+      const lookbackBars =
+        rawBars === 100 || rawBars === 300 || rawBars === 500 ? rawBars : 300;
+      const forceRefresh = req.query.refresh === 'true';
+
+      const { adapter, resolvedMode, exchangeId } = resolveAdapter(
+        modeParam,
+        exchange
+      );
+
+      const neededBars = lookbackBars + 100; // includes warmup bars for EMA50 + ADX14 + SMC
+      const klineCacheKey = `${resolvedMode}:${exchangeId}:${symbol}:${timeframe}`;
+      const klineTtlMs =
+        timeframe === '5m'
+          ? 45_000
+          : timeframe === '15m'
+            ? 90_000
+            : timeframe === '1h'
+              ? 180_000
+              : 300_000;
+
+      try {
+        let klines: Kline[] | null = null;
+        if (!forceRefresh) {
+          const cachedK = fitnessKlinesCache.get(klineCacheKey);
+          if (
+            cachedK &&
+            Date.now() - cachedK.fetchedAtMs <= klineTtlMs &&
+            cachedK.klines.length >= neededBars - 5
+          ) {
+            klines = cachedK.klines;
+          }
+        }
+
+        if (!klines) {
+          const fetchLimit = Math.min(1000, Math.max(620, neededBars));
+          const fetched = await adapter.fetchKlines(symbol, timeframe, fetchLimit);
+          klines = fetched.klines.filter((k) => k.isClosed === true);
+          if (fitnessKlinesCache.size >= 80) {
+            const oldestKey = fitnessKlinesCache.keys().next().value;
+            if (oldestKey) fitnessKlinesCache.delete(oldestKey);
+          }
+          fitnessKlinesCache.set(klineCacheKey, {
+            fetchedAtMs: Date.now(),
+            klines,
+          });
+        }
+
+        const lastClosedTime =
+          klines.length > 0 ? klines[klines.length - 1].openTime : 0;
+        const reportKey = `${klineCacheKey}:${lookbackBars}:${lastClosedTime}`;
+
+        if (!forceRefresh) {
+          const cachedReport = fitnessReportCache.get(reportKey);
+          if (cachedReport) {
+            res.json({
+              ...cachedReport.report,
+              cached: true,
+              computeMs: 0,
+            });
+            return;
+          }
+        }
+
+        const report = evaluateSymbolModelFitness({
+          symbol,
+          timeframe,
+          klines,
+          lookbackBars,
+          cached: false,
+        });
+
+        if (fitnessReportCache.size >= 120) {
+          const oldestKey = fitnessReportCache.keys().next().value;
+          if (oldestKey) fitnessReportCache.delete(oldestKey);
+        }
+        fitnessReportCache.set(reportKey, {
+          computedAtMs: Date.now(),
+          report,
+        });
+
+        res.json(report);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const status =
+          err instanceof ExchangeApiUnavailableError && err.isRateLimited
+            ? 429
+            : 503;
+        res.status(status).json({
+          error: `模型適配度診斷暫時無法計算：${msg}`,
+          symbol,
+          timeframe,
+          lookbackBars,
         });
       }
     }
