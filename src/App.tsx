@@ -2662,9 +2662,11 @@ export default function App() {
     if (bootstrapDoneKeyRef.current === bootKey) return;
     bootstrapDoneKeyRef.current = bootKey;
     let cancelled = false;
+    let scanCompleted = false;
     const loadInitial = async () => {
       await executeMarketScan();
       if (cancelled) return;
+      scanCompleted = true;
       await new Promise((resolve) => setTimeout(resolve, 500));
       if (cancelled) return;
       await Promise.allSettled([
@@ -2686,6 +2688,9 @@ export default function App() {
     void loadInitial();
     return () => {
       cancelled = true;
+      if (!scanCompleted && bootstrapDoneKeyRef.current === bootKey) {
+        bootstrapDoneKeyRef.current = '';
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dataMode, selectedExchange]);
