@@ -4664,10 +4664,52 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   // 10. Phase 5 & Phase 6: Paper Shadow Monitor, Signal Outcome Tracker & Notification Sandbox Endpoints
-  app.get('/api/paper-monitor/status', (_req: Request, res: Response) => {
-    const st = paperShadowMonitor.getStatus();
+  const parsePaperMonitorExchange = (
+    raw: unknown
+  ): { ok: true; exchange?: ExchangeId } | { ok: false; error: string } => {
+    if (raw === undefined || raw === null || String(raw).trim() === '') {
+      return { ok: true };
+    }
+    const value = String(raw).trim();
+    if (value === 'demo_synthetic') {
+      return {
+        ok: false,
+        error:
+          '安全攔截：Paper Shadow Monitor 嚴禁將 Demo 模擬資料混入 Live 影子運行',
+      };
+    }
+    if (
+      value === 'binance_usdm' ||
+      value === 'bybit_linear' ||
+      value === 'bingx_swap'
+    ) {
+      return { ok: true, exchange: value };
+    }
+    return { ok: false, error: `不支援的交易所參數: ${value}` };
+  };
+
+  app.get('/api/paper-monitor/status', (req: Request, res: Response) => {
+    const parsed = parsePaperMonitorExchange(req.query.exchange);
+    if (!parsed.ok) {
+      res.status(400).json({
+        safety: TRADING_SAFETY_FLAGS,
+        error: parsed.error,
+        fallback: false,
+        isDemo: false,
+      });
+      return;
+    }
+    const st = paperShadowMonitor.getStatus(Date.now(), parsed.exchange);
+    const activeExchange = paperShadowMonitor.getStatus().exchange;
+    const mismatch =
+      parsed.exchange !== undefined && parsed.exchange !== activeExchange;
     res.json({
       ...st,
+      exchange: parsed.exchange ?? st.exchange,
+      workerState: mismatch ? 'STOPPED' : st.workerState,
+      lastError: mismatch
+        ? `紙上監控目前綁定 ${activeExchange}，尚未切換到 ${parsed.exchange}。請以目前選擇的交易所重新啟動監控。`
+        : st.lastError,
       consistencyErrors:
         (st as { consistencyErrors?: string[] }).consistencyErrors ?? [],
       snapshotConsistency: 'INDEPENDENT_ENDPOINT_SNAPSHOT' as const,
@@ -4753,13 +4795,24 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   app.get('/api/paper-monitor/signals', (req: Request, res: Response) => {
-    const statusEnv = paperShadowMonitor.getStatus();
+    const parsed = parsePaperMonitorExchange(req.query.exchange);
+    if (!parsed.ok) {
+      res.status(400).json({
+        safety: TRADING_SAFETY_FLAGS,
+        error: parsed.error,
+        signals: [],
+        fallback: false,
+        isDemo: false,
+      });
+      return;
+    }
+    const statusEnv = paperShadowMonitor.getStatus(Date.now(), parsed.exchange);
     const includeBlocked = req.query.includeBlocked !== 'false';
     const limitRaw = Number(req.query.limit ?? 100);
     const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? limitRaw : 100;
 
     const signals = paperMonitorDb.listTrackedSignals({
-      exchange: statusEnv.exchange,
+      exchange: parsed.exchange ?? statusEnv.exchange,
       includeBlocked,
       limit,
     });
@@ -4814,9 +4867,29 @@ export async function createApp(options: CreateAppOptions = {}) {
             : rawWindow === '7d'
               ? '7d'
               : '24h';
-    res.json(
-      paperShadowMonitor.getReport(window, Date.now(), anchor.reportAnchorAt)
+    const parsed = parsePaperMonitorExchange(req.query.exchange);
+    if (!parsed.ok) {
+      res.status(400).json({
+        safety: TRADING_SAFETY_FLAGS,
+        error: parsed.error,
+        fallback: false,
+        isDemo: false,
+      });
+      return;
+    }
+    const report = paperShadowMonitor.getReport(
+      window,
+      Date.now(),
+      anchor.reportAnchorAt,
+      parsed.exchange
     );
+    res.json({
+      ...report,
+      exchange:
+        parsed.exchange ??
+        (report as { exchange?: ExchangeId }).exchange ??
+        paperShadowMonitor.getStatus().exchange,
+    });
   });
 
   app.get('/api/paper-monitor/window-report', (_req: Request, res: Response) => {
