@@ -2780,7 +2780,10 @@ export class SmcBatchScanService {
 
     try {
       if (job.id !== undefined) {
-        this.db.heartbeatSmcJob(job.id, this.workerId);
+        // Claim stores a per-slot worker id; heartbeat must use that same id
+        // or the lease update is rejected and the job looks stalled.
+        const heartbeatWorkerId = job.workerId || this.workerId;
+        this.db.heartbeatSmcJob(job.id, heartbeatWorkerId);
       }
 
       // Check cached OI before parallelizing 4-TF + OI fetch
