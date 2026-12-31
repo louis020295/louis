@@ -140,215 +140,255 @@
 }
 
 /* ============================================================================
-   CYBER QUANT 3D GAME HUD DESIGN SYSTEM (Interactive Tactical Cockpit)
+   UNIFIED SCI-FI ESPORTS HUD DESIGN SYSTEM (#060B14 + #00F0FF)
+   5 Standard Templates:
+   1. Tactical Status Bar (.hud-status-bar)
+   2. Skill Pill Matrix (.hud-skill-pill / .hud-skill-pill-on)
+   3. Frameless Metric Strip (.hud-metric-strip / .hud-metric-cell)
+   4. Energy Tug-of-War & Radial Gauge (.hud-tug-track)
+   5. Slim Intel Drawer (.hud-intel-drawer)
    ============================================================================ */
 
-.cyber-header-glass {
-  background: linear-gradient(180deg, rgba(7, 12, 26, 0.95), rgba(4, 8, 18, 0.88));
-  backdrop-filter: saturate(190%) blur(22px);
-  -webkit-backdrop-filter: saturate(190%) blur(22px);
-  border-bottom: 1px solid rgba(56, 189, 248, 0.25);
-  box-shadow: 0 12px 36px -10px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(56, 189, 248, 0.18);
+.dark body,
+html.dark body {
+  background-color: #060b14;
+  background-image:
+    radial-gradient(ellipse 65% 40% at 14% 0%, rgba(0, 240, 255, 0.10), transparent 60%),
+    radial-gradient(ellipse 60% 40% at 86% 6%, rgba(16, 185, 129, 0.09), transparent 60%),
+    radial-gradient(ellipse 50% 45% at 50% 100%, rgba(99, 102, 241, 0.08), transparent 65%);
+  background-attachment: fixed;
 }
 
-/* 3D Beveled Tactical HUD Panel with Corner Brackets */
+.cyber-header-glass {
+  background: rgba(6, 11, 20, 0.86);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid rgba(0, 240, 255, 0.15);
+  box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.85);
+}
+
+/* Primary Seamless Glass Container (16-20px radius, subtle cyan hairline — NO nested boxes) */
+.hud-glass,
 .cyber-glass,
 .hud-panel {
   position: relative;
-  background: linear-gradient(155deg, rgba(16, 25, 48, 0.92), rgba(7, 11, 24, 0.96));
+  background: linear-gradient(160deg, rgba(12, 20, 38, 0.78), rgba(6, 11, 20, 0.86));
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(56, 189, 248, 0.2);
-  border-bottom: 3px solid rgba(56, 189, 248, 0.32);
-  box-shadow:
-    0 18px 42px -14px rgba(0, 0, 0, 0.88),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    0 0 28px -14px rgba(56, 189, 248, 0.28);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  border: 1px solid rgba(0, 240, 255, 0.15);
+  border-radius: 20px;
+  box-shadow: 0 14px 36px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: border-color 200ms ease, box-shadow 200ms ease;
 }
 
-.hud-panel::before,
-.hud-panel::after {
-  content: "";
-  position: absolute;
-  width: 14px;
-  height: 14px;
-  pointer-events: none;
-  z-index: 2;
+.hud-glass:hover {
+  border-color: rgba(0, 240, 255, 0.26);
 }
 
-.hud-panel::before {
-  top: -1px;
-  left: -1px;
-  border-top: 2px solid rgba(56, 189, 248, 0.75);
-  border-left: 2px solid rgba(56, 189, 248, 0.75);
-  border-top-left-radius: 14px;
+/* Template 1: Tactical Status Bar (Horizontal bar with HP/Energy tracks) */
+.hud-status-bar {
+  background: linear-gradient(90deg, rgba(12, 22, 42, 0.82), rgba(7, 13, 26, 0.86));
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 240, 255, 0.16);
+  border-radius: 18px;
+  box-shadow: 0 10px 28px -16px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.hud-panel::after {
-  bottom: -3px;
-  right: -1px;
-  border-bottom: 2px solid rgba(52, 211, 153, 0.75);
-  border-right: 2px solid rgba(52, 211, 153, 0.75);
-  border-bottom-right-radius: 14px;
+/* Template 2: Skill Pill Matrix (9999px glowing status pills) */
+.hud-skill-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 9999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.55);
+  color: rgba(148, 163, 184, 0.8);
+  transition: all 200ms ease;
 }
 
-/* Interactive 3D Floating Metric / KPI Pod */
-.hud-pod {
-  position: relative;
+.hud-skill-pill:hover {
+  transform: translateY(-1px);
+  border-color: rgba(0, 240, 255, 0.45);
+  color: #e2e8f0;
+  box-shadow: 0 0 14px -4px rgba(0, 240, 255, 0.35);
+}
+
+.hud-skill-pill-on {
+  border-color: rgba(0, 240, 255, 0.65);
+  background: rgba(0, 240, 255, 0.12);
+  color: #e0faff;
+  box-shadow: 0 0 16px -4px rgba(0, 240, 255, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+
+.hud-skill-pill-green {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+  box-shadow: 0 0 16px -4px rgba(52, 211, 153, 0.55);
+}
+
+.hud-skill-pill-amber {
+  border-color: rgba(251, 191, 36, 0.6);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fde68a;
+  box-shadow: 0 0 14px -4px rgba(251, 191, 36, 0.45);
+}
+
+.hud-skill-pill-rose {
+  border-color: rgba(251, 113, 133, 0.65);
+  background: rgba(244, 63, 94, 0.14);
+  color: #fecdd3;
+  box-shadow: 0 0 16px -4px rgba(251, 113, 133, 0.5);
+}
+
+/* Template 3: Frameless Metric Strip (NO boxes — separated by 1px glowing vertical hairlines) */
+.hud-metric-strip {
+  background: rgba(9, 16, 30, 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(0, 240, 255, 0.14);
+  border-radius: 18px;
   overflow: hidden;
-  background: linear-gradient(155deg, rgba(18, 29, 54, 0.92), rgba(8, 13, 28, 0.96));
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  border-bottom: 3px solid rgba(56, 189, 248, 0.28);
-  box-shadow:
-    0 10px 24px -10px rgba(0, 0, 0, 0.85),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.22s ease, box-shadow 0.22s ease;
-  will-change: transform;
 }
 
-.hud-pod:hover {
-  transform: translateY(-4px) scale(1.012);
-  border-color: rgba(56, 189, 248, 0.55);
-  border-bottom-color: rgba(52, 211, 153, 0.7);
-  box-shadow:
-    0 18px 34px -10px rgba(0, 0, 0, 0.92),
-    0 0 26px -6px rgba(56, 189, 248, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+.hud-metric-cell {
+  position: relative;
+  padding: 12px 16px;
+  transition: background-color 200ms ease, transform 200ms ease;
 }
 
-.hud-pod::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, 0.06) 50%, transparent 70%);
-  transform: translateX(-120%);
-  transition: transform 0.55s ease;
-  pointer-events: none;
+.hud-metric-cell:hover {
+  background-color: rgba(0, 240, 255, 0.055);
 }
 
-.hud-pod:hover::after {
-  transform: translateX(120%);
+.hud-metric-divider > * + * {
+  border-top: 1px solid rgba(0, 240, 255, 0.1);
 }
 
-/* 3D Radar Target Cards (Left Sidebar) */
+@media (min-width: 768px) {
+  .hud-metric-divider > * + * {
+    border-top: none;
+    border-left: 1px solid rgba(0, 240, 255, 0.12);
+  }
+}
+
+/* Template 4: Energy Tug-of-War Track */
+.hud-tug-track {
+  position: relative;
+  height: 10px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(0, 240, 255, 0.16);
+  overflow: hidden;
+}
+
+/* Template 5: Slim Collapsible Intel Drawer */
+.hud-intel-drawer {
+  border-radius: 18px;
+  border: 1px solid rgba(0, 240, 255, 0.16);
+  background: rgba(9, 16, 30, 0.65);
+  backdrop-filter: blur(14px);
+  transition: all 200ms ease;
+}
+
+.hud-intel-drawer[open] {
+  border-color: rgba(0, 240, 255, 0.34);
+  box-shadow: 0 0 22px -10px rgba(0, 240, 255, 0.35);
+}
+
+/* Radar Sidebar Target Rows (Frameless Glide Rows) */
 .cyber-radar-card {
   position: relative;
-  background: linear-gradient(150deg, rgba(16, 24, 46, 0.78), rgba(8, 12, 24, 0.9));
-  border: 1px solid rgba(148, 163, 184, 0.14);
-  border-bottom: 2px solid rgba(15, 23, 42, 0.95);
-  box-shadow: 0 6px 14px -8px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
+  border-radius: 14px;
+  background: transparent;
+  border: 1px solid transparent;
+  transition: all 200ms ease;
 }
 
 .cyber-radar-card:hover {
-  transform: translateX(3px) translateY(-1px);
-  border-color: rgba(56, 189, 248, 0.45);
-  border-left: 3px solid rgba(56, 189, 248, 0.8);
-  background: linear-gradient(150deg, rgba(20, 32, 60, 0.92), rgba(10, 16, 34, 0.96));
-  box-shadow: 0 10px 22px -10px rgba(0, 0, 0, 0.9), 0 0 18px -8px rgba(56, 189, 248, 0.45);
+  transform: translateY(-1px);
+  background: rgba(0, 240, 255, 0.06);
+  border-color: rgba(0, 240, 255, 0.22);
 }
 
 .cyber-radar-card-active {
   position: relative;
-  transform: translateX(4px);
-  background: linear-gradient(145deg, rgba(16, 185, 129, 0.18), rgba(14, 165, 233, 0.14), rgba(10, 15, 32, 0.96));
-  border: 1px solid rgba(56, 189, 248, 0.72);
-  border-left: 4px solid #34d399;
-  border-bottom: 3px solid rgba(52, 211, 153, 0.5);
-  box-shadow:
-    0 12px 26px -10px rgba(0, 0, 0, 0.9),
-    0 0 24px -6px rgba(56, 189, 248, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.14), rgba(16, 185, 129, 0.08), transparent);
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  box-shadow: 0 0 18px -6px rgba(0, 240, 255, 0.45);
 }
 
-/* Tactile 3D Arcade / Cockpit Trigger Buttons */
+/* Pill-Shaped Tactile HUD Buttons (9999px + translateY(-1px) + active:scale-95) */
 .cyber-neon-btn,
 .hud-btn-primary {
-  position: relative;
-  background: linear-gradient(180deg, #34d399 0%, #06b6d4 55%, #0284c7 100%);
-  color: #020617;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #00f0ff 0%, #10b981 100%);
+  color: #040914;
   font-weight: 800;
-  border: 1px solid rgba(167, 243, 208, 0.55);
-  box-shadow:
-    0 4px 0 #0e7490,
-    0 8px 22px -4px rgba(16, 185, 129, 0.58),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+  border: 1px solid rgba(165, 243, 252, 0.5);
+  box-shadow: 0 0 20px -4px rgba(0, 240, 255, 0.55);
+  transition: all 200ms ease;
 }
 
 .cyber-neon-btn:hover:not(:disabled),
 .hud-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.12);
   transform: translateY(-1px);
-  box-shadow:
-    0 5px 0 #0e7490,
-    0 12px 28px -4px rgba(52, 211, 153, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  filter: brightness(1.08);
+  box-shadow: 0 0 26px -2px rgba(0, 240, 255, 0.72);
 }
 
 .cyber-neon-btn:active:not(:disabled),
 .hud-btn-primary:active:not(:disabled) {
-  transform: translateY(3px);
-  box-shadow:
-    0 1px 0 #0e7490,
-    0 2px 10px -2px rgba(16, 185, 129, 0.5),
-    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transform: scale(0.95);
 }
 
 .hud-btn-secondary {
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.95), rgba(15, 23, 42, 0.98));
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.72);
   color: #e2e8f0;
-  border: 1px solid rgba(56, 189, 248, 0.3);
-  box-shadow:
-    0 3px 0 rgba(15, 23, 42, 0.95),
-    0 6px 16px -6px rgba(0, 0, 0, 0.8),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transition: transform 0.1s ease, box-shadow 0.1s ease, border-color 0.15s ease, color 0.15s ease;
+  border: 1px solid rgba(0, 240, 255, 0.22);
+  transition: all 200ms ease;
 }
 
 .hud-btn-secondary:hover:not(:disabled) {
-  border-color: rgba(56, 189, 248, 0.65);
-  color: #bae6fd;
   transform: translateY(-1px);
-  box-shadow:
-    0 4px 0 rgba(15, 23, 42, 0.95),
-    0 0 18px -6px rgba(56, 189, 248, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  border-color: rgba(0, 240, 255, 0.6);
+  color: #e0faff;
+  box-shadow: 0 0 16px -4px rgba(0, 240, 255, 0.4);
 }
 
 .hud-btn-secondary:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.95);
+  transform: scale(0.95);
 }
 
 .hud-btn-amber {
-  background: linear-gradient(180deg, #fbbf24 0%, #f59e0b 100%);
-  color: #020617;
-  font-weight: 800;
-  border: 1px solid rgba(254, 243, 199, 0.5);
-  box-shadow:
-    0 4px 0 #b45309,
-    0 8px 20px -4px rgba(245, 158, 11, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+  border-radius: 9999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #fde68a;
+  font-weight: 700;
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  transition: all 200ms ease;
 }
 
 .hud-btn-amber:hover:not(:disabled) {
-  filter: brightness(1.08);
   transform: translateY(-1px);
+  background: rgba(245, 158, 11, 0.24);
+  box-shadow: 0 0 16px -4px rgba(251, 191, 36, 0.45);
 }
 
 .hud-btn-amber:active:not(:disabled) {
-  transform: translateY(3px);
-  box-shadow: 0 1px 0 #b45309;
+  transform: scale(0.95);
 }
 
-/* 3D Game Menu Navigation Pills */
+/* Nav Pills (9999px glowing capsule tabs) */
 .hud-nav-pill {
-  position: relative;
-  border-radius: 10px;
-  transition: transform 0.14s ease, color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+  border-radius: 9999px;
+  transition: all 200ms ease;
 }
 
 .hud-nav-pill:hover {
@@ -356,27 +396,42 @@
   color: #f8fafc;
 }
 
+.hud-nav-pill:active {
+  transform: scale(0.95);
+}
+
 .hud-nav-pill-active {
-  background: linear-gradient(180deg, rgba(16, 185, 129, 0.24), rgba(14, 165, 233, 0.2));
-  color: #e0f2fe;
+  border-radius: 9999px;
+  background: rgba(0, 240, 255, 0.14);
+  color: #e0faff;
   font-weight: 800;
-  border: 1px solid rgba(56, 189, 248, 0.55);
-  box-shadow:
-    0 3px 0 rgba(14, 116, 144, 0.65),
-    0 0 18px -4px rgba(56, 189, 248, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(0, 240, 255, 0.55);
+  box-shadow: 0 0 18px -4px rgba(0, 240, 255, 0.5);
+}
+
+.hud-pod {
+  border-radius: 16px;
+  background: rgba(11, 19, 36, 0.65);
+  border: 1px solid rgba(0, 240, 255, 0.14);
+  transition: all 200ms ease;
+}
+
+.hud-pod:hover {
+  transform: translateY(-1px);
+  border-color: rgba(0, 240, 255, 0.42);
+  box-shadow: 0 0 18px -6px rgba(0, 240, 255, 0.35);
 }
 
 .cyber-grid-surface {
   background-image:
-    linear-gradient(to right, rgba(56, 189, 248, 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(56, 189, 248, 0.05) 1px, transparent 1px);
-  background-size: 28px 28px;
+    linear-gradient(to right, rgba(0, 240, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 240, 255, 0.035) 1px, transparent 1px);
+  background-size: 32px 32px;
 }
 
 .cyber-scanline {
-  background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.7), rgba(52, 211, 153, 0.75), rgba(167, 139, 250, 0.65), transparent);
-  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(0, 240, 255, 0.6), rgba(16, 185, 129, 0.6), transparent);
+  height: 1px;
 }
 
 .hud-xp-shimmer {
@@ -388,7 +443,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.32), transparent);
   animation: hudXpSweep 2.6s linear infinite;
 }
 
@@ -402,9 +457,9 @@
 }
 
 @keyframes cyberLivePulse {
-  0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.8); }
-  70% { box-shadow: 0 0 0 8px rgba(52, 211, 153, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+  0% { box-shadow: 0 0 0 0 rgba(0, 240, 255, 0.8); }
+  70% { box-shadow: 0 0 0 8px rgba(0, 240, 255, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(0, 240, 255, 0); }
 }
 
 @keyframes hudRadarSpin {

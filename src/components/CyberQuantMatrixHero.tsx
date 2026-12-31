@@ -49,10 +49,8 @@ const RadialGauge: React.FC<{
 
   return (
     <div
-      className={`hud-pod rounded-2xl p-3 flex flex-col items-center gap-1.5 ${
-        active
-          ? 'border-sky-400/55 shadow-[0_0_26px_-6px_rgba(56,189,248,0.55)]'
-          : 'opacity-90'
+      className={`rounded-2xl p-2.5 flex flex-col items-center gap-1.5 transition-all duration-200 hover:-translate-y-0.5 hover:bg-cyan-400/[0.05] ${
+        active ? 'opacity-100' : 'opacity-75'
       }`}
     >
       <div className="relative">
@@ -167,86 +165,85 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Top 5-Card 3D Interactive HUD KPI Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-        <div className="hud-pod rounded-2xl p-3">
-          <div className="cyber-scanline absolute top-0 left-0 right-0" />
-          <div className="text-slate-400 flex items-center justify-between">
-            <span>焦點合約標的</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 cyber-pulse-dot" />
+      {/* Template 3: Frameless Metric Strip (5 KPIs separated by 1px cyan hairlines — ZERO nested boxes) */}
+      <div className="hud-metric-strip">
+        <div className="cyber-scanline w-full" />
+        <div className="grid grid-cols-2 md:grid-cols-5 hud-metric-divider text-xs">
+          <div className="hud-metric-cell" title={`24h 漲跌：${chg24h !== null ? `${chg24h >= 0 ? '+' : ''}${chg24h.toFixed(2)}%` : '—'}`}>
+            <div className="text-[11px] text-slate-400/80 flex items-center justify-between">
+              <span>焦點標的</span>
+              <span className="w-2 h-2 rounded-full bg-cyan-400 cyber-pulse-dot" />
+            </div>
+            <div className="mt-1 flex items-baseline gap-2 flex-wrap">
+              <span className="text-lg font-black text-white tracking-tight font-mono">{symbol.replace(/USDT$/, '')}</span>
+              <span className="font-mono tabular-nums text-base font-extrabold text-cyan-200">
+                {fmtPrice(candidate?.lastPrice)}
+              </span>
+            </div>
+            {chg24h !== null && (
+              <div className={`font-mono tabular-nums text-[11px] font-bold mt-0.5 ${chg24h >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {chg24h >= 0 ? '+' : ''}{chg24h.toFixed(2)}%
+              </div>
+            )}
           </div>
-          <div className="mt-1 flex items-baseline gap-2 flex-wrap">
-            <span className="text-base font-extrabold text-white tracking-tight">{symbol}</span>
-            <span className="font-mono tabular-nums font-bold text-slate-200">
-              {fmtPrice(candidate?.lastPrice)}
-            </span>
+
+          <div className="hud-metric-cell" title={`主劇本：${decision?.primaryPlaybook ?? '等待觸發'}`}>
+            <div className="text-[11px] text-slate-400/80">紅綠燈評級</div>
+            <div className={`text-base font-black mt-1 ${lightColorCls}`}>{lightText}</div>
+            <div className="text-[11px] text-slate-400/75 mt-0.5 truncate">
+              {decision?.primaryPlaybook ?? '等待觸發'}
+            </div>
           </div>
-          {chg24h !== null && (
+
+          <div className="hud-metric-cell" title={`4h 主趨勢：${mtfMap['4h'] ?? 'NEUTRAL'}`}>
+            <div className="text-[11px] text-slate-400/80">相對 BTC 強弱</div>
             <div
-              className={`font-mono tabular-nums text-[11px] font-bold mt-0.5 ${
-                chg24h >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              className={`text-lg font-black font-mono tabular-nums mt-1 ${
+                rsPct === null
+                  ? 'text-slate-300'
+                  : rsPct >= 0
+                    ? 'text-emerald-300'
+                    : 'text-rose-400'
               }`}
             >
-              24h {chg24h >= 0 ? '+' : ''}
-              {chg24h.toFixed(2)}%
+              {rsPct === null ? '基準' : `${rsPct >= 0 ? '+' : ''}${rsPct.toFixed(2)}%`}
             </div>
-          )}
-        </div>
-
-        <div className="hud-pod rounded-2xl p-3">
-          <div className="text-slate-400">紅綠燈決策評級</div>
-          <div className={`text-sm sm:text-base font-extrabold mt-1 ${lightColorCls}`}>{lightText}</div>
-          <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-            主模型：{decision?.primaryPlaybook ?? '等待觸發'}
+            <div className="text-[11px] text-slate-400/75 mt-0.5">
+              4h {mtfMap['4h'] ?? 'NEUTRAL'}
+            </div>
           </div>
-        </div>
 
-        <div className="hud-pod rounded-2xl p-3">
-          <div className="text-slate-400">對 BTC 相對強弱 (RS)</div>
           <div
-            className={`text-base font-extrabold font-mono tabular-nums mt-1 ${
-              rsPct === null
-                ? 'text-slate-300'
-                : rsPct >= 0
-                  ? 'text-emerald-300'
-                  : 'text-rose-400'
-            }`}
+            className="hud-metric-cell"
+            title={`${baselineSource} · ${baselineRange}${baseline?.sampleNote ? ` · ${baseline.sampleNote}` : ''}`}
           >
-            {rsPct === null ? '大盤基準' : `${rsPct >= 0 ? '+' : ''}${rsPct.toFixed(2)}%`}
+            <div className="text-[11px] text-slate-400/80 flex items-center gap-1">
+              <Activity className="w-3 h-3 text-cyan-400" />
+              <span>已保存回測</span>
+            </div>
+            <div className="text-base font-black font-mono tabular-nums text-cyan-300 mt-1">
+              {pfText} · {sharpeText}
+            </div>
+            <div className="text-[11px] text-slate-400/75 mt-0.5 truncate">
+              {baselineSource}
+            </div>
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            4h 主趨勢：{mtfMap['4h'] ?? 'NEUTRAL'}
-          </div>
-        </div>
 
-        <div className="hud-pod rounded-2xl p-3">
-          <div className="text-slate-400 flex items-center gap-1">
-            <Activity className="w-3.5 h-3.5 text-sky-400" />
-            <span>已保存回測基準</span>
+          <div className="hud-metric-cell col-span-2 md:col-span-1" title="實盤下單硬鎖定，預設僅紙上模擬並附 50/50 分批止盈">
+            <div className="text-[11px] text-slate-400/80 flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3 text-emerald-400" />
+              <span>OMS 防護</span>
+            </div>
+            <div className="text-base font-black text-emerald-300 mt-1">
+              PAPER ONLY
+            </div>
+            <div className="text-[11px] text-slate-400/75 mt-0.5">50/50 分批鎖定</div>
           </div>
-          <div className="text-sm sm:text-base font-extrabold font-mono tabular-nums text-sky-300 mt-1">
-            {pfText} · {sharpeText}
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">
-            {baselineSource} · {baselineRange}
-            {baseline?.sampleNote ? ` · ${baseline.sampleNote}` : ''}
-          </div>
-        </div>
-
-        <div className="hud-pod rounded-2xl p-3 col-span-2 lg:col-span-1">
-          <div className="text-slate-400 flex items-center gap-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>OMS 安全防護</span>
-          </div>
-          <div className="text-sm sm:text-base font-extrabold text-emerald-300 mt-1">
-            PAPER ONLY ✓
-          </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">實盤硬鎖定 · 50/50 分批止盈</div>
         </div>
       </div>
 
-      {/* 4 Glowing Radial Playbook Gauges + MTF Alignment Bar */}
-      <div className="hud-panel rounded-2xl p-4 space-y-3">
+      {/* Template 4: 4 Glowing Radial Playbook Gauges + MTF Pill Alignment (Seamless Glass Stage) */}
+      <div className="hud-glass p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-sky-400" />

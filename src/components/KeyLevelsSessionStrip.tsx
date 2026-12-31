@@ -49,22 +49,20 @@ export const KeyLevelsSessionStrip: React.FC<KeyLevelsSessionStripProps> = ({
     data.session.activeSession === 'US_EQUITY_OPEN';
 
   return (
-    <div
-      id="key-levels-session-strip"
-      className="@container apple-subcard p-3.5 space-y-2.5 overflow-hidden"
-    >
-      {/* Top Row: Session Killzone + Live Funding Settlement Clock */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div id="key-levels-session-strip" className="@container hud-metric-strip">
+      {/* Slim Header Bar: Session Pill + Funding Countdown Pill */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-cyan-400/12">
         <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-          <Compass className="h-3.5 w-3.5 text-sky-400 shrink-0" />
-          <h4 className="font-semibold text-[var(--apple-text-primary)] truncate">
-            關鍵時間窗口與日內價格錨點 (PDH / PDL / DO / WO / VWAP)
+          <Compass className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+          <h4 className="font-bold text-slate-100 truncate">
+            日內關鍵位（PDH / PDL / DO / WO / VWAP）
           </h4>
           <span
-            className={`rounded-md border px-2 py-0.5 text-[11px] font-medium shrink-0 ${
+            title={data.session.volatilityNoteZh}
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${
               isKillzone
-                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
-                : 'border-slate-700 bg-slate-900 text-slate-300'
+                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                : 'border-cyan-400/20 bg-slate-900/70 text-slate-300'
             }`}
           >
             {data.session.sessionLabelZh}
@@ -73,55 +71,36 @@ export const KeyLevelsSessionStrip: React.FC<KeyLevelsSessionStripProps> = ({
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono tabular-nums min-w-0">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 shrink-0 ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 shrink-0 ${
               fundingSoon
-                ? 'border-amber-500/60 bg-amber-500/20 text-amber-200 font-semibold'
-                : 'border-slate-700 bg-slate-900 text-slate-300'
+                ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 font-bold'
+                : 'border-cyan-400/20 bg-slate-900/70 text-slate-300'
             }`}
             title="距離下次永續合約資金費率結算時間"
           >
-            <Clock className="h-3 w-3 shrink-0" />
-            <span>費率結算倒數 {formatCountdown(liveFundingMs)}</span>
+            <Clock className="h-3 w-3 shrink-0 text-cyan-400" />
+            <span>結算 {formatCountdown(liveFundingMs)}</span>
           </span>
-          <span className="text-slate-400 truncate">
-            {data.vwapPositionLabelZh}
-          </span>
+          {data.proximityWarningZh && (
+            <span
+              title={data.proximityWarningZh}
+              className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-amber-200 font-semibold cursor-help"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0" />
+              <span>貼近關鍵位</span>
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Anchors Grid: 2 cols narrow -> 3 cols split -> 6 cols full-width */}
-      <div className="grid grid-cols-2 gap-2 @md:grid-cols-3 @3xl:grid-cols-6 font-mono tabular-nums text-xs">
+      {/* Template 3: Frameless Metric Strip (6 columns separated by 1px glowing hairlines) */}
+      <div className="grid grid-cols-2 @md:grid-cols-3 @3xl:grid-cols-6 hud-metric-divider font-mono tabular-nums text-xs">
         {[
-          {
-            key: 'PDH',
-            label: '前日高點 (PDH)',
-            price: data.pdh,
-            accent: 'text-rose-300',
-          },
-          {
-            key: 'PDL',
-            label: '前日低點 (PDL)',
-            price: data.pdl,
-            accent: 'text-emerald-300',
-          },
-          {
-            key: 'DAILY_OPEN',
-            label: '日線開盤 (DO)',
-            price: data.dailyOpen,
-            accent: 'text-sky-300',
-          },
-          {
-            key: 'WEEKLY_OPEN',
-            label: '週線開盤 (WO)',
-            price: data.weeklyOpen,
-            accent: 'text-violet-300',
-          },
-          {
-            key: 'VWAP',
-            label: '日內錨定 VWAP',
-            price: data.vwap,
-            accent: 'text-amber-300',
-          },
+          { key: 'PDH', label: 'PDH 前日高', price: data.pdh, accent: 'text-rose-300' },
+          { key: 'PDL', label: 'PDL 前日低', price: data.pdl, accent: 'text-emerald-300' },
+          { key: 'DAILY_OPEN', label: 'DO 日線開盤', price: data.dailyOpen, accent: 'text-cyan-300' },
+          { key: 'WEEKLY_OPEN', label: 'WO 週線開盤', price: data.weeklyOpen, accent: 'text-violet-300' },
+          { key: 'VWAP', label: '日內 VWAP', price: data.vwap, accent: 'text-amber-300' },
         ].map((item) => {
           const distPct =
             item.price !== null && data.lastPrice > 0
@@ -130,47 +109,39 @@ export const KeyLevelsSessionStrip: React.FC<KeyLevelsSessionStripProps> = ({
           return (
             <div
               key={item.key}
-              className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5"
+              className="hud-metric-cell min-w-0"
+              title={`${item.label}：${formatPriceCompact(item.price)}${distPct !== null ? `（距現價 ${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%）` : ''}`}
             >
-              <div className="font-sans text-[10px] text-slate-400 truncate">
+              <div className="font-sans text-[10px] text-slate-400/80 truncate">
                 {item.label}
               </div>
-              <div className={`mt-0.5 text-sm font-bold truncate ${item.accent}`}>
+              <div className={`mt-0.5 text-base font-black truncate ${item.accent}`}>
                 {formatPriceCompact(item.price)}
               </div>
-              <div className="text-[10px] text-slate-400 truncate">
+              <div className="text-[10px] text-slate-400/75 truncate">
                 {distPct !== null
-                  ? `距現價 ${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%`
-                  : 'K線樣本不足'}
+                  ? `${distPct >= 0 ? '+' : ''}${distPct.toFixed(2)}%`
+                  : '—'}
               </div>
             </div>
           );
         })}
 
-        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5">
-          <div className="font-sans text-[10px] text-slate-400 truncate">
-            VWAP ±1σ 通道
+        <div
+          className="hud-metric-cell min-w-0"
+          title={`${data.vwapPositionLabelZh} · ${data.session.volatilityNoteZh}`}
+        >
+          <div className="font-sans text-[10px] text-slate-400/80 truncate">
+            VWAP ±1σ
           </div>
-          <div className="mt-0.5 text-[11px] font-semibold text-slate-200 truncate">
-            +1σ {formatPriceCompact(data.vwapUpper1)}
+          <div className="mt-0.5 text-xs font-bold text-slate-200 truncate">
+            +{formatPriceCompact(data.vwapUpper1)}
           </div>
-          <div className="text-[11px] text-slate-400 truncate">
-            -1σ {formatPriceCompact(data.vwapLower1)}
+          <div className="text-xs font-semibold text-slate-400 truncate">
+            -{formatPriceCompact(data.vwapLower1)}
           </div>
         </div>
       </div>
-
-      {/* Proximity Warning or Session Note */}
-      {data.proximityWarningZh ? (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-950/35 px-3 py-2 text-[11px] text-amber-200">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 text-amber-300 shrink-0" />
-          <span className="min-w-0 break-words">{data.proximityWarningZh}</span>
-        </div>
-      ) : (
-        <div className="text-[11px] text-slate-400 break-words">
-          時段特性：{data.session.volatilityNoteZh}
-        </div>
-      )}
     </div>
   );
 };

@@ -5670,17 +5670,17 @@ export default function App() {
 
                   </div>
 
-                      {/* Compact Collapsible WAIT Safety Gate Drawer (Zero Clutter Default) */}
+                      {/* Template 5: Slim Collapsible WAIT Safety Gate Drawer */}
                       {symbolDetail.smcAnalysis.waitReasons.length > 0 && (
-                        <details className="rounded-xl border border-amber-500/35 bg-amber-950/20 px-3.5 py-2 text-xs text-amber-200">
-                          <summary className="cursor-pointer select-none font-semibold text-amber-300 flex items-center justify-between">
-                            <span className="flex items-center gap-2">
-                              <Clock className="h-3.5 w-3.5 shrink-0" />
-                              <span>安全閘門攔截原因（{symbolDetail.smcAnalysis.waitReasons.length} 項 · 點擊展開）</span>
+                        <details className="hud-intel-drawer border-amber-400/35 bg-amber-950/20 px-4 py-2 text-xs text-amber-200">
+                          <summary className="cursor-pointer select-none font-semibold text-amber-300 flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-2">
+                              <span className="h-2 w-2 rounded-full bg-amber-400 shadow-[0_0_8px_#fbbf24] animate-pulse" />
+                              <span>⚠️ 攔截原因：{symbolDetail.smcAnalysis.waitReasons.length} 項點擊檢視</span>
                             </span>
-                            <span className="text-[11px] text-amber-300/70">展開明細 ▾</span>
+                            <span className="text-[11px] text-amber-300/75">展開 ▾</span>
                           </summary>
-                          <ul className="mt-2 list-disc pl-5 space-y-0.5 text-[11px] text-amber-100/90">
+                          <ul className="mt-2.5 pt-2 border-t border-amber-400/20 list-disc pl-5 space-y-1 text-[11px] text-amber-100/90">
                             {symbolDetail.smcAnalysis.waitReasons.map((r, idx) => (
                               <li key={idx} className="break-words">{r}</li>
                             ))}
@@ -5690,14 +5690,17 @@ export default function App() {
 
                       <KeyLevelsSessionStrip data={symbolDetail.keyLevelsSession} />
 
-                      {/* SMC/ICT Evidences Table (computed strictly on closed K-lines) */}
-                      <div className="space-y-2">
+                      {/* Template 2: SMC / ICT Skill Pill Matrix (Hover Tooltip + Expandable Detail Drawer) */}
+                      <div className="hud-glass p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h4 className="text-xs font-semibold text-slate-200">
-                            SMC / ICT 已確認 K 線結構證據 ({symbolDetail.primaryTimeframe} · 基於已收盤 K 線 isClosed=true)
-                          </h4>
+                          <div className="flex items-center gap-2">
+                            <span className="h-2 w-2 rounded-full bg-cyan-400 shadow-[0_0_10px_#00f0ff]" />
+                            <h4 className="text-xs font-bold tracking-wide text-slate-100">
+                              SMC / ICT 結構技能點亮矩陣 ({symbolDetail.primaryTimeframe})
+                            </h4>
+                          </div>
                           <span className="text-[11px] font-mono text-slate-400">
-                            已收盤: {symbolDetail.smcAnalysis.confirmedKlineCount} 根 · 狀態:{' '}
+                            已收盤 {symbolDetail.smcAnalysis.confirmedKlineCount} 根 ·{' '}
                             <strong
                               className={getSmcStateColor(
                                 symbolDetail.smcAnalysis.actionState
@@ -5707,38 +5710,55 @@ export default function App() {
                             </strong>
                           </span>
                         </div>
-                        <div className="divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-950 text-xs overflow-hidden">
+
+                        <div className="flex flex-wrap items-center gap-2">
                           {symbolDetail.smcAnalysis.evidences.map((ev) => (
-                            <div
+                            <span
                               key={ev.code}
-                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5"
+                              title={`${ev.label} · ${ev.value}\n${ev.detail}`}
+                              className={`hud-skill-pill cursor-help ${
+                                ev.passed ? 'hud-skill-pill-green' : 'opacity-60'
+                              }`}
                             >
-                              <div className="space-y-0.5 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span
-                                    className={`font-mono font-semibold shrink-0 ${
-                                      ev.passed
-                                        ? 'text-emerald-400'
-                                        : 'text-slate-500'
-                                    }`}
-                                  >
-                                    {ev.passed ? '[PASS]' : '[----]'}
-                                  </span>
-                                  <span className="font-medium text-slate-200">
-                                    {ev.label}
-                                  </span>
-                                  <span className="text-slate-500">·</span>
-                                  <span className="font-mono text-slate-300 break-words">
-                                    {ev.value}
-                                  </span>
-                                </div>
-                                <p className="text-[11px] text-slate-400 break-words">
-                                  {ev.detail}
-                                </p>
-                              </div>
-                            </div>
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  ev.passed
+                                    ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                                    : 'bg-slate-600'
+                                }`}
+                              />
+                              <span>{ev.label}</span>
+                              <span className="font-mono text-[10px] opacity-80 max-w-[140px] truncate">
+                                {ev.value}
+                              </span>
+                            </span>
                           ))}
                         </div>
+
+                        <details className="hud-intel-drawer px-3 py-1.5 text-[11px]">
+                          <summary className="cursor-pointer select-none flex items-center justify-between text-cyan-200/80 font-medium">
+                            <span>展開 {symbolDetail.smcAnalysis.evidences.length} 項結構驗證完整明細</span>
+                            <span className="text-cyan-300/70">▾</span>
+                          </summary>
+                          <div className="mt-2 pt-2 border-t border-cyan-400/15 divide-y divide-cyan-400/10">
+                            {symbolDetail.smcAnalysis.evidences.map((ev) => (
+                              <div key={`detail-${ev.code}`} className="py-1.5 flex flex-col gap-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`font-mono font-semibold ${
+                                      ev.passed ? 'text-emerald-400' : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {ev.passed ? 'PASS' : '----'}
+                                  </span>
+                                  <span className="font-medium text-slate-200">{ev.label}</span>
+                                  <span className="font-mono text-cyan-200/90">{ev.value}</span>
+                                </div>
+                                <p className="text-slate-400 leading-relaxed">{ev.detail}</p>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
                       </div>
                     </div>
                   )}
