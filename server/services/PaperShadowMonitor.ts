@@ -681,6 +681,7 @@ export class PaperShadowMonitor {
     runImmediateCycle?: boolean;
     maxSymbolsPerCycle?: number;
     windowStartedAt?: string;
+    windowDays?: number;
   }): Promise<PaperMonitorStatusResponse> {
     if (options?.exchange) {
       if (options.exchange === 'demo_synthetic') {
@@ -697,12 +698,16 @@ export class PaperShadowMonitor {
     if (this.workerState === 'STOPPED' && !this.windowStartedAt) {
       this.startedAt = nowIso;
     }
-    if (options?.windowStartedAt) {
-      const startMs = Date.parse(options.windowStartedAt) || nowMs;
+    const windowMs =
+      options?.windowDays === 30
+        ? 30 * 24 * 60 * 60 * 1000
+        : TWENTY_FOUR_HOURS_MS;
+    if (options?.windowStartedAt || options?.windowDays === 30) {
+      const startMs = options?.windowStartedAt
+        ? Date.parse(options.windowStartedAt) || nowMs
+        : Date.parse(this.windowStartedAt) || nowMs;
       this.windowStartedAt = new Date(startMs).toISOString();
-      this.windowExpectedEndAt = new Date(
-        startMs + TWENTY_FOUR_HOURS_MS
-      ).toISOString();
+      this.windowExpectedEndAt = new Date(startMs + windowMs).toISOString();
     }
     if (
       this.windowStatus === 'INTERRUPTED' ||
