@@ -4,7 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 const ARTIFACT_DIR =
-  '/app/applet/.aistudio/artifacts/brain/6fa6d355-e4fa-41c9-9121-73133a81596f';
+  process.env.ARTIFACT_DIR ||
+  path.join(process.cwd(), 'artifacts', 'browser-e2e');
 const PUBLIC_SCREENSHOT_DIR = path.resolve(
   process.cwd(),
   'public',

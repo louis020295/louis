@@ -239,6 +239,7 @@ export class SmcBatchScanService {
   private lastStalledSuspectedByExchange = new Map<ExchangeId, boolean>();
   private lastProgressEvidenceSampleMsByExchange = new Map<ExchangeId, number>();
   private lastRealResumeAtMsByExchange = new Map<ExchangeId, number>();
+  private simulatedHealthActiveByExchange = new Map<ExchangeId, boolean>();
   private phase16DiagnosticsCacheByExchange = new Map<
     string,
     {
@@ -3678,6 +3679,12 @@ export class SmcBatchScanService {
     }
   ): void {
     this.lastRealResumeAtMsByExchange.delete(exchange);
+    this.simulatedHealthActiveByExchange.set(exchange, true);
+    for (const key of this.phase16DiagnosticsCacheByExchange.keys()) {
+      if (key.startsWith(`${exchange}:`)) {
+        this.phase16DiagnosticsCacheByExchange.delete(key);
+      }
+    }
     if (state.workerState !== undefined) {
       this.setWorkerState(exchange, state.workerState);
     }
@@ -3784,16 +3791,26 @@ export class SmcBatchScanService {
     const failedRetryableCount = breakdown.failedRetryableCount;
 
     // Last completed & progress timestamps (prefer DB breakdown timestamps so manipulated DB test states are accurately reflected)
-    const lastJobCompletedAt =
-      breakdown.lastJobCompletedAt ??
-      atomic.lastCompletedAt ??
-      this.lastJobCompletedAtByExchange.get(resolvedExchange) ??
-      null;
-    const lastProgressAt =
-      breakdown.lastJobProgressAt ??
-      lastJobCompletedAt ??
-      this.lastProgressAtByExchange.get(resolvedExchange) ??
-      null;
+    const simulatedHealth =
+      this.simulatedHealthActiveByExchange.get(resolvedExchange) === true;
+    const lastJobCompletedAt = simulatedHealth
+      ? this.lastJobCompletedAtByExchange.get(resolvedExchange) ??
+        breakdown.lastJobCompletedAt ??
+        atomic.lastCompletedAt ??
+        null
+      : breakdown.lastJobCompletedAt ??
+        atomic.lastCompletedAt ??
+        this.lastJobCompletedAtByExchange.get(resolvedExchange) ??
+        null;
+    const lastProgressAt = simulatedHealth
+      ? this.lastProgressAtByExchange.get(resolvedExchange) ??
+        breakdown.lastJobProgressAt ??
+        lastJobCompletedAt ??
+        null
+      : breakdown.lastJobProgressAt ??
+        lastJobCompletedAt ??
+        this.lastProgressAtByExchange.get(resolvedExchange) ??
+        null;
 
     const lastProgressMs = lastProgressAt ? Date.parse(lastProgressAt) : NaN;
     const lastCompletedMs = lastJobCompletedAt
@@ -4972,14 +4989,13 @@ export class SmcBatchScanService {
                       raw15m.nextFundingTime > oiRefNowMs
                         ? raw15m.nextFundingTime
                         : null),
-                    oiFetchedAt: hasValidOi
-                      ? new Date(oiRefNowMs).toISOString()
-                      : null,
-                    oiExpiresAt: hasValidOi
-                      ? new Date(
-                          oiRefNowMs + (this.config.oiCacheTtlMs ?? 900_000)
-                        ).toISOString()
-                      : null,
+                    oiFetchedAt: new Date(oiRefNowMs).toISOString(),
+                    oiExpiresAt: new Date(
+                      oiRefNowMs +
+                        (hasValidOi
+                          ? (this.config.oiCacheTtlMs ?? 900_000)
+                          : 30 * 60_000)
+                    ).toISOString(),
                     dataTimestamp: raw15m.dataTimestamp,
                     ruleVersion: raw15m.ruleVersion ?? expectedRuleVersion,
                     windowKey: raw15m.windowKey ?? activeWindowKey,
@@ -5901,13 +5917,11 @@ export class SmcBatchScanService {
       oiCacheCoverage: atomic.oiCacheCoverage,
       fundingCacheCoverage: atomic.fundingCacheCoverage,
       cacheStatus:
-        this.isPrewarmingByExchange.get(resolvedExchange) === true ||
-        this.isRefreshingExpiredCacheByExchange.get(resolvedExchange) === true
+        this.isPrewarmingByExchange.get(resolvedExchange) === true
           ? '正在預熱'
           : atomic.cacheStatus,
       cacheStatusLabel:
-        this.isPrewarmingByExchange.get(resolvedExchange) === true ||
-        this.isRefreshingExpiredCacheByExchange.get(resolvedExchange) === true
+        this.isPrewarmingByExchange.get(resolvedExchange) === true
           ? '正在預熱'
           : atomic.cacheStatusLabel,
       latestPrewarmSnapshot: atomic.latestPrewarmSnapshot,

@@ -12161,14 +12161,19 @@ export class RadarDatabase {
           const oiExpMs = r.oi_expires_at
             ? Date.parse(String(r.oi_expires_at))
             : NaN;
+          const nullOiCooldownActive =
+            (r.open_interest === null || r.open_interest === undefined) &&
+            Number.isFinite(oiExpMs) &&
+            nowMs < oiExpMs;
           const isOiMissingOrExpired =
-            r.open_interest === null ||
-            r.open_interest === undefined ||
-            r.open_interest_value === null ||
-            r.open_interest_value === undefined ||
-            !r.oi_expires_at ||
-            !Number.isFinite(oiExpMs) ||
-            nowMs >= oiExpMs;
+            !nullOiCooldownActive &&
+            (r.open_interest === null ||
+              r.open_interest === undefined ||
+              r.open_interest_value === null ||
+              r.open_interest_value === undefined ||
+              !r.oi_expires_at ||
+              !Number.isFinite(oiExpMs) ||
+              nowMs >= oiExpMs);
           if (isOiMissingOrExpired) {
             needsOi = true;
           }
