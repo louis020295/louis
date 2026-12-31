@@ -117,7 +117,11 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
                   : '尚未啟動'}
             </span>
             <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-300">
-              PAPER ONLY · SQLite 持久化
+              PAPER ONLY ·{' '}
+              {(status as { cloudSync?: { enabled?: boolean; databaseId?: string | null } } | null)
+                ?.cloudSync?.enabled
+                ? `☁️ Firestore 雲端持久化 (${(status as { cloudSync?: { databaseId?: string | null } }).cloudSync?.databaseId ?? 'data-hunter-db'})`
+                : 'SQLite 持久化'}
             </span>
           </div>
           <p className="text-xs text-slate-400">
@@ -403,10 +407,20 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
         </div>
       )}
 
-      {/* Honest 24/7 Cloud Hosting Note */}
+      {/* Cloud Persistence Note */}
       <div className="rounded-xl border border-sky-500/30 bg-sky-950/20 px-3.5 py-2 text-[11px] text-sky-200/90 leading-relaxed">
-        💡 <strong>24 小時連續紀錄提醒：</strong>
-        在 Google AI Studio 預覽環境中，當瀏覽器關閉或閒置一段時間後伺服器會休眠。若要讓這套 30 天自動前瞻紀錄器<strong>真正 24 小時不關機連續紀錄滿 30 天</strong>，建議部署到雲端（例如 Google Cloud Run 或常駐主機）。
+        {(status as { cloudSync?: { enabled?: boolean; databaseId?: string | null } } | null)
+          ?.cloudSync?.enabled ? (
+          <>
+            ☁️ <strong>Firestore 雲端持久化已連線（{(status as { cloudSync?: { databaseId?: string | null } }).cloudSync?.databaseId ?? 'data-hunter-db'}）：</strong>
+            你的 30 天起始時間、自動前瞻訊號與模擬帳本已自動同步至 Google Cloud Firestore，即使容器重啟也不會遺失紀錄。
+          </>
+        ) : (
+          <>
+            💡 <strong>雲端持久化提醒：</strong>
+            目前為本地 SQLite 儲存；部署到 Cloud Run 並啟用 Firestore（<code>data-hunter-db</code>）後，30 天前瞻紀錄會自動同步至雲端永久保存。
+          </>
+        )}
       </div>
     </div>
   );
