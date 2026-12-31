@@ -290,13 +290,13 @@ export async function createApp(options: CreateAppOptions = {}) {
   const adapters: Record<ExchangeId, ExchangeAdapter> = {
     binance_usdm:
       options.customAdapters?.binance_usdm ??
-      new BinanceFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(600, 60_000) }),
+      new BinanceFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(900, 60_000, 120) }),
     bybit_linear:
       options.customAdapters?.bybit_linear ??
-      new BybitFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(500, 60_000) }),
+      new BybitFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(600, 60_000, 80) }),
     bingx_swap:
       options.customAdapters?.bingx_swap ??
-      new BingXFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(300, 60_000) }),
+      new BingXFuturesAdapter({ rateLimiter: new SlidingWindowRateLimiter(360, 60_000, 60) }),
     demo_synthetic:
       options.customAdapters?.demo_synthetic ?? new DemoExchangeAdapter(),
   };
@@ -628,6 +628,24 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
     try {
       return await fetchPromise;
+    } catch (err) {
+      if (
+        resolvedMode === 'live' &&
+        err instanceof ExchangeApiUnavailableError &&
+        err.isRateLimited
+      ) {
+        const cached = recentLiveSnapshotCache.get(exchangeId);
+        if (cached && Date.now() - cached.fetchedAtMs <= 120_000) {
+          return {
+            ...cached.snapshot,
+            provenance: {
+              ...cached.snapshot.provenance,
+              stale: true,
+            },
+          };
+        }
+      }
+      throw err;
     } finally {
       if (resolvedMode === 'live') {
         inFlightLiveSnapshotRequests.delete(exchangeId);

@@ -52,22 +52,32 @@ export class SlidingWindowRateLimiter {
   private readonly timestamps: number[] = [];
   private readonly maxRequests: number;
   private readonly windowMs: number;
+  private readonly reservedForPriority: number;
 
-  constructor(maxRequests = 40, windowMs = 10_000) {
+  constructor(maxRequests = 40, windowMs = 10_000, reservedForPriority = 0) {
     this.maxRequests = maxRequests;
     this.windowMs = windowMs;
+    this.reservedForPriority = Math.max(0, Math.min(reservedForPriority, Math.max(0, maxRequests - 1)));
   }
 
-  public checkAndRecord(sourceName: string, now = Date.now()): void {
+  public checkAndRecord(
+    sourceName: string,
+    now = Date.now(),
+    priority: 'normal' | 'high' = 'normal'
+  ): void {
     while (
       this.timestamps.length > 0 &&
       now - this.timestamps[0] >= this.windowMs
     ) {
       this.timestamps.shift();
     }
-    if (this.timestamps.length >= this.maxRequests) {
+    const effectiveLimit =
+      priority === 'high'
+        ? this.maxRequests
+        : Math.max(1, this.maxRequests - this.reservedForPriority);
+    if (this.timestamps.length >= effectiveLimit) {
       throw new ExchangeApiUnavailableError(
-        `Client rate limit exceeded for ${sourceName} (${this.maxRequests} req / ${this.windowMs}ms)`,
+        `Client rate limit exceeded for ${sourceName} (${effectiveLimit} req / ${this.windowMs}ms)`,
         sourceName,
         429,
         { isRateLimited: true, retryAttempts: 0 }
@@ -85,6 +95,7 @@ export interface ResilientRequestOptions {
   maxRetriesPerEndpoint?: number;
   retryBaseDelayMs?: number;
   rateLimiter?: SlidingWindowRateLimiter;
+  priority?: 'normal' | 'high';
   customFetch?: typeof fetch;
 }
 
@@ -104,6 +115,7 @@ export async function fetchWithResilience<T>(
     maxRetriesPerEndpoint = 2,
     retryBaseDelayMs = 80,
     rateLimiter,
+    priority = 'normal',
     customFetch = globalThis.fetch,
   } = options;
 
@@ -125,7 +137,7 @@ export async function fetchWithResilience<T>(
       }
 
       if (rateLimiter) {
-        rateLimiter.checkAndRecord(`${sourceLabel} (${base})`);
+        rateLimiter.checkAndRecord(`${sourceLabel} (${base})`, Date.now(), priority);
       }
 
       const controller = new AbortController();
@@ -453,7 +465,7 @@ export class BinanceFuturesAdapter implements ExchangeAdapter {
     this.config = config;
   }
 
-  private request<T>(path: string) {
+  private request<T>(path: string, priority: 'normal' | 'high' = 'normal') {
     return fetchWithResilience<T>({
       endpoints: this.config.endpoints ?? DEFAULT_BINANCE_ENDPOINTS,
       path,
@@ -462,6 +474,7 @@ export class BinanceFuturesAdapter implements ExchangeAdapter {
       maxRetriesPerEndpoint: this.config.maxRetriesPerEndpoint ?? 1,
       retryBaseDelayMs: this.config.retryBaseDelayMs ?? 60,
       rateLimiter: this.config.rateLimiter,
+      priority,
       customFetch: this.config.customFetch,
     });
   }
@@ -482,7 +495,7 @@ export class BinanceFuturesAdapter implements ExchangeAdapter {
     }
 
     const { data, endpointUsed, usedFallbackEndpoint } =
-      await this.request<BinanceExchangeInfoResponse>('/fapi/v1/exchangeInfo');
+      await this.request<BinanceExchangeInfoResponse>('/fapi/v1/exchangeInfo', 'high');
 
     const map = new Map<string, { baseAsset: string; quoteAsset: string }>();
     for (const s of data.symbols || []) {
@@ -514,9 +527,9 @@ export class BinanceFuturesAdapter implements ExchangeAdapter {
     const [symbolsResult, tickersResult, fundingResult, bookTickerResult] =
       await Promise.all([
         this.getTradingUsdtPerpetualMap(),
-        this.request<Binance24hrTickerRaw[]>('/fapi/v1/ticker/24hr'),
-        this.request<BinancePremiumIndexRaw[]>('/fapi/v1/premiumIndex'),
-        this.request<BinanceBookTickerRaw[]>('/fapi/v1/ticker/bookTicker').catch(
+        this.request<Binance24hrTickerRaw[]>('/fapi/v1/ticker/24hr', 'high'),
+        this.request<BinancePremiumIndexRaw[]>('/fapi/v1/premiumIndex', 'high'),
+        this.request<BinanceBookTickerRaw[]>('/fapi/v1/ticker/bookTicker', 'high').catch(
           () => null
         ),
       ]);
@@ -1166,7 +1179,7 @@ export class BybitFuturesAdapter implements ExchangeAdapter {
     this.config = config;
   }
 
-  private request<T>(path: string) {
+  private request<T>(path: string, priority: 'normal' | 'high' = 'normal') {
     return fetchWithResilience<BybitV5Response<T>>({
       endpoints: this.config.endpoints ?? DEFAULT_BYBIT_ENDPOINTS,
       path,
@@ -1175,6 +1188,7 @@ export class BybitFuturesAdapter implements ExchangeAdapter {
       maxRetriesPerEndpoint: this.config.maxRetriesPerEndpoint ?? 2,
       retryBaseDelayMs: this.config.retryBaseDelayMs ?? 60,
       rateLimiter: this.config.rateLimiter,
+      priority,
       customFetch: this.config.customFetch,
     });
   }
@@ -1187,7 +1201,7 @@ export class BybitFuturesAdapter implements ExchangeAdapter {
     const { data, endpointUsed, usedFallbackEndpoint } = await this.request<{
       category: string;
       list: BybitLinearTickerRaw[];
-    }>('/v5/market/tickers?category=linear');
+    }>('/v5/market/tickers?category=linear', 'high');
 
     if (data.retCode !== 0 || !data.result?.list) {
       throw new ExchangeApiUnavailableError(
@@ -1767,7 +1781,7 @@ export class BingXFuturesAdapter implements ExchangeAdapter {
     this.config = config;
   }
 
-  private request<T>(path: string) {
+  private request<T>(path: string, priority: 'normal' | 'high' = 'normal') {
     return fetchWithResilience<BingXResponse<T>>({
       endpoints: this.config.endpoints ?? DEFAULT_BINGX_ENDPOINTS,
       path,
@@ -1776,6 +1790,7 @@ export class BingXFuturesAdapter implements ExchangeAdapter {
       maxRetriesPerEndpoint: this.config.maxRetriesPerEndpoint ?? 2,
       retryBaseDelayMs: this.config.retryBaseDelayMs ?? 60,
       rateLimiter: this.config.rateLimiter,
+      priority,
       customFetch: this.config.customFetch,
     });
   }
@@ -1788,9 +1803,10 @@ export class BingXFuturesAdapter implements ExchangeAdapter {
     const nowMs = Date.now();
 
     const [tickerRes, premiumRes] = await Promise.all([
-      this.request<BingXTickerRaw[]>('/openApi/swap/v2/quote/ticker'),
+      this.request<BingXTickerRaw[]>('/openApi/swap/v2/quote/ticker', 'high'),
       this.request<BingXPremiumRaw[]>(
-        '/openApi/swap/v2/quote/premiumIndex'
+        '/openApi/swap/v2/quote/premiumIndex',
+        'high'
       ).catch(() => null),
     ]);
 

@@ -167,22 +167,24 @@ html.dark body {
   box-shadow: 0 10px 30px -14px rgba(0, 0, 0, 0.85);
 }
 
-/* Primary Seamless Glass Container (16-20px radius, subtle cyan hairline — NO nested boxes) */
-.hud-glass,
-.cyber-glass,
-.hud-panel {
-  position: relative;
-  background: linear-gradient(160deg, rgba(12, 20, 38, 0.78), rgba(6, 11, 20, 0.86));
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(0, 240, 255, 0.15);
-  border-radius: 20px;
-  box-shadow: 0 14px 36px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  transition: border-color 200ms ease, box-shadow 200ms ease;
-}
+@layer components {
+  /* Primary Seamless Glass Container (16-20px radius, subtle cyan hairline — NO nested boxes) */
+  .hud-glass,
+  .cyber-glass,
+  .hud-panel {
+    position: relative;
+    background: linear-gradient(160deg, rgba(12, 20, 38, 0.78), rgba(6, 11, 20, 0.86));
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(0, 240, 255, 0.15);
+    border-radius: 20px;
+    box-shadow: 0 14px 36px -18px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    transition: border-color 200ms ease, box-shadow 200ms ease;
+  }
 
-.hud-glass:hover {
-  border-color: rgba(0, 240, 255, 0.26);
+  .hud-glass:hover {
+    border-color: rgba(0, 240, 255, 0.26);
+  }
 }
 
 /* Template 1: Tactical Status Bar (Horizontal bar with HP/Energy tracks) */

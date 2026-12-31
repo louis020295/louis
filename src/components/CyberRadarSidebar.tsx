@@ -56,7 +56,7 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = React.memo(({
   const remainingCount = Math.max(0, candidates.length - renderedCandidates.length);
 
   return (
-    <aside className="xl:col-span-3 xl:sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-glass overflow-hidden min-w-0">
+    <aside className="xl:col-span-3 xl:!sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-glass overflow-hidden min-w-0">
       <div className="cyber-scanline absolute top-0 left-0 right-0" />
       <div className="shrink-0 space-y-2.5 border-b border-cyan-400/15 p-3 bg-slate-950/60">
         <div className="flex items-center justify-between gap-2">
