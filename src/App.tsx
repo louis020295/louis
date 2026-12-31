@@ -7475,26 +7475,26 @@ export default function App() {
               }}
             />
 
-            <div className="hud-panel rounded-2xl p-5 sm:p-6 space-y-5 overflow-hidden">
+            <div className="hud-glass relative overflow-hidden p-5 sm:p-6 space-y-5">
             <div className="cyber-scanline absolute top-0 left-0 right-0" />
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-400/20 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-cyan-400/15 pb-4">
               <div>
-                <h2 className="text-base font-extrabold text-white flex items-center gap-2">
-                  <BookOpen className="h-4 w-4 text-sky-400" />
+                <h2 className="text-base font-extrabold text-white flex items-center gap-2 tracking-wide">
+                  <BookOpen className="h-4 w-4 text-cyan-400" />
                   <span>
-                    SQLite + Firestore 持久化紙上交易帳本（PAPER ONLY）
+                    SQLite + Firestore 持久化紙上交易帳本
+                  </span>
+                  <span className="hud-skill-pill hud-skill-pill-on !py-0.5 !text-[10px]">
+                    PAPER ONLY
                   </span>
                 </h2>
-                <p className="text-xs text-slate-400">
-                  僅供紙上結構驗證與 R 值統計追蹤，每次掃描自動更新未實現 R 值，絕不執行任何實盤下單。
-                </p>
               </div>
               <div className="flex items-center gap-2">
                 {symbolDetail && (
                   <button
                     type="button"
                     onClick={recordPaperObservation}
-                    className="hud-btn-primary rounded-xl px-3.5 py-2 text-xs cursor-pointer"
+                    className="hud-btn-primary px-4 py-1.5 text-xs cursor-pointer"
                   >
                     將 {symbolDetail.symbol} 登記至紙上帳本
                   </button>
@@ -7503,14 +7503,14 @@ export default function App() {
                   type="button"
                   onClick={fetchPaperLedger}
                   disabled={ledgerLoading}
-                  className="hud-btn-secondary rounded-xl px-3 py-2 text-xs cursor-pointer"
+                  className="hud-skill-pill !px-3.5 !py-1.5 !text-xs active:scale-95 cursor-pointer"
                 >
                   重新整理帳本
                 </button>
               </div>
             </div>
 
-            {/* Paper Portfolio Net BTC Exposure & Directional Concentration */}
+            {/* Template 3: Paper Portfolio Net BTC Exposure Frameless Metric Strip */}
             {(() => {
               const allOpenEntries = paperLedger.filter(
                 (e) => e.status === 'OPEN'
@@ -7560,74 +7560,79 @@ export default function App() {
                     Math.max(1, openEntries.length)
                   : null;
               return (
-                <div
-                  id="paper-portfolio-btc-exposure"
-                  className="grid grid-cols-2 gap-3 sm:grid-cols-4 font-mono tabular-nums text-xs"
-                >
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-                    <div className="font-sans text-[11px] text-slate-400">
-                      已成交持倉 / 待觸價限價單
-                    </div>
-                    <div className="mt-1 text-sm font-bold text-slate-100">
-                      {openEntries.length} 筆 (多 {longCount} / 空 {shortCount})
-                      {waitingLimitCount > 0 && (
-                        <span className="ml-1.5 text-[11px] text-amber-300">
-                          · 待觸價 {waitingLimitCount}
+                <div id="paper-portfolio-btc-exposure" className="hud-metric-strip">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 hud-metric-divider font-mono tabular-nums">
+                    <div className="hud-metric-cell">
+                      <div className="font-sans text-[11px] text-slate-400/80">
+                        已成交持倉 / 待觸價限價
+                      </div>
+                      <div className="mt-1 text-base font-extrabold text-slate-100">
+                        {openEntries.length} 筆{' '}
+                        <span className="text-xs font-normal text-slate-400">
+                          (多 {longCount} / 空 {shortCount})
                         </span>
-                      )}
+                        {waitingLimitCount > 0 && (
+                          <span className="ml-1.5 text-[11px] text-amber-300">
+                            · 掛 {waitingLimitCount}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-                    <div className="font-sans text-[11px] text-slate-400">
-                      組合淨方向傾向 (已成交)
-                    </div>
-                    <div
-                      className={`mt-1 text-sm font-bold ${
-                        netDirectionScore > 0
-                          ? 'text-emerald-400'
+
+                    <div className="hud-metric-cell">
+                      <div className="font-sans text-[11px] text-slate-400/80">
+                        組合淨方向傾向
+                      </div>
+                      <div
+                        className={`mt-1 text-base font-extrabold ${
+                          netDirectionScore > 0
+                            ? 'text-emerald-400'
+                            : netDirectionScore < 0
+                              ? 'text-rose-400'
+                              : 'text-slate-200'
+                        }`}
+                      >
+                        {netDirectionScore > 0
+                          ? `淨偏多 (+${netDirectionScore})`
                           : netDirectionScore < 0
-                            ? 'text-rose-400'
-                            : 'text-slate-200'
-                      }`}
-                    >
-                      {netDirectionScore > 0
-                        ? `淨偏多 (+${netDirectionScore})`
-                        : netDirectionScore < 0
-                          ? `淨偏空 (${netDirectionScore})`
-                          : '多空均衡 (0)'}
+                            ? `淨偏空 (${netDirectionScore})`
+                            : '多空均衡 (0)'}
+                      </div>
                     </div>
-                  </div>
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-                    <div className="font-sans text-[11px] text-slate-400">
-                      高 BTC 連動持倉 (r ≥ 0.70)
+
+                    <div className="hud-metric-cell">
+                      <div className="font-sans text-[11px] text-slate-400/80">
+                        高 BTC 連動 (r ≥ 0.70)
+                      </div>
+                      <div
+                        className={`mt-1 text-base font-extrabold ${
+                          highCoupledOpenCount >= 2
+                            ? 'text-amber-300'
+                            : 'text-slate-100'
+                        }`}
+                      >
+                        {highCoupledOpenCount} 筆
+                      </div>
                     </div>
-                    <div
-                      className={`mt-1 text-sm font-bold ${
-                        highCoupledOpenCount >= 2
-                          ? 'text-amber-300'
-                          : 'text-slate-100'
-                      }`}
-                    >
-                      {highCoupledOpenCount} 筆
-                    </div>
-                  </div>
-                  <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3">
-                    <div className="font-sans text-[11px] text-slate-400">
-                      等效 BTC 淨曝險 Beta
-                    </div>
-                    <div className="mt-1 text-sm font-bold text-sky-300">
-                      {netBtcBeta !== null
-                        ? `${netBtcBeta >= 0 ? '+' : ''}${netBtcBeta.toFixed(2)}x`
-                        : openEntries.length === 0
-                          ? '無持倉 (0.00x)'
-                          : '待累積對齊'}
+
+                    <div className="hud-metric-cell">
+                      <div className="font-sans text-[11px] text-slate-400/80">
+                        等效 BTC 淨曝險 Beta
+                      </div>
+                      <div className="mt-1 text-base font-extrabold text-cyan-300">
+                        {netBtcBeta !== null
+                          ? `${netBtcBeta >= 0 ? '+' : ''}${netBtcBeta.toFixed(2)}x`
+                          : openEntries.length === 0
+                            ? '0.00x'
+                            : '待對齊'}
+                      </div>
                     </div>
                   </div>
                 </div>
               );
             })()}
 
-            {/* Multi-Track Paper Strategy & Pullback Effectiveness Comparison Panel */}
+            {/* Multi-Track Paper Strategy & Pullback Effectiveness Comparison (Frameless Strip) */}
             {(() => {
               const activeComparison =
                 paperTrackScope === 'ALL_INCLUDING_DEMO'
@@ -7639,22 +7644,22 @@ export default function App() {
                 { border: string; title: string; badge: string }
               > = {
                 EARLY_IGNITION: {
-                  border: 'border-cyan-500/30 bg-cyan-950/15',
+                  border: '',
                   title: 'text-cyan-300',
                   badge: 'bg-cyan-500/15 text-cyan-200',
                 },
                 FORMAL_SMC_MARKET: {
-                  border: 'border-emerald-500/30 bg-emerald-950/15',
+                  border: '',
                   title: 'text-emerald-300',
                   badge: 'bg-emerald-500/15 text-emerald-200',
                 },
                 SMC_PULLBACK_LIMIT: {
-                  border: 'border-amber-500/35 bg-amber-950/15',
+                  border: '',
                   title: 'text-amber-300',
                   badge: 'bg-amber-500/15 text-amber-200',
                 },
                 MANUAL_OBSERVATION: {
-                  border: 'border-slate-800 bg-slate-950/80',
+                  border: '',
                   title: 'text-slate-300',
                   badge: 'bg-slate-800 text-slate-300',
                 },
@@ -7722,37 +7727,27 @@ export default function App() {
 
               return (
                 <>
-                  <div
-                    id="paper-track-comparison-panel"
-                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-4 space-y-3"
-                  >
+                  <div id="paper-track-comparison-panel" className="space-y-3 pt-1">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-xs font-bold text-slate-100">
-                          分軌勝率與回踩成效統計 (早鳥 vs 正式 SMC 現價 vs FVG/OB 回踩限價)
+                          分軌勝率與回踩成效對比
                         </span>
                         {activeComparison?.pullbackVsChaseDeltaR !== null &&
                           activeComparison?.pullbackVsChaseDeltaR !== undefined && (
                             <span
-                              className={`rounded px-2 py-0.5 font-mono text-[10px] font-semibold ${
+                              className={`hud-skill-pill !py-0.5 !text-[10px] font-mono ${
                                 (activeComparison.netPullbackVsChaseDeltaR ??
                                   activeComparison.pullbackVsChaseDeltaR) >= 0
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-rose-500/15 text-rose-300'
+                                  ? 'hud-skill-pill-green'
+                                  : 'hud-skill-pill-rose'
                               }`}
                             >
-                              回踩 vs 現價追單 Delta: 淨{' '}
-                              {activeComparison.netPullbackVsChaseDeltaR !==
-                              null &&
-                              activeComparison.netPullbackVsChaseDeltaR !==
-                                undefined
+                              回踩 vs 追單 淨{' '}
+                              {activeComparison.netPullbackVsChaseDeltaR !== null &&
+                              activeComparison.netPullbackVsChaseDeltaR !== undefined
                                 ? `${activeComparison.netPullbackVsChaseDeltaR >= 0 ? '+' : ''}${activeComparison.netPullbackVsChaseDeltaR}R`
-                                : '--'}{' '}
-                              (毛{' '}
-                              {activeComparison.pullbackVsChaseDeltaR >= 0
-                                ? '+'
-                                : ''}
-                              {activeComparison.pullbackVsChaseDeltaR}R)
+                                : '--'}
                             </span>
                           )}
                       </div>
@@ -7761,24 +7756,22 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setPaperTrackScope('LIVE_ONLY')}
-                          className={`rounded-lg border px-2.5 py-1 cursor-pointer ${
-                            paperTrackScope === 'LIVE_ONLY'
-                              ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 font-semibold'
-                              : 'border-slate-700 bg-slate-900 text-slate-400'
+                          className={`hud-skill-pill !py-1 !text-[11px] active:scale-95 cursor-pointer ${
+                            paperTrackScope === 'LIVE_ONLY' ? 'hud-skill-pill-green' : ''
                           }`}
                         >
-                          僅統計 Live 真實紀錄
+                          僅統計 Live
                         </button>
                         <button
                           type="button"
                           onClick={() => setPaperTrackScope('ALL_INCLUDING_DEMO')}
-                          className={`rounded-lg border px-2.5 py-1 cursor-pointer ${
+                          className={`hud-skill-pill !py-1 !text-[11px] active:scale-95 cursor-pointer ${
                             paperTrackScope === 'ALL_INCLUDING_DEMO'
-                              ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 font-semibold'
-                              : 'border-slate-700 bg-slate-900 text-slate-400'
+                              ? 'hud-skill-pill-amber'
+                              : ''
                           }`}
                         >
-                          含 Demo 模擬對照
+                          含 Demo 對照
                         </button>
                       </div>
                     </div>
@@ -7786,95 +7779,81 @@ export default function App() {
                     {activeComparison &&
                       paperTrackScope === 'LIVE_ONLY' &&
                       activeComparison.totalDemoExcluded > 0 && (
-                        <div className="text-[11px] text-amber-300/90">
-                          已嚴格隔離排除 {activeComparison.totalDemoExcluded} 筆 Demo 模擬紀錄（可切換右側「含 Demo 模擬對照」檢視模擬統計）。
+                        <div className="text-[11px] text-amber-300/85">
+                          已隔離排除 {activeComparison.totalDemoExcluded} 筆 Demo 模擬紀錄。
                         </div>
                       )}
 
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4 font-mono tabular-nums text-xs">
-                      {tracks.map((tr) => {
-                        const style = trackColors[tr.track];
-                        const isLeader = activeComparison?.leaderTrack === tr.track;
-                        return (
-                          <div
-                            key={tr.track}
-                            className={`rounded-xl border p-3 space-y-1.5 ${style.border}`}
-                          >
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className={`font-sans text-xs font-bold ${style.title}`}>
-                                {tr.labelZh}
-                              </span>
-                              {isLeader && (
-                                <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
-                                  平均 R 領先
+                    <div className="hud-metric-strip">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 hud-metric-divider font-mono tabular-nums text-xs">
+                        {tracks.map((tr) => {
+                          const style = trackColors[tr.track];
+                          const isLeader = activeComparison?.leaderTrack === tr.track;
+                          return (
+                            <div key={tr.track} className="hud-metric-cell space-y-1.5">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className={`font-sans text-xs font-bold ${style.title}`}>
+                                  {tr.labelZh}
                                 </span>
-                              )}
+                                {isLeader && (
+                                  <span className="rounded-full bg-amber-400/20 border border-amber-400/40 px-2 py-0.5 text-[9px] font-bold text-amber-300">
+                                    領先
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-baseline justify-between gap-2">
+                                <span className="text-xl font-extrabold text-slate-100">
+                                  {tr.netWinRatePercent !== null &&
+                                  tr.netWinRatePercent !== undefined
+                                    ? `${tr.netWinRatePercent}%`
+                                    : tr.winRatePercent !== null
+                                      ? `${tr.winRatePercent}%`
+                                      : '—'}
+                                </span>
+                                <span
+                                  className={`text-xs font-bold ${
+                                    (tr.netAvgPnlR ?? tr.avgPnlR ?? 0) > 0
+                                      ? 'text-emerald-400'
+                                      : (tr.netAvgPnlR ?? tr.avgPnlR ?? 0) < 0
+                                        ? 'text-rose-400'
+                                        : 'text-slate-400'
+                                  }`}
+                                >
+                                  {(tr.netAvgPnlR ?? tr.avgPnlR) !== null
+                                    ? `淨均 ${(tr.netAvgPnlR ?? tr.avgPnlR)! > 0 ? '+' : ''}${tr.netAvgPnlR ?? tr.avgPnlR}R`
+                                    : '淨均 --'}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
+                                <span>
+                                  總 {tr.totalEntries} · 掛 {tr.waitingLimitCount} · 結 {tr.closedCount}
+                                </span>
+                                <span>
+                                  淨 {(tr.netTotalPnlR ?? tr.totalPnlR) > 0 ? '+' : ''}
+                                  {tr.netTotalPnlR ?? tr.totalPnlR}R
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-slate-500 flex flex-wrap items-center justify-between gap-1">
+                                <span>
+                                  勝/敗 {tr.winCount}/{tr.lossCount}
+                                  {tr.expiredLimitCount > 0 ? ` · 過期 ${tr.expiredLimitCount}` : ''}
+                                </span>
+                                <span>
+                                  淨PF{' '}
+                                  {(tr.netProfitFactor ?? tr.profitFactor) !== null
+                                    ? tr.netProfitFactor ?? tr.profitFactor
+                                    : '--'}
+                                </span>
+                              </div>
                             </div>
-                            <div className="flex items-baseline justify-between gap-2">
-                              <span className="text-lg font-bold text-slate-100">
-                                {tr.netWinRatePercent !== null &&
-                                tr.netWinRatePercent !== undefined
-                                  ? `${tr.netWinRatePercent}%`
-                                  : tr.winRatePercent !== null
-                                    ? `${tr.winRatePercent}%`
-                                    : '尚無結算'}
-                              </span>
-                              <span
-                                className={`text-xs font-bold ${
-                                  (tr.netAvgPnlR ?? tr.avgPnlR ?? 0) > 0
-                                    ? 'text-emerald-400'
-                                    : (tr.netAvgPnlR ?? tr.avgPnlR ?? 0) < 0
-                                      ? 'text-rose-400'
-                                      : 'text-slate-400'
-                                }`}
-                              >
-                                {(tr.netAvgPnlR ?? tr.avgPnlR) !== null
-                                  ? `淨均 ${(tr.netAvgPnlR ?? tr.avgPnlR)! > 0 ? '+' : ''}${tr.netAvgPnlR ?? tr.avgPnlR}R`
-                                  : '淨均 --'}
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
-                              <span>
-                                總 {tr.totalEntries} · 待觸價 {tr.waitingLimitCount} · 已結 {tr.closedCount}
-                              </span>
-                              <span>
-                                淨累計{' '}
-                                {(tr.netTotalPnlR ?? tr.totalPnlR) > 0 ? '+' : ''}
-                                {tr.netTotalPnlR ?? tr.totalPnlR}R (毛{' '}
-                                {tr.totalPnlR > 0 ? '+' : ''}
-                                {tr.totalPnlR}R)
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
-                              <span>
-                                勝/敗 {tr.winCount}/{tr.lossCount}
-                                {tr.expiredLimitCount > 0
-                                  ? ` · 過期 ${tr.expiredLimitCount}`
-                                  : ''}
-                              </span>
-                              <span>
-                                {tr.track === 'SMC_PULLBACK_LIMIT' &&
-                                tr.fillRatePercent !== null
-                                  ? `觸價率 ${tr.fillRatePercent}% · `
-                                  : ''}
-                                淨PF{' '}
-                                {(tr.netProfitFactor ?? tr.profitFactor) !== null
-                                  ? tr.netProfitFactor ?? tr.profitFactor
-                                  : '--'}
-                                {tr.avgCostDragR !== null &&
-                                tr.avgCostDragR !== undefined
-                                  ? ` · 成本 -${tr.avgCostDragR}R`
-                                  : ''}
-                              </span>
-                            </div>
-                          </div>
-                        );
-                      })}
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 
-                  {/* Ledger Track Filter Bar */}
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  {/* Ledger Track Filter Pills (9999px) */}
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
                     {(
                       [
                         { key: 'ALL', label: `全部紀錄 (${paperLedger.length})` },
@@ -7895,10 +7874,8 @@ export default function App() {
                         key={f.key}
                         type="button"
                         onClick={() => setPaperTrackFilter(f.key)}
-                        className={`rounded-lg border px-2.5 py-1 cursor-pointer ${
-                          paperTrackFilter === f.key
-                            ? 'border-amber-500/60 bg-amber-500/15 text-amber-200 font-semibold'
-                            : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-slate-200'
+                        className={`hud-skill-pill !py-1 !text-[11px] active:scale-95 cursor-pointer ${
+                          paperTrackFilter === f.key ? 'hud-skill-pill-on' : ''
                         }`}
                       >
                         {f.label}
@@ -7906,9 +7883,9 @@ export default function App() {
                     ))}
                   </div>
 
-                  <div className="border border-slate-800 bg-slate-950 overflow-x-auto">
+                  <div className="border-t border-cyan-400/15 overflow-x-auto">
                     <table className="w-full text-left text-xs font-mono tabular-nums">
-                      <thead className="border-b border-slate-800 text-slate-400">
+                      <thead className="border-b border-cyan-400/15 text-slate-400">
                         <tr>
                           <th className="py-2.5 px-3">ID</th>
                           <th className="py-2.5 px-3">標的 / 軌道</th>
@@ -7922,7 +7899,7 @@ export default function App() {
                           <th className="py-2.5 px-3 text-right">操作</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-800/70">
+                      <tbody className="divide-y divide-cyan-400/10">
                         {visibleEntries.length === 0 ? (
                           <tr>
                             <td
