@@ -5444,7 +5444,9 @@ if (
       console.log(
         `[CryptoMarketRadar Phase 2] Server listening on http://0.0.0.0:${PORT} (${TRADING_SAFETY_FLAGS.mode} / ${TRADING_SAFETY_FLAGS.liveOrders})`
       );
-      setTimeout(() => {
+      const bootTimers: Array<ReturnType<typeof setTimeout>> = [];
+      app.locals.bootTimers = bootTimers;
+      bootTimers.push(setTimeout(() => {
         const startupScanner = app.locals.smcBatchScanner as
           | SmcBatchScanService
           | undefined;
@@ -5464,34 +5466,34 @@ if (
             autoBt.initFromPersistedConfig();
           }
         }
-      }, 1500);
+      }, 1500));
 
-      setTimeout(() => {
+      bootTimers.push(setTimeout(() => {
         const scanner = app.locals.smcBatchScanner as
           | SmcBatchScanService
           | undefined;
         if (scanner) {
           scanner.startProgressSamplingLoop('binance_usdm', 60_000);
-          setTimeout(() => {
+          bootTimers.push(setTimeout(() => {
             scanner.runDatabaseCheck({
               exchange: 'binance_usdm',
               mode: 'live',
               createBackup: false,
             });
-          }, 9000);
+          }, 9000));
         }
-      }, 3000);
+      }, 3000));
 
-      setTimeout(() => {
+      bootTimers.push(setTimeout(() => {
         const sentinel = app.locals.positionSentinel as
           | PositionSentinelService
           | undefined;
         if (sentinel) {
           sentinel.start();
         }
-      }, 4000);
+      }, 4000));
 
-      setTimeout(() => {
+      bootTimers.push(setTimeout(() => {
         const monitor = app.locals.paperShadowMonitor as
           | PaperShadowMonitor
           | undefined;
@@ -5507,16 +5509,16 @@ if (
               console.error('[PaperShadowMonitor] Auto-start warning:', err);
             });
         }
-      }, 5500);
+      }, 5500));
 
-      setTimeout(() => {
+      bootTimers.push(setTimeout(() => {
         const watchdog = app.locals.systemWatchdog as
           | SystemWatchdogService
           | undefined;
         if (watchdog) {
           watchdog.start();
         }
-      }, 7000);
+      }, 7000));
     });
     server.keepAliveTimeout = 65_000;
     server.headersTimeout = 66_000;
@@ -5526,6 +5528,13 @@ if (
     const handleGracefulProcessShutdown = (signal: string, exitCode = 0) => {
       if (shuttingDown) return;
       shuttingDown = true;
+      const bootTimers = app.locals.bootTimers as
+        | Array<ReturnType<typeof setTimeout>>
+        | undefined;
+      if (bootTimers) {
+        for (const timer of bootTimers) clearTimeout(timer);
+        bootTimers.length = 0;
+      }
       const watchdog = app.locals.systemWatchdog as
         | SystemWatchdogService
         | undefined;

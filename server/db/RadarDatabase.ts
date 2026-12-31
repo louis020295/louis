@@ -11346,6 +11346,8 @@ export class RadarDatabase {
             `DELETE FROM smc_scan_candles_cache WHERE exchange = ? AND symbol = ? AND timeframe = ?`
           )
           .run(exchange, symbol, timeframe);
+        this.touchHistVolState(exchange);
+        this.touchSmcState(exchange);
       } catch {
         // ignore delete error
       }
