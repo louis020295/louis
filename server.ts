@@ -1406,7 +1406,18 @@ export async function createApp(options: CreateAppOptions = {}) {
           hasCachedData: hasCached,
         });
 
-        const k15mCached = symKlines?.['15m'] ?? [];
+        const requestedTfRaw = String(req.query.timeframe ?? '15m');
+        const scanPlaybookTf: Timeframe =
+          requestedTfRaw === '5m' ||
+          requestedTfRaw === '15m' ||
+          requestedTfRaw === '1h' ||
+          requestedTfRaw === '4h'
+            ? requestedTfRaw
+            : '15m';
+        const tfKlinesCached =
+          symKlines?.[scanPlaybookTf] && symKlines[scanPlaybookTf]!.length >= 8
+            ? symKlines[scanPlaybookTf]!
+            : symKlines?.['15m'] ?? [];
         const cachedSmcEntry = atomicSmcMap.get(candidateItem.symbol) as
           | Partial<SmcAnalysisResult>
           | undefined;
@@ -1415,28 +1426,27 @@ export async function createApp(options: CreateAppOptions = {}) {
             ? cachedSmcEntry.atr14
             : null;
         const cachedIfvg =
-          k15mCached.length >= 6
-            ? detectInverseFairValueGaps(k15mCached, { atr14: cachedAtr })
+          tfKlinesCached.length >= 6
+            ? detectInverseFairValueGaps(tfKlinesCached, { atr14: cachedAtr })
             : cachedSmcEntry?.ifvgAnalysis ?? null;
         const cachedIct =
-          cachedSmcEntry?.ictAnalysis ??
-          (k15mCached.length >= 12
+          tfKlinesCached.length >= 12
             ? analyzeIctConcepts({
                 symbol: candidateItem.symbol,
-                timeframe: '15m',
-                klines: k15mCached,
+                timeframe: scanPlaybookTf,
+                klines: tfKlinesCached,
                 atr14: cachedAtr,
                 premiumDiscount: cachedSmcEntry?.premiumDiscount ?? null,
                 fvg: cachedSmcEntry?.fvg ?? null,
                 ifvgAnalysis: cachedIfvg,
               })
-            : null);
+            : cachedSmcEntry?.ictAnalysis ?? null;
         const cachedOf =
-          k15mCached.length >= 8
+          tfKlinesCached.length >= 8
             ? analyzeOrderFlow({
                 symbol: candidateItem.symbol,
-                timeframe: '15m',
-                klines: k15mCached,
+                timeframe: scanPlaybookTf,
+                klines: tfKlinesCached,
                 atr14: cachedAtr,
               })
             : null;
@@ -2622,6 +2632,12 @@ export async function createApp(options: CreateAppOptions = {}) {
         atr14: smcAnalysis.atr14,
         microstructure,
       });
+      const detailBtcBias: 'BULL' | 'BEAR' | 'NEUTRAL' | null =
+        btcMarketRegime?.state === 'BULL_TREND'
+          ? 'BULL'
+          : btcMarketRegime?.state === 'BEAR_TREND'
+            ? 'BEAR'
+            : null;
       const playbookDecision = evaluatePlaybookDecision({
         symbol,
         lastPrice: candidate.lastPrice,
@@ -2632,6 +2648,11 @@ export async function createApp(options: CreateAppOptions = {}) {
         earlyIgnition: candidate.earlyIgnition ?? null,
         isLowLiquidity: candidate.isLowLiquidity,
         stale: detailProvenance.stale,
+        btcHtfBias: detailBtcBias,
+        relativeBtcStrengthPct:
+          typeof candidate.relativeBtcStrength === 'number'
+            ? candidate.relativeBtcStrength
+            : null,
       });
       candidate.playbookDecision = playbookDecision;
 

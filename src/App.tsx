@@ -754,6 +754,7 @@ export default function App() {
           mode: targetMode,
           exchange: targetExchange,
           minQuoteVolume24h: String(minQuoteVolume24h),
+          timeframe: selectedTimeframe,
           compact: '1',
         });
         const res = await fetch(`/api/scan?${params.toString()}`, {
@@ -972,6 +973,24 @@ export default function App() {
 
         const detail = data as SymbolDetailResponse;
         setSymbolDetail(detail);
+        setScanData((prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const nextCandidates = prev.candidates.map((c) => {
+            if (c.symbol !== detail.symbol) return c;
+            changed = true;
+            return {
+              ...c,
+              lastPrice: detail.candidate.lastPrice ?? c.lastPrice,
+              priceChangePercent24h:
+                detail.candidate.priceChangePercent24h ?? c.priceChangePercent24h,
+              smcActionState: detail.smcAnalysis.actionState,
+              smcEvaluationStatus: detail.smcAnalysis.smcEvaluationStatus,
+              playbookDecision: detail.playbookDecision ?? c.playbookDecision,
+            };
+          });
+          return changed ? { ...prev, candidates: nextCandidates } : prev;
+        });
         if (traceRes.ok) {
           const traceJson = (await traceRes.json()) as DecisionTraceApiResponse;
           if (reqSeq === symbolDetailSeqRef.current) {
@@ -5236,6 +5255,7 @@ export default function App() {
                   { key: 'ALL', label: '全部' },
                   { key: 'GREEN_LIGHT', label: `🟢 綠燈 (${greenLightCandidates.length})` },
                   { key: 'EARLY_IGNITION', label: `⚡ 早鳥 (${earlyIgnitionCandidates.length})` },
+                  { key: 'PULLBACK_READY', label: `FVG/OB (${pullbackReadyCandidates.length})` },
                   { key: 'IFVG_READY', label: `IFVG (${ifvgReadyCandidates.length})` },
                   { key: 'ICT_ACTIVE', label: `ICT (${ictActiveCandidates.length})` },
                   { key: 'ORDER_FLOW_ACTIVE', label: `OF (${orderFlowActiveCandidates.length})` },
