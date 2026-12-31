@@ -5492,19 +5492,12 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div
-                          className={`grid grid-cols-1 gap-4 items-start ${
-                            smcOfLayoutMode === 'split' ? '@3xl:grid-cols-12' : ''
-                          }`}
-                        >
+                        {/* Top-Large / Bottom-Multi-Column Layout: 100% Full-Width K-Line Hero + Bottom Order Flow / IFVG / ICT Grid */}
+                        <div className="space-y-4">
                           {smcOfLayoutMode !== 'of_only' && (
-                            <div
-                              className={`space-y-2.5 min-w-0 ${
-                                smcOfLayoutMode === 'split' ? '@3xl:col-span-8' : ''
-                              }`}
-                            >
+                            <div className="w-full min-w-0">
                               {multiChartSplit ? (
-                                <div className="grid grid-cols-1 gap-3">
+                                <div className="grid grid-cols-1 @3xl:grid-cols-2 gap-3">
                                   <KlineSmcChart
                                     symbol={symbolDetail.symbol}
                                     timeframe={symbolDetail.primaryTimeframe}
@@ -5601,52 +5594,72 @@ export default function App() {
                                   keyLevels={symbolDetail.keyLevelsSession}
                                 />
                               )}
-                              {symbolDetail.ifvgAnalysis?.detected && (
-                                <div className="rounded-xl border border-purple-500/35 bg-purple-950/20 px-3 py-2 text-xs text-purple-200">
-                                  <span className="font-semibold text-purple-300 mr-1.5">
-                                    IFVG 反轉缺口：
-                                  </span>
-                                  <span>{symbolDetail.ifvgAnalysis.summaryZh}</span>
-                                </div>
-                              )}
-                              {symbolDetail.ictAnalysis?.available && (
-                                <div className="rounded-xl border border-teal-500/35 bg-teal-950/20 px-3 py-2 text-xs text-teal-100 space-y-1">
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-semibold text-teal-300">
-                                      ICT 機構框架 ({symbolDetail.ictAnalysis.score} 分 · {symbolDetail.ictAnalysis.killzoneLabelZh})
-                                    </span>
-                                    <span className="text-[11px] text-teal-200/80">
-                                      {symbolDetail.ictAnalysis.amdLabelZh}
-                                    </span>
-                                  </div>
-                                  <div className="text-[11px] text-slate-200">
-                                    {symbolDetail.ictAnalysis.headlineZh}
-                                    {symbolDetail.ictAnalysis.primaryDraw && (
-                                      <span className="ml-2 text-amber-300">
-                                        ｜DOL 流動性目標：{symbolDetail.ictAnalysis.primaryDraw.labelZh} @ {symbolDetail.ictAnalysis.primaryDraw.price}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              )}
                             </div>
                           )}
 
-                          {smcOfLayoutMode !== 'smc_only' && (
-                            <div
-                              className={`min-w-0 ${
-                                smcOfLayoutMode === 'split' ? '@3xl:col-span-4' : ''
-                              }`}
-                            >
-                              <OrderFlowPanel
-                                orderFlow={symbolDetail.orderFlowAnalysis}
-                                confluence={
-                                  symbolDetail.playbookDecision?.confluence
-                                }
-                                lastPrice={symbolDetail.candidate.lastPrice}
-                              />
-                            </div>
-                          )}
+                          {/* Bottom Sub-Panels: Order Flow (Full-Width Multi-Column) + IFVG & ICT 2-Column Grid */}
+                          <div className="space-y-3.5 min-w-0">
+                            {smcOfLayoutMode !== 'smc_only' && (
+                              <div className="w-full min-w-0">
+                                <OrderFlowPanel
+                                  orderFlow={symbolDetail.orderFlowAnalysis}
+                                  confluence={
+                                    symbolDetail.playbookDecision?.confluence
+                                  }
+                                  lastPrice={symbolDetail.candidate.lastPrice}
+                                />
+                              </div>
+                            )}
+
+                            {smcOfLayoutMode !== 'of_only' &&
+                              (symbolDetail.ifvgAnalysis?.detected ||
+                                symbolDetail.ictAnalysis?.available) && (
+                                <div
+                                  className={`grid grid-cols-1 gap-3 ${
+                                    symbolDetail.ifvgAnalysis?.detected &&
+                                    symbolDetail.ictAnalysis?.available
+                                      ? '@3xl:grid-cols-2'
+                                      : ''
+                                  }`}
+                                >
+                                  {symbolDetail.ifvgAnalysis?.detected && (
+                                    <div className="hud-glass border-purple-500/35 bg-purple-950/20 px-4 py-3 text-xs text-purple-100 space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-purple-300 tracking-wide">
+                                          IFVG 反轉缺口
+                                        </span>
+                                        <span className="rounded-full border border-purple-400/35 bg-purple-500/15 px-2 py-0.5 text-[10px] font-mono text-purple-200">
+                                          ACTIVE
+                                        </span>
+                                      </div>
+                                      <div className="text-xs text-slate-200 leading-relaxed">
+                                        {symbolDetail.ifvgAnalysis.summaryZh}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {symbolDetail.ictAnalysis?.available && (
+                                    <div className="hud-glass border-teal-500/35 bg-teal-950/20 px-4 py-3 text-xs text-teal-100 space-y-1">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="font-bold text-teal-300 tracking-wide">
+                                          ICT 機構框架 ({symbolDetail.ictAnalysis.score} 分 · {symbolDetail.ictAnalysis.killzoneLabelZh})
+                                        </span>
+                                        <span className="rounded-full border border-teal-400/30 bg-teal-500/10 px-2 py-0.5 text-[11px] font-mono text-teal-200">
+                                          {symbolDetail.ictAnalysis.amdLabelZh}
+                                        </span>
+                                      </div>
+                                      <div className="text-xs text-slate-200 leading-relaxed">
+                                        {symbolDetail.ictAnalysis.headlineZh}
+                                        {symbolDetail.ictAnalysis.primaryDraw && (
+                                          <span className="ml-2 text-amber-300 font-mono">
+                                            ｜DOL 流動性目標：{symbolDetail.ictAnalysis.primaryDraw.labelZh} @ {symbolDetail.ictAnalysis.primaryDraw.price}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                          </div>
                         </div>
                       </div>
 

@@ -259,146 +259,151 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
         </div>
       </div>
 
-      {/* Seamless Delta Histogram + CVD Curve (No inner box) */}
-      {chartData && (
-        <div className="pt-2.5 border-t border-cyan-400/15">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-            <span>Delta 柱狀 ＋ CVD 曲線（近 {chartData.bars.length} 根）</span>
-            <span className="font-mono text-cyan-300">青線: CVD</span>
+      {/* Multi-Column Horizontal Grid: Left = Delta+CVD Chart, Right = Volume Profile + L2 Whale Walls */}
+      <div className="pt-3 border-t border-cyan-400/15 grid grid-cols-1 @3xl:grid-cols-12 gap-5 items-start">
+        {/* Left Column: Delta Histogram + CVD Curve */}
+        {chartData && (
+          <div className="@3xl:col-span-6 space-y-1.5 min-w-0">
+            <div className="flex items-center justify-between text-xs text-slate-300">
+              <span className="font-medium">Delta 柱狀 ＋ CVD 曲線（近 {chartData.bars.length} 根）</span>
+              <span className="font-mono text-cyan-300">青線: CVD</span>
+            </div>
+            <svg
+              viewBox={`0 0 ${svgW} ${svgH}`}
+              className="w-full h-40 select-none"
+              role="img"
+              aria-label="Order Flow Delta and CVD Chart"
+            >
+              <line
+                x1={8}
+                y1={midY}
+                x2={svgW - 8}
+                y2={midY}
+                stroke="rgba(0,240,255,0.22)"
+                strokeDasharray="3 3"
+              />
+              {chartData.bars.map((b, idx) => {
+                const slotW = (svgW - 16) / Math.max(1, chartData.bars.length);
+                const barW = Math.max(2, slotW - 2);
+                const x = 8 + idx * slotW + 1;
+                const h = (Math.abs(b.deltaQuote) / chartData.maxAbsDelta) * deltaMaxH;
+                const y = b.deltaQuote >= 0 ? midY - h : midY;
+                return (
+                  <rect
+                    key={b.openTime}
+                    x={x}
+                    y={y}
+                    width={barW}
+                    height={Math.max(1, h)}
+                    rx={1.5}
+                    fill={b.deltaQuote >= 0 ? 'rgba(16,185,129,0.78)' : 'rgba(244,63,94,0.78)'}
+                  >
+                    <title>
+                      {`${formatTaipeiTime(b.openTime)} | Delta: ${fmtUsdCompact(b.deltaQuote)} (${b.deltaPct.toFixed(1)}%) | CVD: ${fmtUsdCompact(b.cvdQuote)}`}
+                    </title>
+                  </rect>
+                );
+              })}
+              <polyline
+                fill="none"
+                stroke="#00f0ff"
+                strokeWidth={2}
+                points={chartData.bars
+                  .map((b, idx) => {
+                    const slotW = (svgW - 16) / Math.max(1, chartData.bars.length);
+                    const x = 8 + idx * slotW + slotW / 2;
+                    const norm = (b.cvdQuote - chartData.minCvd) / chartData.cvdSpan;
+                    const y = svgH - 12 - norm * (svgH - 24);
+                    return `${x.toFixed(1)},${y.toFixed(1)}`;
+                  })
+                  .join(' ')}
+              />
+            </svg>
           </div>
-          <svg
-            viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full h-32 select-none"
-            role="img"
-            aria-label="Order Flow Delta and CVD Chart"
-          >
-            <line
-              x1={8}
-              y1={midY}
-              x2={svgW - 8}
-              y2={midY}
-              stroke="rgba(0,240,255,0.2)"
-              strokeDasharray="3 3"
-            />
-            {chartData.bars.map((b, idx) => {
-              const slotW = (svgW - 16) / Math.max(1, chartData.bars.length);
-              const barW = Math.max(2, slotW - 2);
-              const x = 8 + idx * slotW + 1;
-              const h = (Math.abs(b.deltaQuote) / chartData.maxAbsDelta) * deltaMaxH;
-              const y = b.deltaQuote >= 0 ? midY - h : midY;
-              return (
-                <rect
-                  key={b.openTime}
-                  x={x}
-                  y={y}
-                  width={barW}
-                  height={Math.max(1, h)}
-                  rx={1.5}
-                  fill={b.deltaQuote >= 0 ? 'rgba(16,185,129,0.78)' : 'rgba(244,63,94,0.78)'}
-                >
-                  <title>
-                    {`${formatTaipeiTime(b.openTime)} | Delta: ${fmtUsdCompact(b.deltaQuote)} (${b.deltaPct.toFixed(1)}%) | CVD: ${fmtUsdCompact(b.cvdQuote)}`}
-                  </title>
-                </rect>
-              );
-            })}
-            <polyline
-              fill="none"
-              stroke="#00f0ff"
-              strokeWidth={1.8}
-              points={chartData.bars
-                .map((b, idx) => {
-                  const slotW = (svgW - 16) / Math.max(1, chartData.bars.length);
-                  const x = 8 + idx * slotW + slotW / 2;
-                  const norm = (b.cvdQuote - chartData.minCvd) / chartData.cvdSpan;
-                  const y = svgH - 12 - norm * (svgH - 24);
-                  return `${x.toFixed(1)},${y.toFixed(1)}`;
-                })
-                .join(' ')}
-            />
-          </svg>
-        </div>
-      )}
+        )}
 
-      {/* Seamless Horizontal Volume Profile (POC / VAH / VAL) */}
-      {vp && (
-        <div className="pt-2.5 border-t border-cyan-400/15 space-y-1.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1.5 text-slate-300 font-medium">
-              <Layers className="w-3.5 h-3.5 text-amber-400" />
-              <span>Volume Profile（{vp.windowBars} 根）</span>
-            </div>
-            <div className="flex items-center gap-2 font-mono text-[10px]">
-              <span className="text-amber-300">POC {fmtPrice(vp.poc)}</span>
-              <span className="text-emerald-300">VAH {fmtPrice(vp.vah)}</span>
-              <span className="text-rose-300">VAL {fmtPrice(vp.val)}</span>
-            </div>
-          </div>
-          <div className="space-y-1">
-            {[...vp.bins].reverse().map((bin, idx) => {
-              const totalPct = Math.max(2, (bin.totalQuoteVolume / maxBinVol) * 100);
-              const buyRatio =
-                bin.totalQuoteVolume > 0
-                  ? (bin.buyQuoteVolume / bin.totalQuoteVolume) * 100
-                  : 50;
-              const isPriceHere =
-                typeof lastPrice === 'number' &&
-                lastPrice >= bin.priceLow &&
-                lastPrice <= bin.priceHigh;
-              return (
-                <div
-                  key={`${bin.priceLow}-${idx}`}
-                  className={`flex items-center gap-2 text-[10px] font-mono ${
-                    bin.isPoc ? 'text-amber-300 font-semibold' : 'text-slate-400'
-                  }`}
-                >
-                  <span className="w-16 text-right shrink-0">
-                    {fmtPrice(bin.priceMid)}
-                  </span>
-                  <div className="flex-1 h-2 rounded-full bg-slate-900/90 overflow-hidden relative">
-                    <div
-                      className="h-full flex"
-                      style={{
-                        width: `${totalPct}%`,
-                        opacity: bin.inValueArea ? 0.95 : 0.45,
-                      }}
-                    >
-                      <div
-                        className="h-full bg-emerald-400/85"
-                        style={{ width: `${buyRatio}%` }}
-                      />
-                      <div
-                        className="h-full bg-rose-400/85"
-                        style={{ width: `${100 - buyRatio}%` }}
-                      />
-                    </div>
-                  </div>
-                  <span className="w-12 shrink-0 text-right">
-                    {bin.isPoc ? 'POC' : isPriceHere ? '◀現價' : `${bin.volumeSharePct.toFixed(0)}%`}
-                  </span>
+        {/* Right Column: Horizontal Volume Profile (POC / VAH / VAL) + L2 Whale Walls */}
+        <div className={`${chartData ? '@3xl:col-span-6' : '@3xl:col-span-12'} space-y-3 min-w-0`}>
+          {vp && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-1.5 text-slate-200 font-medium">
+                  <Layers className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Volume Profile（{vp.windowBars} 根）</span>
                 </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+                <div className="flex items-center gap-2.5 font-mono text-[11px]">
+                  <span className="text-amber-300">POC {fmtPrice(vp.poc)}</span>
+                  <span className="text-emerald-300">VAH {fmtPrice(vp.vah)}</span>
+                  <span className="text-rose-300">VAL {fmtPrice(vp.val)}</span>
+                </div>
+              </div>
+              <div className="space-y-1">
+                {[...vp.bins].reverse().map((bin, idx) => {
+                  const totalPct = Math.max(2, (bin.totalQuoteVolume / maxBinVol) * 100);
+                  const buyRatio =
+                    bin.totalQuoteVolume > 0
+                      ? (bin.buyQuoteVolume / bin.totalQuoteVolume) * 100
+                      : 50;
+                  const isPriceHere =
+                    typeof lastPrice === 'number' &&
+                    lastPrice >= bin.priceLow &&
+                    lastPrice <= bin.priceHigh;
+                  return (
+                    <div
+                      key={`${bin.priceLow}-${idx}`}
+                      className={`flex items-center gap-2 text-[11px] font-mono ${
+                        bin.isPoc ? 'text-amber-300 font-semibold' : 'text-slate-300'
+                      }`}
+                    >
+                      <span className="w-18 text-right shrink-0">
+                        {fmtPrice(bin.priceMid)}
+                      </span>
+                      <div className="flex-1 h-2.5 rounded-full bg-slate-900/90 overflow-hidden relative">
+                        <div
+                          className="h-full flex"
+                          style={{
+                            width: `${totalPct}%`,
+                            opacity: bin.inValueArea ? 0.95 : 0.45,
+                          }}
+                        >
+                          <div
+                            className="h-full bg-emerald-400/85"
+                            style={{ width: `${buyRatio}%` }}
+                          />
+                          <div
+                            className="h-full bg-rose-400/85"
+                            style={{ width: `${100 - buyRatio}%` }}
+                          />
+                        </div>
+                      </div>
+                      <span className="w-12 shrink-0 text-right">
+                        {bin.isPoc ? 'POC' : isPriceHere ? '◀現價' : `${bin.volumeSharePct.toFixed(0)}%`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
-      {/* Frameless L2 Whale Walls Strip */}
-      <div className="pt-2.5 border-t border-cyan-400/15 grid grid-cols-2 divide-x divide-cyan-400/15 text-[11px] font-mono">
-        <div className="pr-3">
-          <div className="text-[10px] font-sans text-slate-400">下方買牆 Bid Wall</div>
-          <div className="mt-0.5 text-emerald-300 font-semibold truncate">
-            {orderFlow.book.available && orderFlow.book.nearestBidWall
-              ? `${fmtPrice(orderFlow.book.nearestBidWall.price)} (${fmtUsdCompact(orderFlow.book.nearestBidWall.notionalUsd)})`
-              : '無顯著大單'}
-          </div>
-        </div>
-        <div className="pl-3">
-          <div className="text-[10px] font-sans text-slate-400">上方賣牆 Ask Wall</div>
-          <div className="mt-0.5 text-rose-300 font-semibold truncate">
-            {orderFlow.book.available && orderFlow.book.nearestAskWall
-              ? `${fmtPrice(orderFlow.book.nearestAskWall.price)} (${fmtUsdCompact(orderFlow.book.nearestAskWall.notionalUsd)})`
-              : '無顯著大單'}
+          {/* Frameless L2 Whale Walls Strip */}
+          <div className="pt-2.5 border-t border-cyan-400/15 grid grid-cols-2 divide-x divide-cyan-400/15 text-xs font-mono">
+            <div className="pr-3">
+              <div className="text-[11px] font-sans text-slate-400">下方買牆 Bid Wall</div>
+              <div className="mt-0.5 text-emerald-300 font-semibold truncate">
+                {orderFlow.book.available && orderFlow.book.nearestBidWall
+                  ? `${fmtPrice(orderFlow.book.nearestBidWall.price)} (${fmtUsdCompact(orderFlow.book.nearestBidWall.notionalUsd)})`
+                  : '無顯著大單'}
+              </div>
+            </div>
+            <div className="pl-3">
+              <div className="text-[11px] font-sans text-slate-400">上方賣牆 Ask Wall</div>
+              <div className="mt-0.5 text-rose-300 font-semibold truncate">
+                {orderFlow.book.available && orderFlow.book.nearestAskWall
+                  ? `${fmtPrice(orderFlow.book.nearestAskWall.price)} (${fmtUsdCompact(orderFlow.book.nearestAskWall.notionalUsd)})`
+                  : '無顯著大單'}
+              </div>
+            </div>
           </div>
         </div>
       </div>
