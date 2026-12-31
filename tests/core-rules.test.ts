@@ -1064,28 +1064,29 @@ describe('5. 斷線重試、Rate Limit、Timeout 與 API Failure 測試 (Failure
     let callCount = 0;
     const mockFetch: typeof globalThis.fetch = async () => {
       callCount += 1;
-      if (callCount === 1) {
-        return new Response('Too Many Requests', {
-          status: 429,
-          headers: { 'Retry-After': '0' },
-        });
-      }
-      return new Response(JSON.stringify({ status: 'OK_AFTER_429' }), {
-        status: 200,
+      return new Response('Too Many Requests', {
+        status: 429,
+        headers: { 'Retry-After': '0' },
       });
     };
 
-    const result = await fetchWithResilience<{ status: string }>({
-      endpoints: ['https://example.com'],
-      path: '/rate-limited',
-      sourceLabel: 'RATE_LIMIT_TEST',
-      timeoutMs: 2000,
-      maxRetriesPerEndpoint: 2,
-      retryBaseDelayMs: 10,
-      customFetch: mockFetch,
-    });
-    assert.equal(result.data.status, 'OK_AFTER_429');
-    assert.equal(result.retryAttempts, 1);
+    await assert.rejects(
+      () =>
+        fetchWithResilience<{ status: string }>({
+          endpoints: ['https://example.com', 'https://example-mirror.com'],
+          path: '/rate-limited',
+          sourceLabel: 'RATE_LIMIT_TEST',
+          timeoutMs: 2000,
+          maxRetriesPerEndpoint: 2,
+          retryBaseDelayMs: 10,
+          customFetch: mockFetch,
+        }),
+      (err: unknown) =>
+        err instanceof ExchangeApiUnavailableError &&
+        err.statusCode === 429 &&
+        err.isRateLimited
+    );
+    assert.equal(callCount, 1, '429 must stop immediately without retrying mirrors');
 
     const limiter = new SlidingWindowRateLimiter(2, 1000);
     limiter.checkAndRecord('TEST_LIMITER', 100);
