@@ -5336,6 +5336,25 @@ export default function App() {
                     ictAnalysis={symbolDetail.ictAnalysis ?? symbolDetail.smcAnalysis?.ictAnalysis ?? null}
                     orderFlow={symbolDetail.orderFlowAnalysis ?? null}
                     decision={symbolDetail.playbookDecision ?? null}
+                    baseline={(() => {
+                      const usable = backtestReports.find(
+                        (rep) =>
+                          rep.status === 'COMPLETED' &&
+                          (rep.netProfitFactor ?? rep.profitFactor) !== null
+                      );
+                      if (!usable) return null;
+                      return {
+                        profitFactor: usable.netProfitFactor ?? usable.profitFactor,
+                        sharpe: null,
+                        source: usable.dataSource ?? usable.exchange ?? null,
+                        startTime: usable.startTime ?? null,
+                        endTime: usable.endTime ?? null,
+                        sampleNote:
+                          usable.tradeCount !== null && usable.tradeCount !== undefined
+                            ? `成交 ${usable.tradeCount} 筆`
+                            : null,
+                      };
+                    })()}
                   />
 
                   {/* Workstation 4-Tab Segmented Navigation */}

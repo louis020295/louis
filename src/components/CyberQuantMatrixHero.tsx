@@ -8,6 +8,15 @@ import type {
   SmcAnalysisResult,
 } from '../types/market.ts';
 
+export interface ReplayableBacktestBaseline {
+  profitFactor: number | null;
+  sharpe: number | null;
+  source: string | null;
+  startTime: string | null;
+  endTime: string | null;
+  sampleNote: string | null;
+}
+
 interface CyberQuantMatrixHeroProps {
   symbol: string;
   candidate?: ScannedCandidate | null;
@@ -15,6 +24,7 @@ interface CyberQuantMatrixHeroProps {
   ictAnalysis?: IctAnalysis | null;
   orderFlow?: OrderFlowAnalysis | null;
   decision?: PlaybookDecision | null;
+  baseline?: ReplayableBacktestBaseline | null;
 }
 
 function fmtPrice(val: number | null | undefined): string {
@@ -96,7 +106,21 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
   ictAnalysis,
   orderFlow,
   decision,
+  baseline,
 }) => {
+  const pfText =
+    baseline?.profitFactor !== null && baseline?.profitFactor !== undefined
+      ? `PF ${baseline.profitFactor.toFixed(2)}`
+      : 'PF 數據不可得';
+  const sharpeText =
+    baseline?.sharpe !== null && baseline?.sharpe !== undefined
+      ? `Sharpe ${baseline.sharpe.toFixed(2)}`
+      : 'Sharpe 數據不可得';
+  const baselineRange =
+    baseline?.startTime && baseline?.endTime
+      ? `${baseline.startTime} → ${baseline.endTime}`
+      : '尚無已保存回測區間';
+  const baselineSource = baseline?.source ?? '尚無已保存回測來源';
   const pbMap = new Map((decision?.playbooks ?? []).map((p) => [p.id, p]));
   const smcPb = pbMap.get('SMC_OB_FVG');
   const ifvgPb = pbMap.get('SMC_IFVG');
@@ -188,12 +212,15 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
         <div className="cyber-glass rounded-xl p-3">
           <div className="text-slate-400 flex items-center gap-1">
             <Activity className="w-3.5 h-3.5 text-sky-400" />
-            <span>12m 實測基準 (1h)</span>
+            <span>已保存回測基準</span>
           </div>
           <div className="text-sm sm:text-base font-extrabold font-mono tabular-nums text-sky-300 mt-1">
-            PF 1.31 · Sharpe 1.48
+            {pfText} · {sharpeText}
           </div>
-          <div className="text-[11px] text-slate-400 mt-0.5">6 主流全正 · 12 幣 PF 1.21</div>
+          <div className="text-[11px] text-slate-400 mt-0.5">
+            {baselineSource} · {baselineRange}
+            {baseline?.sampleNote ? ` · ${baseline.sampleNote}` : ''}
+          </div>
         </div>
 
         <div className="cyber-glass rounded-xl p-3 col-span-2 lg:col-span-1">
