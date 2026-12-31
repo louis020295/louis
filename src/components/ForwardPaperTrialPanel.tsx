@@ -123,6 +123,31 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
                 ? `☁️ Firestore 雲端持久化 (${(status as { cloudSync?: { databaseId?: string | null } }).cloudSync?.databaseId ?? 'data-hunter-db'})`
                 : 'SQLite 持久化'}
             </span>
+            {(() => {
+              const ws = (
+                status as {
+                  realtimeWs?: {
+                    enabled?: boolean;
+                    connected?: boolean;
+                    watchedSymbols?: string[];
+                    triggerCount?: number;
+                  };
+                } | null
+              )?.realtimeWs;
+              if (!ws?.enabled) return null;
+              return (
+                <span
+                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                    ws.connected
+                      ? 'border-sky-400/40 bg-sky-500/15 text-sky-300'
+                      : 'border-slate-700 bg-slate-900 text-slate-400'
+                  }`}
+                >
+                  ⚡ WS 收盤監聽：{ws.connected ? `${ws.watchedSymbols?.length ?? 16}幣已連線` : '重連中'}
+                  {(ws.triggerCount ?? 0) > 0 ? ` · 已觸發 ${ws.triggerCount} 次` : ''}
+                </span>
+              );
+            })()}
           </div>
           <p className="text-xs text-slate-400">
             背景自動掃描真實公開行情並將每個符合條件的模擬訊號寫入資料庫，自動追蹤限價成交、止盈、保本與止損結算，驗證滿 30 天實戰期望值。
@@ -170,6 +195,24 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
               <span>暫停紀錄</span>
             </button>
           )}
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              void fetch('/api/paper-monitor/tick', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  maxSymbolsPerCycle: 12,
+                  source: 'ui_manual_tick',
+                }),
+              }).finally(() => onRefresh());
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/45 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 cursor-pointer"
+            title="立即執行一次收盤訊號掃描並同步寫入 Firestore 雲端"
+          >
+            <span>⚡ 立即收盤掃描</span>
+          </button>
           <button
             type="button"
             disabled={loading}
