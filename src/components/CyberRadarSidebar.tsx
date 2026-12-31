@@ -41,11 +41,12 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
   formatPrice,
 }) => {
   return (
-    <aside className="xl:col-span-3 xl:sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col cyber-glass rounded-2xl overflow-hidden min-w-0">
-      <div className="shrink-0 space-y-2.5 border-b border-slate-800/80 p-3 bg-slate-950/60">
+    <aside className="xl:col-span-3 xl:sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-panel rounded-2xl overflow-hidden min-w-0">
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
+      <div className="shrink-0 space-y-2.5 border-b border-sky-400/20 p-3 bg-slate-950/70">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-extrabold tracking-wide text-white flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-sky-400 cyber-pulse-dot" />
+            <span className="h-2.5 w-2.5 rounded-full border border-sky-300 border-t-transparent hud-radar-spin inline-block" />
             <span>自動機會雷達 ({candidates.length})</span>
           </h2>
           <span className="text-[10px] font-mono text-slate-400">
