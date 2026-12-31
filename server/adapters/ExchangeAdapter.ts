@@ -151,16 +151,9 @@ export async function fetchWithResilience<T>(
               isTimeout: false,
             }
           );
-          if (res.status === 418) {
-            // IP ban / hard backoff — do not hammer sibling mirrors sharing the same IP bucket
-            throw lastError;
-          }
-          if (Number.isFinite(retryAfterSec) && retryAfterSec > 0 && attempt < maxRetriesPerEndpoint) {
-            const boundedWaitMs = Math.min(15_000, Math.max(100, Math.round(retryAfterSec * 1000)));
-            await new Promise((r) => setTimeout(r, boundedWaitMs));
-          }
-          // Retry on 429 if attempts remain
-          continue;
+          // 429/418: stop immediately and let the caller back off.
+          // Do not retry the same host or fail over to sibling mirrors that share the IP bucket.
+          throw lastError;
         }
 
         if (!res.ok) {

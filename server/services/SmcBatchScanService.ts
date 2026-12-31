@@ -171,8 +171,10 @@ export class SmcBatchScanService {
     ReturnType<typeof setTimeout>
   >();
   private progressSampleTimer: ReturnType<typeof setInterval> | null = null;
-  private closeTriggerTimer: ReturnType<typeof setInterval> | null = null;
+  private closeTriggerTimer: ReturnType<typeof setTimeout> | null = null;
   private lastAutoTriggered15mCloseTimeByExchange = new Map<ExchangeId, number>();
+  private closeTriggerBackoffUntilMsByExchange = new Map<ExchangeId, number>();
+  private lastHttpIssueAtMsByExchange = new Map<ExchangeId, number>();
   private inFlight15mCloseTriggerByExchange = new Map<ExchangeId, boolean>();
   private inFlightExpiredRefreshByExchange = new Map<ExchangeId, boolean>();
   private periodicBarSyncInFlight = false;
@@ -2413,7 +2415,23 @@ export class SmcBatchScanService {
     while (timestamps.length > 0 && nowMs - timestamps[0] >= 60_000) {
       timestamps.shift();
     }
-    return Math.max(0, this.config.maxRequestsPerMinute - timestamps.length);
+    return Math.max(0, this.maxRequestsPerMinuteFor(exchange) - timestamps.length);
+  }
+
+  private maxRequestsPerMinuteFor(exchange: ExchangeId): number {
+    // Caps follow the adapter limiters already configured in server.ts, kept
+    // below official public ceilings:
+    // - Binance USD-M REQUEST_WEIGHT 2400/min/IP (Binance USD-M docs); app limiter 600/min
+    // - Bybit public market data is per-endpoint per second (Bybit v5 rate-limit docs); app limiter 500/min
+    // - BingX public quote endpoints document IP limits; user/app cap 300/min
+    const exchangeCap =
+      exchange === 'bingx_swap' ? 300 : exchange === 'bybit_linear' ? 500 : 600;
+    return Math.max(4, Math.min(this.config.maxRequestsPerMinute, exchangeCap));
+  }
+
+  private maxHttpConcurrencyFor(exchange: ExchangeId): number {
+    const exchangeCap = exchange === 'bingx_swap' ? 4 : 8;
+    return Math.max(1, Math.min(this.config.maxHttpConcurrency, exchangeCap));
   }
 
   private canIssueRequest(
@@ -2442,7 +2460,16 @@ export class SmcBatchScanService {
   private async acquireHttpSlot(
     exchange: ExchangeId = this.activeExchange
   ): Promise<number> {
-    const maxHttp = Math.max(1, this.config.maxHttpConcurrency);
+    if (this.config.smoothPacingEnabled) {
+      const minGapMs = Math.ceil(60_000 / this.maxRequestsPerMinuteFor(exchange));
+      const lastIssue = this.lastHttpIssueAtMsByExchange.get(exchange) ?? 0;
+      const waitMs = lastIssue + minGapMs - Date.now();
+      if (waitMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+      this.lastHttpIssueAtMsByExchange.set(exchange, Date.now());
+    }
+    const maxHttp = this.maxHttpConcurrencyFor(exchange);
     const current = this.inFlightRequestCountByExchange.get(exchange) ?? 0;
     if (current < maxHttp) {
       const next = current + 1;
@@ -3850,7 +3877,8 @@ export class SmcBatchScanService {
               progressAgeForRateLimitMs >= stalledThresholdMs)
           );
         }
-        return progressAgeForRateLimitMs >= stalledThresholdMs;
+        // Local 60s sliding-window waits are expected; only flag after the 75s ceiling.
+        return progressAgeForRateLimitMs >= Math.max(stalledThresholdMs, 75_000);
       });
       if (hasAbnormalRateLimitBackoff) {
         stalledReasonsSet.add('RATE_LIMIT_BACKOFF');
@@ -4444,6 +4472,11 @@ export class SmcBatchScanService {
         return false;
       }
 
+      const backoffUntil = this.closeTriggerBackoffUntilMsByExchange.get(exchange) ?? 0;
+      if (Date.now() < backoffUntil) {
+        return false;
+      }
+
       this.inFlight15mCloseTriggerByExchange.set(exchange, true);
       lockAcquired = true;
 
@@ -4515,6 +4548,24 @@ export class SmcBatchScanService {
           }
           return false;
         }
+      }
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const isRateLimited =
+        (err instanceof ExchangeApiUnavailableError &&
+          (err.statusCode === 429 || err.isRateLimited)) ||
+        /429|rate limit|too many requests/i.test(errMsg);
+      if (isRateLimited) {
+        this.closeTriggerBackoffUntilMsByExchange.set(exchange, Date.now() + 60_000);
+        this.db.recordPhase17ErrorEvent(exchange, {
+          is429: true,
+          is503: false,
+          errorMessage: errMsg,
+        });
+        console.warn(
+          `[SmcBatchScanService:${exchange}] 15m close check backing off after rate limit:`,
+          errMsg
+        );
+        return false;
       }
       console.error(
         '[SmcBatchScanService] checkAndTriggerConfirmed15mBarClose error:',
@@ -5079,10 +5130,23 @@ export class SmcBatchScanService {
           this.periodicBarSyncInFlight = false;
         }
       };
-      void runPeriodicBarAndCacheSync();
-      this.closeTriggerTimer = setInterval(() => {
-        void runPeriodicBarAndCacheSync();
-      }, 3_000);
+      const scheduleNextCloseAlignedCheck = () => {
+        const nowMs = Date.now();
+        const next15mOpenMs = (Math.floor(nowMs / 900_000) + 1) * 900_000;
+        // Wake shortly after the next 15m close, and at least every 30s for cache refresh.
+        const delayMs = Math.max(
+          5_000,
+          Math.min(30_000, next15mOpenMs - nowMs + 1_500)
+        );
+        this.closeTriggerTimer = setTimeout(() => {
+          void runPeriodicBarAndCacheSync().finally(() => {
+            scheduleNextCloseAlignedCheck();
+          });
+        }, delayMs);
+      };
+      void runPeriodicBarAndCacheSync().finally(() => {
+        scheduleNextCloseAlignedCheck();
+      });
     }
     this.progressSampleTimer = setInterval(() => {
       try {
@@ -5120,7 +5184,7 @@ export class SmcBatchScanService {
       this.progressSampleTimer = null;
     }
     if (this.closeTriggerTimer) {
-      clearInterval(this.closeTriggerTimer);
+      clearTimeout(this.closeTriggerTimer);
       this.closeTriggerTimer = null;
     }
   }
