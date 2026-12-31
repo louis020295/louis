@@ -6142,32 +6142,29 @@ export default function App() {
 
         {/* SECTION 3: Phase 4 Lookahead-Free Deterministic & Walk-Forward Backtest Arena */}
         {activeSection === 'backtest' && (
-          <section className="order-3 hud-panel rounded-2xl p-5 sm:p-6 space-y-6 overflow-hidden">
+          <section className="order-3 hud-glass relative overflow-hidden p-5 sm:p-6 space-y-6">
             <div className="cyber-scanline absolute top-0 left-0 right-0" />
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-400/20 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-cyan-400/15 pb-4">
               <div className="space-y-1">
-                <h2 className="text-base sm:text-lg font-extrabold tracking-tight bg-gradient-to-r from-emerald-300 via-sky-300 to-violet-300 bg-clip-text text-transparent">
-                  📊 無前視回測模擬競技場（Lookahead-Free &amp; Walk-Forward Arena）
+                <h2 className="text-base sm:text-lg font-extrabold tracking-wide bg-gradient-to-r from-cyan-300 via-emerald-300 to-sky-300 bg-clip-text text-transparent">
+                  無前視回測模擬競技場（Lookahead-Free &amp; Walk-Forward）
                 </h2>
-                <p className="text-xs text-slate-400">
-                  嚴格零前視偏差驗證 · 僅計入已收盤結構與完整閘門訊號 · 全程鎖定 PAPER ONLY。
-                </p>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-400">
+                  <span className="hud-skill-pill hud-skill-pill-on !py-0.5 !text-[10px]">
+                    標的 {selectedSymbol} · {selectedExchange}
+                  </span>
+                  <span>嚴格零前視偏差 · 僅計入已收盤結構 · PAPER ONLY</span>
+                </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-mono text-slate-300 rounded-xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
-                  標的: <strong className="text-sky-300">{selectedSymbol}</strong> · 交易所:{' '}
-                  <strong className="text-emerald-300">{selectedExchange}</strong>
-                </span>
-                <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950/90 p-1">
+                <div className="flex items-center gap-1">
                   {(['15m', '1h', '4h', '5m'] as Timeframe[]).map((tf) => (
                     <button
                       key={tf}
                       type="button"
                       onClick={() => setSelectedTimeframe(tf)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-mono cursor-pointer transition ${
-                        selectedTimeframe === tf
-                          ? 'hud-nav-pill-active'
-                          : 'text-slate-400 hover:text-slate-200'
+                      className={`hud-skill-pill !py-1 !px-2.5 !text-xs font-mono active:scale-95 cursor-pointer ${
+                        selectedTimeframe === tf ? 'hud-skill-pill-on' : ''
                       }`}
                     >
                       {tf}
@@ -6180,11 +6177,9 @@ export default function App() {
                     executeBacktest(selectedSymbol, selectedTimeframe, false)
                   }
                   disabled={backtestLoading}
-                  className="hud-btn-primary rounded-xl px-4 py-2 text-xs disabled:opacity-50 cursor-pointer"
+                  className="hud-btn-primary px-4 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
                 >
-                  {backtestLoading
-                    ? '回測計算中...'
-                    : '⚡ 啟動無前視 + Walk-Forward 回測'}
+                  {backtestLoading ? '回測計算中...' : '⚡ 啟動無前視回測'}
                 </button>
                 <button
                   type="button"
@@ -6192,29 +6187,27 @@ export default function App() {
                     executeBacktest(selectedSymbol, selectedTimeframe, true)
                   }
                   disabled={backtestLoading}
-                  className="hud-btn-secondary rounded-xl px-3.5 py-2 text-xs font-bold text-emerald-300 disabled:opacity-50 cursor-pointer"
+                  className="hud-skill-pill hud-skill-pill-green !px-3.5 !py-1.5 !text-xs active:scale-95 disabled:opacity-50 cursor-pointer"
                 >
                   回測並寫入帳本
                 </button>
               </div>
             </div>
 
-            {/* Net Cost Config, Extended Bar Limit & Portfolio Benchmark Bar */}
-            <div className="rounded-2xl border border-sky-400/20 bg-slate-950/85 p-4 text-xs font-mono space-y-3 shadow-inner">
+            {/* Template 1: Tactical Backtest Config Bar */}
+            <div className="hud-status-bar p-4 text-xs font-mono space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-slate-400 font-sans font-semibold">
-                    歷史回測 K 線數 (Bar Limit):
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-slate-400 font-sans font-semibold mr-1">
+                    歷史 K 線數：
                   </span>
                   {([120, 240, 500, 1000, 2000, 5000] as const).map((bl) => (
                     <button
                       key={bl}
                       type="button"
                       onClick={() => setBacktestBarLimit(bl)}
-                      className={`px-2 py-1 border cursor-pointer ${
-                        backtestBarLimit === bl
-                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 font-bold'
-                          : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+                      className={`hud-skill-pill !py-1 !px-2.5 !text-[11px] active:scale-95 cursor-pointer ${
+                        backtestBarLimit === bl ? 'hud-skill-pill-on' : ''
                       }`}
                     >
                       {bl} 根
@@ -6224,10 +6217,10 @@ export default function App() {
 
                 <div className="flex flex-wrap items-center gap-2 text-[11px]">
                   <span className="text-slate-400 font-sans font-semibold">
-                    淨損益交易成本模型:
+                    交易成本：
                   </span>
                   <label className="inline-flex items-center gap-1 text-slate-300">
-                    <span>Maker(bps)</span>
+                    <span>Maker</span>
                     <input
                       type="number"
                       min={0}
@@ -6240,11 +6233,11 @@ export default function App() {
                           makerFeeBps: Math.max(0, Number(e.target.value) || 0),
                         }))
                       }
-                      className="w-14 border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-slate-100"
+                      className="w-14 rounded-full border border-cyan-400/20 bg-slate-950/90 px-2 py-0.5 text-right text-slate-100 focus:border-cyan-400 focus:outline-none"
                     />
                   </label>
                   <label className="inline-flex items-center gap-1 text-slate-300">
-                    <span>Taker(bps)</span>
+                    <span>Taker</span>
                     <input
                       type="number"
                       min={0}
@@ -6257,11 +6250,11 @@ export default function App() {
                           takerFeeBps: Math.max(0, Number(e.target.value) || 0),
                         }))
                       }
-                      className="w-14 border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-slate-100"
+                      className="w-14 rounded-full border border-cyan-400/20 bg-slate-950/90 px-2 py-0.5 text-right text-slate-100 focus:border-cyan-400 focus:outline-none"
                     />
                   </label>
                   <label className="inline-flex items-center gap-1 text-slate-300">
-                    <span>滑價(bps)</span>
+                    <span>滑價</span>
                     <input
                       type="number"
                       min={0}
@@ -6274,7 +6267,7 @@ export default function App() {
                           slippageBps: Math.max(0, Number(e.target.value) || 0),
                         }))
                       }
-                      className="w-14 border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right text-slate-100"
+                      className="w-14 rounded-full border border-cyan-400/20 bg-slate-950/90 px-2 py-0.5 text-right text-slate-100 focus:border-cyan-400 focus:outline-none"
                     />
                   </label>
                   <select
@@ -6286,28 +6279,28 @@ export default function App() {
                           e.target.value === 'LIMIT' ? 'LIMIT' : 'MARKET',
                       }))
                     }
-                    className="border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-100"
+                    className="rounded-full border border-cyan-400/20 bg-slate-950/90 px-2.5 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
                   >
                     <option value="MARKET">市價進場 (Taker + 滑價)</option>
-                    <option value="LIMIT">限價回踩進場 (Maker / 0滑價)</option>
+                    <option value="LIMIT">限價回踩 (Maker / 0滑價)</option>
                   </select>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cyan-400/15 pt-2.5 text-[11px]">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-slate-400 font-sans font-semibold">
-                    多幣種組合標的:
+                    組合標的：
                   </span>
                   <input
                     type="text"
                     value={portfolioSymbolsInput}
                     onChange={(e) => setPortfolioSymbolsInput(e.target.value)}
-                    className="w-64 border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
+                    className="w-56 rounded-full border border-cyan-400/20 bg-slate-950/90 px-3 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
                     placeholder="BTCUSDT,ETHUSDT,SOLUSDT"
                   />
                   <label className="inline-flex items-center gap-1 text-slate-300">
-                    <span>總倉上限</span>
+                    <span>總倉</span>
                     <input
                       type="number"
                       min={1}
@@ -6322,11 +6315,11 @@ export default function App() {
                           ),
                         }))
                       }
-                      className="w-12 border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right"
+                      className="w-12 rounded-full border border-cyan-400/20 bg-slate-950/90 px-2 py-0.5 text-right"
                     />
                   </label>
                   <label className="inline-flex items-center gap-1 text-slate-300">
-                    <span>同向上限</span>
+                    <span>同向</span>
                     <input
                       type="number"
                       min={1}
@@ -6341,11 +6334,11 @@ export default function App() {
                           ),
                         }))
                       }
-                      className="w-12 border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right"
+                      className="w-12 rounded-full border border-cyan-400/20 bg-slate-950/90 px-2 py-0.5 text-right"
                     />
                   </label>
                   <label className="inline-flex items-center gap-1 text-slate-300">
-                    <span>單日熔斷(R)</span>
+                    <span>熔斷(R)</span>
                     <input
                       type="number"
                       min={0.5}
@@ -6361,52 +6354,43 @@ export default function App() {
                           ),
                         }))
                       }
-                      className="w-14 border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-right"
+                      className="w-14 rounded-full border border-cyan-400/20 bg-slate-950/90 px-2 py-0.5 text-right"
                     />
                   </label>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300">
-                    <span className="text-slate-400 font-sans font-semibold">
-                      SMC 規則配置:
-                    </span>
-                    <select
-                      value={smcRuleProfile}
-                      onChange={(e) =>
-                        setSmcRuleProfile(e.target.value as SmcRuleProfile)
-                      }
-                      className="border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100"
-                    >
-                      <option value="STRICT_PRODUCTION">
-                        STRICT_PRODUCTION (原版嚴格正式規則)
-                      </option>
-                      <option value="RELAXED_MTF_DISP">
-                        RELAXED_MTF_DISP (放寬MTF/雙K位移 · 保留Sweep)
-                      </option>
-                      <option value="TREND_NO_SWEEP">
-                        TREND_NO_SWEEP (放寬MTF/位移 · 免除Sweep)
-                      </option>
-                    </select>
-                  </label>
+                  <select
+                    value={smcRuleProfile}
+                    onChange={(e) =>
+                      setSmcRuleProfile(e.target.value as SmcRuleProfile)
+                    }
+                    className="rounded-full border border-cyan-400/20 bg-slate-950/90 px-3 py-1 text-slate-100 focus:border-cyan-400 focus:outline-none"
+                  >
+                    <option value="STRICT_PRODUCTION">
+                      STRICT_PRODUCTION (原版嚴格規則)
+                    </option>
+                    <option value="RELAXED_MTF_DISP">
+                      RELAXED_MTF_DISP (放寬MTF/位移)
+                    </option>
+                    <option value="TREND_NO_SWEEP">
+                      TREND_NO_SWEEP (免除Sweep)
+                    </option>
+                  </select>
                   <button
                     type="button"
                     onClick={() => void executePortfolioBacktest()}
                     disabled={portfolioLoading}
-                    className="rounded border border-cyan-500/50 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+                    className="hud-skill-pill hud-skill-pill-on !px-3.5 !py-1.5 !text-xs active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
-                    {portfolioLoading
-                      ? '組合回測中...'
-                      : '執行多幣種組合回測 (Portfolio Benchmark)'}
+                    {portfolioLoading ? '組合回測中...' : '多幣種組合回測'}
                   </button>
                   <button
                     type="button"
                     onClick={() => void executeSmcAbComparison()}
                     disabled={abCompareLoading}
-                    className="rounded border border-emerald-500/50 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                    className="hud-skill-pill hud-skill-pill-green !px-3.5 !py-1.5 !text-xs active:scale-95 disabled:opacity-50 cursor-pointer"
                   >
-                    {abCompareLoading
-                      ? '3 規則 A/B 對比計算中...'
-                      : '執行 3 規則 A/B 扣成本對比'}
+                    {abCompareLoading ? 'A/B 對比中...' : '3 規則 A/B 對比'}
                   </button>
                 </div>
               </div>
@@ -6935,131 +6919,135 @@ export default function App() {
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7 font-mono tabular-nums">
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        已驗證收盤 K 線
+                  <div className="hud-metric-strip">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 hud-metric-divider font-mono tabular-nums">
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          已驗證收盤 K 線
+                        </div>
+                        <div className="mt-1 text-lg font-extrabold text-slate-100">
+                          {backtestResult.confirmedBarsTested} 根
+                        </div>
+                        <div
+                          className={
+                            backtestResult.lookaheadFree
+                              ? 'mt-0.5 text-[10px] text-emerald-400'
+                              : 'mt-0.5 text-[10px] text-amber-400'
+                          }
+                        >
+                          Lookahead-Free: {backtestResult.lookaheadFree ? 'OK' : 'False'}
+                        </div>
                       </div>
-                      <div className="mt-1 text-lg font-bold text-slate-100">
-                        {backtestResult.confirmedBarsTested} 根
+
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          紙上交易總數
+                        </div>
+                        <div className="mt-1 text-lg font-extrabold text-slate-100">
+                          {backtestResult.tradeCount ??
+                            backtestResult.totalTrades ??
+                            '—'}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-400">
+                          多 {backtestResult.longCount ?? 0} / 空 {backtestResult.shortCount ?? 0}
+                        </div>
                       </div>
-                      <div
-                        className={
-                          backtestResult.lookaheadFree
-                            ? 'mt-1 text-[11px] text-emerald-400'
-                            : 'mt-1 text-[11px] text-amber-400'
-                        }
-                      >
-                        Lookahead-Free: {backtestResult.lookaheadFree ? 'Verified' : 'False'}
+
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          歷史勝率 (淨)
+                        </div>
+                        <div className="mt-1 text-lg font-extrabold text-slate-100">
+                          {(backtestResult.netWinRate ??
+                            backtestResult.winRate ??
+                            backtestResult.winRatePercent) !== null
+                            ? `${backtestResult.netWinRate ?? backtestResult.winRate ?? backtestResult.winRatePercent}%`
+                            : '—'}
+                        </div>
+                        <div className="mt-0.5 text-[10px] font-sans text-slate-500">
+                          毛勝率{' '}
+                          {(backtestResult.winRate ??
+                            backtestResult.winRatePercent) !== null
+                            ? `${backtestResult.winRate ?? backtestResult.winRatePercent}%`
+                            : '—'}
+                        </div>
                       </div>
-                    </div>
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        紙上交易總數 (tradeCount)
+
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          淨期望值
+                        </div>
+                        <div
+                          className={`mt-1 text-lg font-extrabold ${
+                            (backtestResult.netExpectancyR ??
+                              backtestResult.expectancyR ??
+                              0) > 0
+                              ? 'text-emerald-400'
+                              : 'text-cyan-300'
+                          }`}
+                        >
+                          {backtestResult.netExpectancyR !== null &&
+                          backtestResult.netExpectancyR !== undefined
+                            ? `${backtestResult.netExpectancyR}R`
+                            : backtestResult.averageR !== null &&
+                                backtestResult.averageR !== undefined
+                              ? `${backtestResult.averageR}R`
+                              : '—'}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-500 truncate">
+                          毛{' '}
+                          {backtestResult.expectancyR !== null &&
+                          backtestResult.expectancyR !== undefined
+                            ? `${backtestResult.expectancyR}R`
+                            : '—'}
+                          {backtestResult.totalCostDragR !== null &&
+                          backtestResult.totalCostDragR !== undefined
+                            ? ` · 費 -${backtestResult.totalCostDragR}R`
+                            : ''}
+                        </div>
                       </div>
-                      <div className="mt-1 text-lg font-bold text-slate-100">
-                        {backtestResult.tradeCount ??
-                          backtestResult.totalTrades ??
-                          '資料不足'}
+
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          最大回撤 MDD
+                        </div>
+                        <div className="mt-1 text-lg font-extrabold text-rose-400">
+                          {backtestResult.netMaxDrawdownR !== null &&
+                          backtestResult.netMaxDrawdownR !== undefined
+                            ? `${backtestResult.netMaxDrawdownR}R`
+                            : backtestResult.maxDrawdownR !== null
+                              ? `${backtestResult.maxDrawdownR}R`
+                              : '—'}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-500">
+                          毛 MDD {backtestResult.maxDrawdownR !== null ? `${backtestResult.maxDrawdownR}R` : '—'}
+                        </div>
                       </div>
-                      <div className="mt-1 text-[11px] text-slate-400">
-                        多 {backtestResult.longCount ?? 0} / 空{' '}
-                        {backtestResult.shortCount ?? 0}
+
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          獲利因子 PF
+                        </div>
+                        <div className="mt-1 text-lg font-extrabold text-amber-300">
+                          {backtestResult.netProfitFactor !== null &&
+                          backtestResult.netProfitFactor !== undefined
+                            ? backtestResult.netProfitFactor
+                            : backtestResult.profitFactor !== null
+                              ? backtestResult.profitFactor
+                              : '—'}
+                        </div>
+                        <div className="mt-0.5 text-[10px] text-slate-500">
+                          毛 PF {backtestResult.profitFactor ?? '—'}
+                        </div>
                       </div>
-                    </div>
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        歷史紙上勝率 (淨 / 毛)
-                      </div>
-                      <div className="mt-1 text-lg font-bold text-slate-100">
-                        {(backtestResult.netWinRate ??
-                          backtestResult.winRate ??
-                          backtestResult.winRatePercent) !== null
-                          ? `${backtestResult.netWinRate ?? backtestResult.winRate ?? backtestResult.winRatePercent}%`
-                          : 'null (NO_TRADES)'}
-                      </div>
-                      <div className="mt-1 text-[10px] font-sans text-slate-400">
-                        毛勝率:{' '}
-                        {(backtestResult.winRate ??
-                          backtestResult.winRatePercent) !== null
-                          ? `${backtestResult.winRate ?? backtestResult.winRatePercent}%`
-                          : 'null'}
-                      </div>
-                    </div>
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        淨期望值 / 成本拖累
-                      </div>
-                      <div
-                        className={`mt-1 text-lg font-bold ${
-                          (backtestResult.netExpectancyR ??
-                            backtestResult.expectancyR ??
-                            0) > 0
-                            ? 'text-emerald-400'
-                            : 'text-sky-300'
-                        }`}
-                      >
-                        {backtestResult.netExpectancyR !== null &&
-                        backtestResult.netExpectancyR !== undefined
-                          ? `${backtestResult.netExpectancyR}R`
-                          : backtestResult.averageR !== null &&
-                              backtestResult.averageR !== undefined
-                            ? `${backtestResult.averageR}R`
-                            : 'null (NO_TRADES)'}
-                      </div>
-                      <div className="mt-1 text-[11px] text-slate-400">
-                        毛 Expectancy:{' '}
-                        {backtestResult.expectancyR !== null &&
-                        backtestResult.expectancyR !== undefined
-                          ? `${backtestResult.expectancyR}R`
-                          : 'null'}
-                        {backtestResult.totalCostDragR !== null &&
-                        backtestResult.totalCostDragR !== undefined
-                          ? ` · 成本 -${backtestResult.totalCostDragR}R`
-                          : ''}
-                      </div>
-                    </div>
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        最大回撤 (淨 / 毛)
-                      </div>
-                      <div className="mt-1 text-lg font-bold text-rose-400">
-                        {backtestResult.netMaxDrawdownR !== null &&
-                        backtestResult.netMaxDrawdownR !== undefined
-                          ? `${backtestResult.netMaxDrawdownR} R`
-                          : backtestResult.maxDrawdownR !== null
-                            ? `${backtestResult.maxDrawdownR} R`
-                            : 'null (NO_TRADES)'}
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-400">
-                        毛 MDD:{' '}
-                        {backtestResult.maxDrawdownR !== null
-                          ? `${backtestResult.maxDrawdownR}R`
-                          : 'null'}
-                      </div>
-                    </div>
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        盈虧因子 (淨 PF / 毛 PF)
-                      </div>
-                      <div className="mt-1 text-lg font-bold text-amber-300">
-                        {backtestResult.netProfitFactor !== null &&
-                        backtestResult.netProfitFactor !== undefined
-                          ? backtestResult.netProfitFactor
-                          : backtestResult.profitFactor !== null
-                            ? backtestResult.profitFactor
-                            : 'null (NO_TRADES)'}
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-400">
-                        毛 PF: {backtestResult.profitFactor ?? 'null'}
-                      </div>
-                    </div>
-                    <div className="border border-slate-800 bg-slate-950 p-3.5">
-                      <div className="font-sans text-xs text-slate-400">
-                        平均持倉時間 (avgHolding)
-                      </div>
-                      <div className="mt-1 text-sm font-bold text-slate-100">
-                        {backtestResult.averageHoldingTime ?? 'null (NO_TRADES)'}
+
+                      <div className="hud-metric-cell !py-3 !px-3">
+                        <div className="font-sans text-[11px] text-slate-400/80">
+                          平均持倉
+                        </div>
+                        <div className="mt-1 text-sm font-extrabold text-slate-100">
+                          {backtestResult.averageHoldingTime ?? '—'}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -7067,23 +7055,23 @@ export default function App() {
 
                 {/* Walk-Forward 3-Window Chronological Split Table */}
                 {backtestResult.walkForward && (
-                  <div className="border border-slate-800 bg-slate-950 p-4 space-y-3">
+                  <div className="pt-3 border-t border-cyan-400/15 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <h3 className="text-xs font-bold text-amber-300">
                           Walk-Forward 三階段時間切割驗證 (Training / Validation / Forward Test)
                         </h3>
                         <p className="text-[11px] text-slate-400">
-                          嚴格依照時間先後切割，禁止隨機打散時間序列 (noShufflingVerified=true)，且凍結規則版本 ({backtestResult.walkForward.frozenRuleVersion}) 禁止將 Forward Test 結果回流調參。
+                          嚴格依照時間先後切割，凍結規則版本 ({backtestResult.walkForward.frozenRuleVersion})，禁止 Forward Test 回流調參。
                         </p>
                       </div>
-                      <div className="text-[11px] font-mono text-emerald-400">
-                        chronologicalOrderVerified: TRUE · parameterFeedbackBlocked: TRUE
-                      </div>
+                      <span className="hud-skill-pill hud-skill-pill-green !py-0.5 !text-[10px] font-mono">
+                        Chronological Verified · No Leakage
+                      </span>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left text-xs font-mono tabular-nums">
-                        <thead className="border-b border-slate-800 text-slate-400">
+                        <thead className="border-b border-cyan-400/15 text-slate-400">
                           <tr>
                             <th className="py-2 px-2.5">階段 (Window)</th>
                             <th className="py-2 px-2.5">時間範圍 (startTime ~ endTime)</th>

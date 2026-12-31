@@ -98,99 +98,98 @@ export const DerivativesStructureCard: React.FC<
   return (
     <div
       id="derivatives-structure-panel"
-      className="@container apple-subcard p-4 space-y-3 overflow-hidden"
+      className="@container hud-glass p-4 space-y-3.5 overflow-hidden"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-          <h4 className="font-semibold text-[var(--apple-text-primary)] truncate">
+          <h4 className="font-bold text-slate-100 truncate">
             衍生品資金結構與清算流動性 ({symbol} · {analysis.timeframe})
           </h4>
           <span
-            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold shrink-0 ${regimeBadgeClass}`}
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${regimeBadgeClass}`}
           >
             {oiRegime.regimeLabelZh}
           </span>
         </div>
-        <span className="text-[11px] text-[var(--apple-text-secondary)]">
-          純結構輔助參考（不改變現有 SMC / 6-Gate 評分）
+        <span className="text-[11px] text-slate-400">
+          純結構輔助參考
         </span>
       </div>
 
-      {/* 3-Card Derivatives KPI Grid */}
-      <div className="grid grid-cols-1 gap-2.5 @xl:grid-cols-3 text-xs font-mono tabular-nums">
-        {/* OI x Price Quadrant */}
-        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-1">
-          <div className="font-sans text-[11px] text-slate-400 truncate">
-            OI × 價格四象限 ({oiRegime.sampleCount} 筆)
+      {/* Template 3: Frameless 3-Column Derivatives KPI Strip */}
+      <div className="hud-metric-strip">
+        <div className="grid grid-cols-1 @xl:grid-cols-3 hud-metric-divider text-xs font-mono tabular-nums">
+          <div className="hud-metric-cell space-y-1 min-w-0">
+            <div className="font-sans text-[11px] text-slate-400 truncate">
+              OI × 價格四象限 ({oiRegime.sampleCount} 筆)
+            </div>
+            <div className="text-sm font-bold text-slate-100 break-words">
+              {oiRegime.status === 'READY'
+                ? `價 ${oiRegime.priceChangePct !== null && oiRegime.priceChangePct >= 0 ? '+' : ''}${oiRegime.priceChangePct}% · OI ${oiRegime.oiChangePct !== null && oiRegime.oiChangePct >= 0 ? '+' : ''}${oiRegime.oiChangePct}%`
+                : '歷史 OI 資料缺失'}
+            </div>
+            <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
+              {oiRegime.interpretationZh}
+            </div>
           </div>
-          <div className="text-sm font-semibold text-slate-100 break-words">
-            {oiRegime.status === 'READY'
-              ? `價格 ${oiRegime.priceChangePct !== null && oiRegime.priceChangePct >= 0 ? '+' : ''}${oiRegime.priceChangePct}% · OI ${oiRegime.oiChangePct !== null && oiRegime.oiChangePct >= 0 ? '+' : ''}${oiRegime.oiChangePct}%`
-              : '歷史 OI 資料缺失'}
-          </div>
-          <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
-            {oiRegime.interpretationZh}
-          </div>
-        </div>
 
-        {/* CVD Active Flow */}
-        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-1">
-          <div className="font-sans text-[11px] text-slate-400 truncate">
-            主動成交累積 Delta (CVD · {cvd.barCount} 根)
+          <div className="hud-metric-cell space-y-1 min-w-0">
+            <div className="font-sans text-[11px] text-slate-400 truncate">
+              主動成交累積 Delta (CVD · {cvd.barCount} 根)
+            </div>
+            <div
+              className={`text-sm font-bold break-words ${
+                cvd.status !== 'READY'
+                  ? 'text-slate-300'
+                  : (cvd.netDeltaUsd ?? 0) >= 0
+                    ? 'text-emerald-400'
+                    : 'text-rose-400'
+              }`}
+            >
+              {cvd.status === 'READY' && cvd.netDeltaUsd !== null
+                ? `${formatCompactUsdSigned(cvd.netDeltaUsd)} · 買盤 ${cvd.takerBuyRatioPct}%`
+                : 'Taker Buy 資料缺失'}
+            </div>
+            <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
+              {cvd.divergenceLabelZh}
+            </div>
           </div>
-          <div
-            className={`text-sm font-semibold break-words ${
-              cvd.status !== 'READY'
-                ? 'text-slate-300'
-                : (cvd.netDeltaUsd ?? 0) >= 0
-                  ? 'text-emerald-400'
-                  : 'text-rose-400'
-            }`}
-          >
-            {cvd.status === 'READY' && cvd.netDeltaUsd !== null
-              ? `${formatCompactUsdSigned(cvd.netDeltaUsd)} · 買盤 ${cvd.takerBuyRatioPct}%`
-              : 'Taker Buy 資料缺失'}
-          </div>
-          <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
-            {cvd.divergenceLabelZh}
-          </div>
-        </div>
 
-        {/* Funding Trend & Squeeze Bias */}
-        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-3 space-y-1">
-          <div className="font-sans text-[11px] text-slate-400 truncate">
-            資金費率趨勢與擠壓傾向
-          </div>
-          <div
-            className={`text-sm font-semibold break-words ${
-              funding.squeezeBias === 'SHORT_SQUEEZE_RISK'
-                ? 'text-amber-300'
-                : funding.squeezeBias === 'LONG_SQUEEZE_RISK'
-                  ? 'text-rose-400'
-                  : 'text-slate-100'
-            }`}
-          >
-            {funding.status === 'READY' && funding.currentRate !== null
-              ? `${(funding.currentRate * 100).toFixed(4)}% (年化 ${funding.annualizedPct}%${
-                  funding.fundingIntervalHours
-                    ? ` · 每 ${funding.fundingIntervalHours}h`
-                    : ''
-                }${funding.fundingIntervalFallback ? ' · 8h fallback' : ''})`
-              : 'Funding 資料缺失'}
-          </div>
-          <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
-            {funding.squeezeLabelZh}
-            {funding.deltaBps !== null
-              ? ` · 較均值 ${funding.deltaBps >= 0 ? '+' : ''}${funding.deltaBps} bps`
-              : ''}
+          <div className="hud-metric-cell space-y-1 min-w-0">
+            <div className="font-sans text-[11px] text-slate-400 truncate">
+              資金費率趨勢與擠壓傾向
+            </div>
+            <div
+              className={`text-sm font-bold break-words ${
+                funding.squeezeBias === 'SHORT_SQUEEZE_RISK'
+                  ? 'text-amber-300'
+                  : funding.squeezeBias === 'LONG_SQUEEZE_RISK'
+                    ? 'text-rose-400'
+                    : 'text-slate-100'
+              }`}
+            >
+              {funding.status === 'READY' && funding.currentRate !== null
+                ? `${(funding.currentRate * 100).toFixed(4)}% (年化 ${funding.annualizedPct}%${
+                    funding.fundingIntervalHours
+                      ? ` · ${funding.fundingIntervalHours}h`
+                      : ''
+                  })`
+                : 'Funding 資料缺失'}
+            </div>
+            <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
+              {funding.squeezeLabelZh}
+              {funding.deltaBps !== null
+                ? ` · 較均值 ${funding.deltaBps >= 0 ? '+' : ''}${funding.deltaBps} bps`
+                : ''}
+            </div>
           </div>
         </div>
       </div>
 
       {/* CVD Mini Curve */}
       {cvd.status === 'READY' && cvdPoints.length >= 4 && (
-        <div className="rounded-xl border border-slate-800 bg-[#0e1017] p-2.5 space-y-1.5">
+        <div className="pt-2.5 border-t border-cyan-400/15 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300">
             <span className="font-sans text-slate-400">
               累積主動買賣差 (CVD) 走勢 ({cvdPoints.length} 根已確認 K 線)
