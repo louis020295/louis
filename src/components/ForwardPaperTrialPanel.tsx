@@ -74,9 +74,9 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
   const mddR = report?.maxDrawdownR ?? null;
 
   // 4 Go-Live Readiness Gates
-  const gateSample = paperClosed >= 30 || elapsedDays >= 30;
+  const gateSample = elapsedDays >= 30 && paperClosed >= 30;
   const gatePf = pf !== null && pf >= 1.15;
-  const gateMdd = mddR !== null ? Math.abs(mddR) <= 8.0 : paperClosed === 0;
+  const gateMdd = paperClosed > 0 && mddR !== null && Math.abs(mddR) <= 8.0;
   const gateWr = winRate !== null && winRate >= 45;
   const allGatesPassed = gateSample && gatePf && gateMdd && gateWr;
 
@@ -281,7 +281,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
                     : 'text-rose-400'
             }`}
           >
-            {mddR !== null ? `${Math.abs(mddR).toFixed(2)}R` : '0.00R'}
+            {mddR !== null && paperClosed > 0 ? `${Math.abs(mddR).toFixed(2)}R` : '數據不可得'}
           </div>
           <div className="mt-0.5 text-[11px] text-slate-400">上限 ≤ 8.0R</div>
         </div>
@@ -292,7 +292,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-bold text-slate-200 flex items-center gap-1.5">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            <span>實盤前 4 大達標檢核（全數通過才評估解鎖實盤小倉）</span>
+            <span>紙上前瞻 4 大達標檢核（僅供觀察，不代表可實盤）</span>
           </span>
           <span
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold border ${
@@ -301,12 +301,12 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
                 : 'border-amber-400/40 bg-amber-500/10 text-amber-300'
             }`}
           >
-            {allGatesPassed ? '✅ 已達實盤小倉評估標準' : '🔒 尚未達標 · 維持 PAPER ONLY'}
+            {allGatesPassed ? '紙上樣本已達觀察門檻' : '尚未達標 · 維持 PAPER ONLY'}
           </span>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-[11px]">
           {[
-            { ok: gateSample, label: '樣本充足（≥30 筆或滿 30 天）' },
+            { ok: gateSample, label: '樣本充足（滿 30 天且 ≥30 筆）' },
             { ok: gatePf, label: '實戰 Profit Factor ≥ 1.15' },
             { ok: gateMdd, label: '最大回撤 MDD ≤ 8.0R' },
             { ok: gateWr, label: '實戰勝率 ≥ 45%' },

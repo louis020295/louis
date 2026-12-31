@@ -2593,6 +2593,7 @@ export default function App() {
             exchange: selectedExchange,
             mode: 'live',
             runImmediateCycle: action === 'start' || action === 'resume',
+            windowDays: 30,
           }),
         });
         if (res.ok) {

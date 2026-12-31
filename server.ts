@@ -4726,11 +4726,13 @@ export async function createApp(options: CreateAppOptions = {}) {
       runImmediateCycle = true,
       maxSymbolsPerCycle = 6,
       simulateHttpStatus,
+      windowDays,
     } = (req.body ?? {}) as {
       exchange?: ExchangeId;
       runImmediateCycle?: boolean;
       maxSymbolsPerCycle?: number;
       simulateHttpStatus?: 429 | 503;
+      windowDays?: number;
     };
 
     try {
@@ -4763,6 +4765,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         exchange,
         runImmediateCycle: Boolean(runImmediateCycle),
         maxSymbolsPerCycle: Number(maxSymbolsPerCycle) || 6,
+        windowDays: Number(windowDays) === 30 ? 30 : undefined,
       });
       res.json(status);
     } catch (err) {
@@ -5498,6 +5501,7 @@ if (
               exchange: 'binance_usdm',
               runImmediateCycle: true,
               maxSymbolsPerCycle: 6,
+              windowDays: 30,
             })
             .catch((err) => {
               console.error('[PaperShadowMonitor] Auto-start warning:', err);
