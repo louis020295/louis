@@ -3281,15 +3281,15 @@ export default function App() {
             </a>
           </div>
 
-          {/* Zone 2: Streamlined 4-Tab Core Navigation */}
-          <nav className="apple-segmented-track flex items-center gap-1 text-xs font-medium text-slate-400 order-3 xl:order-2 w-full xl:w-auto max-w-full overflow-x-auto">
+          {/* Zone 2: Streamlined 4-Tab 3D Game HUD Navigation */}
+          <nav className="flex items-center gap-1.5 rounded-2xl border border-sky-400/20 bg-slate-950/85 p-1 text-xs font-medium text-slate-400 order-3 xl:order-2 w-full xl:w-auto max-w-full overflow-x-auto shadow-inner">
             <button
               type="button"
               onClick={() => setActiveSection('radar')}
-              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`hud-nav-pill px-3.5 py-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'radar'
-                  ? 'apple-segmented-pill-active font-bold text-sky-200'
-                  : 'hover:text-slate-100'
+                  ? 'hud-nav-pill-active'
+                  : 'text-slate-400'
               }`}
             >
               ⚡ 量化獵手終端
@@ -3303,10 +3303,10 @@ export default function App() {
                   executeBacktest(selectedSymbol, selectedTimeframe);
                 }
               }}
-              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`hud-nav-pill px-3.5 py-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'backtest'
-                  ? 'apple-segmented-pill-active font-bold text-sky-200'
-                  : 'hover:text-slate-100'
+                  ? 'hud-nav-pill-active'
+                  : 'text-slate-400'
               }`}
             >
               📊 無前視回測
@@ -3318,10 +3318,10 @@ export default function App() {
                 fetchPaperLedger();
                 void fetchPaperMonitorAll('30d', selectedExchange);
               }}
-              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`hud-nav-pill px-3.5 py-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'paper_ledger'
-                  ? 'apple-segmented-pill-active font-bold text-sky-200'
-                  : 'hover:text-slate-100'
+                  ? 'hud-nav-pill-active'
+                  : 'text-slate-400'
               }`}
             >
               📒 模擬帳本 · 30天紀錄 ({paperLedger.length})
@@ -3332,10 +3332,10 @@ export default function App() {
                 setActiveSection('position_sentinel');
                 void fetchPositionSentinelStatus();
               }}
-              className={`px-3.5 py-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`hud-nav-pill px-3.5 py-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                 activeSection === 'position_sentinel'
-                  ? 'apple-segmented-pill-active font-bold text-sky-200'
-                  : 'hover:text-slate-100'
+                  ? 'hud-nav-pill-active'
+                  : 'text-slate-400'
               }`}
             >
               🛡️ 持倉哨兵 ({positionSentinelStatus?.summary.totalTracked ?? 0}
@@ -3348,7 +3348,7 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Zone 3: Exchange Pill + Settings + Neon Scan CTA */}
+          {/* Zone 3: Exchange Pill + Settings + 3D Arcade Scan Trigger */}
           <div className="flex items-center gap-2 shrink-0 order-2 xl:order-3">
             <button
               type="button"
@@ -3356,10 +3356,10 @@ export default function App() {
                 setSettingsHubTab('settings');
                 setSettingsModalOpen(true);
               }}
-              className="hidden md:inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-mono text-slate-300 hover:border-sky-400/50 hover:text-sky-200 transition cursor-pointer"
+              className="hud-btn-secondary hidden md:inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-mono cursor-pointer"
               title="切換交易所或檢視系統設定"
             >
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 cyber-pulse-dot" />
               <span>
                 {dataMode === 'demo'
                   ? 'DEMO 模式'
@@ -3376,7 +3376,7 @@ export default function App() {
                 setSettingsHubTab('settings');
                 setSettingsModalOpen(true);
               }}
-              className="flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-400/60 hover:text-sky-200 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              className="hud-btn-secondary flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
               <span className="hidden sm:inline">設定</span>
@@ -3385,7 +3385,7 @@ export default function App() {
               type="button"
               onClick={() => executeMarketScan()}
               disabled={scanLoading}
-              className="cyber-neon-btn flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+              className="hud-btn-primary flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${scanLoading ? 'animate-spin' : ''}`}
@@ -5464,12 +5464,16 @@ export default function App() {
                         </div>
 
                         <div
-                          className={`grid grid-cols-1 gap-3 items-start ${
-                            smcOfLayoutMode === 'split' ? '@3xl:grid-cols-2' : ''
+                          className={`grid grid-cols-1 gap-4 items-start ${
+                            smcOfLayoutMode === 'split' ? '@3xl:grid-cols-12' : ''
                           }`}
                         >
                           {smcOfLayoutMode !== 'of_only' && (
-                            <div className="space-y-2.5 min-w-0">
+                            <div
+                              className={`space-y-2.5 min-w-0 ${
+                                smcOfLayoutMode === 'split' ? '@3xl:col-span-8' : ''
+                              }`}
+                            >
                               {multiChartSplit ? (
                                 <div className="grid grid-cols-1 gap-3">
                                   <KlineSmcChart
@@ -5600,7 +5604,11 @@ export default function App() {
                           )}
 
                           {smcOfLayoutMode !== 'smc_only' && (
-                            <div className="min-w-0">
+                            <div
+                              className={`min-w-0 ${
+                                smcOfLayoutMode === 'split' ? '@3xl:col-span-4' : ''
+                              }`}
+                            >
                               <OrderFlowPanel
                                 orderFlow={symbolDetail.orderFlowAnalysis}
                                 confluence={
@@ -6112,48 +6120,51 @@ export default function App() {
           </section>
         )}
 
-        {/* SECTION 3: Phase 4 Lookahead-Free Deterministic & Walk-Forward Backtest + SQLite Reports */}
+        {/* SECTION 3: Phase 4 Lookahead-Free Deterministic & Walk-Forward Backtest Arena */}
         {activeSection === 'backtest' && (
-          <section className="order-3 border border-slate-800 bg-slate-900/30 p-6 space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
-              <div>
-                <h2 className="text-base font-bold text-slate-100">
-                  Phase 4：SMC/ICT 訊號品質回測、Walk-Forward 三階段時間序列驗證與紙上帳本整合
+          <section className="order-3 hud-panel rounded-2xl p-5 sm:p-6 space-y-6 overflow-hidden">
+            <div className="cyber-scanline absolute top-0 left-0 right-0" />
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-400/20 pb-4">
+              <div className="space-y-1">
+                <h2 className="text-base sm:text-lg font-extrabold tracking-tight bg-gradient-to-r from-emerald-300 via-sky-300 to-violet-300 bg-clip-text text-transparent">
+                  📊 無前視回測模擬競技場（Lookahead-Free &amp; Walk-Forward Arena）
                 </h2>
                 <p className="text-xs text-slate-400">
-                  嚴格禁止前視偏差 (Lookahead-Free: baseline = klines.slice(i - 30, i))，僅計入 EVALUATED + LONG/SHORT CANDIDATE + 最終多空交易候選訊號；維持 PAPER ONLY / LIVE ORDERS DISABLED / NEVER AUTO-PLACE ORDERS。
+                  嚴格零前視偏差驗證 · 僅計入已收盤結構與完整閘門訊號 · 全程鎖定 PAPER ONLY。
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-mono text-slate-300">
-                  標的: <strong>{selectedSymbol}</strong> · 交易所:{' '}
-                  <strong>{selectedExchange}</strong> · 週期:
+                <span className="text-xs font-mono text-slate-300 rounded-xl border border-slate-800 bg-slate-950/80 px-2.5 py-1.5">
+                  標的: <strong className="text-sky-300">{selectedSymbol}</strong> · 交易所:{' '}
+                  <strong className="text-emerald-300">{selectedExchange}</strong>
                 </span>
-                {(['15m', '1h', '4h', '5m'] as Timeframe[]).map((tf) => (
-                  <button
-                    key={tf}
-                    type="button"
-                    onClick={() => setSelectedTimeframe(tf)}
-                    className={`px-2.5 py-1 text-xs font-mono border cursor-pointer ${
-                      selectedTimeframe === tf
-                        ? 'border-amber-400 bg-amber-500/20 text-amber-200 font-bold'
-                        : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {tf}
-                  </button>
-                ))}
+                <div className="flex items-center gap-1 rounded-xl border border-slate-800 bg-slate-950/90 p-1">
+                  {(['15m', '1h', '4h', '5m'] as Timeframe[]).map((tf) => (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setSelectedTimeframe(tf)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono cursor-pointer transition ${
+                        selectedTimeframe === tf
+                          ? 'hud-nav-pill-active'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {tf}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() =>
                     executeBacktest(selectedSymbol, selectedTimeframe, false)
                   }
                   disabled={backtestLoading}
-                  className="rounded bg-amber-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-50 cursor-pointer"
+                  className="hud-btn-primary rounded-xl px-4 py-2 text-xs disabled:opacity-50 cursor-pointer"
                 >
                   {backtestLoading
                     ? '回測計算中...'
-                    : '執行無前視 + Walk-Forward 回測'}
+                    : '⚡ 啟動無前視 + Walk-Forward 回測'}
                 </button>
                 <button
                   type="button"
@@ -6161,15 +6172,15 @@ export default function App() {
                     executeBacktest(selectedSymbol, selectedTimeframe, true)
                   }
                   disabled={backtestLoading}
-                  className="rounded border border-emerald-500/50 bg-emerald-500/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer"
+                  className="hud-btn-secondary rounded-xl px-3.5 py-2 text-xs font-bold text-emerald-300 disabled:opacity-50 cursor-pointer"
                 >
-                  執行回測並寫入紙上帳本
+                  回測並寫入帳本
                 </button>
               </div>
             </div>
 
             {/* Net Cost Config, Extended Bar Limit & Portfolio Benchmark Bar */}
-            <div className="border border-slate-800 bg-slate-950/90 p-3.5 text-xs font-mono space-y-3">
+            <div className="rounded-2xl border border-sky-400/20 bg-slate-950/85 p-4 text-xs font-mono space-y-3 shadow-inner">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-slate-400 font-sans font-semibold">
@@ -7444,17 +7455,18 @@ export default function App() {
               }}
             />
 
-            <div className="cyber-glass rounded-2xl p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+            <div className="hud-panel rounded-2xl p-5 sm:p-6 space-y-5 overflow-hidden">
+            <div className="cyber-scanline absolute top-0 left-0 right-0" />
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-sky-400/20 pb-4">
               <div>
-                <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                  <BookOpen className="h-4 w-4 text-amber-400" />
+                <h2 className="text-base font-extrabold text-white flex items-center gap-2">
+                  <BookOpen className="h-4 w-4 text-sky-400" />
                   <span>
-                    SQLite 持久化紙上交易觀察帳本 (Paper Trading Ledger — PAPER ONLY / LIVE ORDERS DISABLED)
+                    SQLite + Firestore 持久化紙上交易帳本（PAPER ONLY）
                   </span>
                 </h2>
                 <p className="text-xs text-slate-400">
-                  僅供紙上結構驗證與 R 值統計追蹤，每次全市場掃描自動以最新公開價格更新未實現 R 值，絕不執行任何實盤下單。
+                  僅供紙上結構驗證與 R 值統計追蹤，每次掃描自動更新未實現 R 值，絕不執行任何實盤下單。
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -7462,16 +7474,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={recordPaperObservation}
-                    className="rounded bg-amber-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer"
+                    className="hud-btn-primary rounded-xl px-3.5 py-2 text-xs cursor-pointer"
                   >
-                    將目前選取標的 ({symbolDetail.symbol}) 登記至紙上帳本
+                    將 {symbolDetail.symbol} 登記至紙上帳本
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={fetchPaperLedger}
                   disabled={ledgerLoading}
-                  className="rounded border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 hover:bg-slate-800 cursor-pointer"
+                  className="hud-btn-secondary rounded-xl px-3 py-2 text-xs cursor-pointer"
                 >
                   重新整理帳本
                 </button>

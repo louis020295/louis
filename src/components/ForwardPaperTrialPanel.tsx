@@ -81,7 +81,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
   const allGatesPassed = gateSample && gatePf && gateMdd && gateWr;
 
   return (
-    <div className="cyber-glass rounded-2xl p-4 sm:p-5 space-y-4 relative overflow-hidden">
+    <div className="hud-panel rounded-2xl p-4 sm:p-5 space-y-4 overflow-hidden">
       <div className="cyber-scanline absolute top-0 left-0 right-0" />
 
       {/* Header & Controls */}
@@ -90,12 +90,12 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <CalendarClock className="h-4 w-4 text-sky-400" />
             <h3 className="text-sm sm:text-base font-extrabold text-white tracking-tight">
-              30 天實時模擬前瞻紀錄艙（Forward Paper Trial）
+              30 天實時模擬前瞻任務艙（Forward Paper Mission HUD）
             </h3>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
                 isRunning
-                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300'
+                  ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300 shadow-[0_0_12px_-3px_rgba(52,211,153,0.6)]'
                   : isPaused
                     ? 'border-amber-400/50 bg-amber-500/15 text-amber-300'
                     : 'border-slate-700 bg-slate-900 text-slate-400'
@@ -160,14 +160,14 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           ) : null}
         </div>
 
-        {/* Action Buttons */}
+        {/* 3D Tactile Action Controls */}
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           {!isRunning && !isPaused && (
             <button
               type="button"
               disabled={loading}
               onClick={onStart}
-              className="cyber-neon-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
+              className="hud-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs disabled:opacity-50 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5" />
               <span>{loading ? '啟動中...' : '啟動 30 天自動紀錄'}</span>
@@ -178,7 +178,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
               type="button"
               disabled={loading}
               onClick={onResume}
-              className="cyber-neon-btn inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-50 cursor-pointer"
+              className="hud-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs disabled:opacity-50 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5" />
               <span>{loading ? '恢復中...' : '恢復自動紀錄'}</span>
@@ -189,7 +189,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
               type="button"
               disabled={loading}
               onClick={onPause}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-50 cursor-pointer"
+              className="hud-btn-amber inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs disabled:opacity-50 cursor-pointer"
             >
               <Pause className="h-3.5 w-3.5" />
               <span>暫停紀錄</span>
@@ -208,7 +208,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
                 }),
               }).finally(() => onRefresh());
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/45 bg-sky-500/15 px-3 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 cursor-pointer"
+            className="hud-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-sky-200 disabled:opacity-50 cursor-pointer"
             title="立即執行一次收盤訊號掃描並同步寫入 Firestore 雲端"
           >
             <span>⚡ 立即收盤掃描</span>
@@ -217,7 +217,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
             type="button"
             disabled={loading}
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-slate-900/80 px-3 py-2 text-xs font-medium text-slate-200 hover:border-sky-400/50 hover:text-sky-200 disabled:opacity-50 cursor-pointer"
+            className="hud-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>更新數據</span>
@@ -225,13 +225,13 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
         </div>
       </div>
 
-      {/* 30-Day Progress Bar */}
-      <div className="rounded-xl border border-slate-800/80 bg-slate-950/75 p-3 space-y-2">
+      {/* 30-Day Game XP Mission Progress Bar */}
+      <div className="rounded-2xl border border-sky-400/20 bg-slate-950/85 p-3.5 space-y-2 shadow-inner">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-slate-200">
-            30 天前瞻驗證進度：
+          <span className="font-extrabold text-slate-100">
+            🎮 30 天實戰驗證任務進度：
             <strong className="ml-1 font-mono text-sky-300">
-              第 {elapsedDays.toFixed(1)} / 30 天（{progressPct}%）
+              DAY {elapsedDays.toFixed(1)} / 30（{progressPct}%）
             </strong>
           </span>
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
@@ -243,17 +243,17 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
             </span>
           </div>
         </div>
-        <div className="h-2 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-800">
+        <div className="h-3 w-full rounded-full bg-slate-900 overflow-hidden border border-slate-700/80 p-0.5">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-sky-400 to-violet-400 transition-all duration-500"
-            style={{ width: `${Math.max(progressPct, isRunning ? 3 : 0)}%` }}
+            className="hud-xp-shimmer h-full rounded-full bg-gradient-to-r from-emerald-400 via-sky-400 to-violet-400 transition-all duration-500 shadow-[0_0_12px_rgba(56,189,248,0.6)]"
+            style={{ width: `${Math.max(progressPct, isRunning ? 4 : 0)}%` }}
           />
         </div>
       </div>
 
-      {/* 5 Neon KPI Cards (30d Window) */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/75 p-3">
+      {/* 5 3D Floating HUD KPI Pods (30d Window) */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400">30d 記錄 / 已結算</div>
           <div className="mt-1 font-mono text-base font-extrabold text-white tabular-nums">
             {paperOpened} <span className="text-xs font-normal text-slate-500">/ {paperClosed} 筆</span>
@@ -263,7 +263,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           </div>
         </div>
 
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/75 p-3">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400">30d 實戰勝率</div>
           <div
             className={`mt-1 font-mono text-base font-extrabold tabular-nums ${
@@ -281,7 +281,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           <div className="mt-0.5 text-[11px] text-slate-400">門檻 ≥ 45%</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/75 p-3">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400">30d 獲利因子 (PF)</div>
           <div
             className={`mt-1 font-mono text-base font-extrabold tabular-nums ${
@@ -299,7 +299,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           <div className="mt-0.5 text-[11px] text-slate-400">門檻 ≥ 1.15</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/75 p-3">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400">30d 單筆期望值</div>
           <div
             className={`mt-1 font-mono text-base font-extrabold tabular-nums ${
@@ -315,7 +315,7 @@ export const ForwardPaperTrialPanel: React.FC<ForwardPaperTrialPanelProps> = ({
           <div className="mt-0.5 text-[11px] text-slate-400">含手續費與滑點</div>
         </div>
 
-        <div className="rounded-xl border border-slate-800/80 bg-slate-950/75 p-3 col-span-2 lg:col-span-1">
+        <div className="hud-pod rounded-2xl p-3 col-span-2 lg:col-span-1">
           <div className="text-slate-400">30d 最大回撤 (MDD)</div>
           <div
             className={`mt-1 font-mono text-base font-extrabold tabular-nums ${

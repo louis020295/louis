@@ -49,41 +49,51 @@ const RadialGauge: React.FC<{
 
   return (
     <div
-      className={`rounded-xl p-3 flex flex-col items-center gap-1.5 border transition ${
+      className={`hud-pod rounded-2xl p-3 flex flex-col items-center gap-1.5 ${
         active
-          ? 'bg-slate-900/90 border-sky-400/45 shadow-[0_0_20px_-8px_rgba(56,189,248,0.5)]'
-          : 'bg-slate-950/75 border-slate-800/80 opacity-85'
+          ? 'border-sky-400/55 shadow-[0_0_26px_-6px_rgba(56,189,248,0.55)]'
+          : 'opacity-90'
       }`}
     >
       <div className="relative">
-        <svg width="68" height="68" viewBox="0 0 68 68">
+        <svg width="74" height="74" viewBox="0 0 74 74">
           <circle
-            cx="34"
-            cy="34"
+            cx="37"
+            cy="37"
+            r="34"
+            fill="none"
+            stroke={active ? strokeHex : 'rgba(148,163,184,0.2)'}
+            strokeOpacity={active ? '0.45' : '0.25'}
+            strokeWidth="1.2"
+            strokeDasharray="3 5"
+          />
+          <circle
+            cx="37"
+            cy="37"
             r={r}
             fill="none"
             stroke="rgba(148,163,184,0.14)"
-            strokeWidth="5.5"
+            strokeWidth="6"
           />
           <circle
-            cx="34"
-            cy="34"
+            cx="37"
+            cy="37"
             r={r}
             fill="none"
             stroke={strokeHex}
-            strokeWidth="5.5"
+            strokeWidth="6"
             strokeLinecap="round"
             strokeDasharray={circ.toFixed(1)}
             strokeDashoffset={offset.toFixed(1)}
-            transform="rotate(-90 34 34)"
-            style={{ filter: `drop-shadow(0 0 6px ${strokeHex})` }}
+            transform="rotate(-90 37 37)"
+            style={{ filter: `drop-shadow(0 0 7px ${strokeHex})` }}
           />
           <text
-            x="34"
-            y="39"
+            x="37"
+            y="42"
             textAnchor="middle"
             fill="#f8fafc"
-            fontSize="14"
+            fontSize="15"
             fontWeight="800"
             className="font-mono tabular-nums"
           >
@@ -92,7 +102,7 @@ const RadialGauge: React.FC<{
         </svg>
       </div>
       <div className="text-center">
-        <div className="text-xs font-bold text-slate-100 leading-tight">{label}</div>
+        <div className="text-xs font-extrabold text-slate-100 leading-tight">{label}</div>
         <div className="text-[11px] text-slate-400 mt-0.5 leading-tight">{sublabel}</div>
       </div>
     </div>
@@ -157,9 +167,9 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
 
   return (
     <div className="space-y-3">
-      {/* Top 5-Card Cyber Quant Neon KPI Telemetry Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
-        <div className="cyber-glass rounded-xl p-3 relative overflow-hidden">
+      {/* Top 5-Card 3D Interactive HUD KPI Telemetry Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="cyber-scanline absolute top-0 left-0 right-0" />
           <div className="text-slate-400 flex items-center justify-between">
             <span>焦點合約標的</span>
@@ -183,7 +193,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
           )}
         </div>
 
-        <div className="cyber-glass rounded-xl p-3">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400">紅綠燈決策評級</div>
           <div className={`text-sm sm:text-base font-extrabold mt-1 ${lightColorCls}`}>{lightText}</div>
           <div className="text-[11px] text-slate-400 mt-0.5 truncate">
@@ -191,7 +201,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
           </div>
         </div>
 
-        <div className="cyber-glass rounded-xl p-3">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400">對 BTC 相對強弱 (RS)</div>
           <div
             className={`text-base font-extrabold font-mono tabular-nums mt-1 ${
@@ -209,7 +219,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
           </div>
         </div>
 
-        <div className="cyber-glass rounded-xl p-3">
+        <div className="hud-pod rounded-2xl p-3">
           <div className="text-slate-400 flex items-center gap-1">
             <Activity className="w-3.5 h-3.5 text-sky-400" />
             <span>已保存回測基準</span>
@@ -223,7 +233,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
           </div>
         </div>
 
-        <div className="cyber-glass rounded-xl p-3 col-span-2 lg:col-span-1">
+        <div className="hud-pod rounded-2xl p-3 col-span-2 lg:col-span-1">
           <div className="text-slate-400 flex items-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
             <span>OMS 安全防護</span>
@@ -236,7 +246,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
       </div>
 
       {/* 4 Glowing Radial Playbook Gauges + MTF Alignment Bar */}
-      <div className="cyber-glass rounded-2xl p-4 space-y-3">
+      <div className="hud-panel rounded-2xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-sky-400" />

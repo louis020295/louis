@@ -106,7 +106,7 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
   }
 
   const width = compact ? 540 : 820;
-  const height = compact ? 225 : 290;
+  const height = compact ? 260 : 440;
   const padTop = 22;
   const padBottom = 26;
   const padLeft = 10;

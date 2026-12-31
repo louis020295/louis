@@ -268,18 +268,19 @@ export const PositionSentinelPanel: React.FC<PositionSentinelPanelProps> = ({
   return (
     <section
       id="position-sentinel-panel"
-      className="order-3 space-y-5 border border-slate-800 bg-slate-950/90 p-5"
+      className="order-3 hud-panel rounded-2xl p-5 sm:p-6 space-y-5 overflow-hidden"
     >
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
       {/* Header & Primary Controls */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-sky-400/20 pb-4">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" />
-            <h2 className="text-base font-bold text-slate-100">
-              持倉趨勢即時守護哨兵 (Position Sentinel)
+            <h2 className="text-base sm:text-lg font-extrabold tracking-tight bg-gradient-to-r from-emerald-300 via-sky-300 to-violet-300 bg-clip-text text-transparent">
+              🛡️ 持倉趨勢戰術護盾哨兵（Position Sentinel HUD）
             </h2>
-            <span className="font-mono text-[11px] text-amber-300">
-              {TRADING_SAFETY_FLAGS.mode} · 僅監控預警，絕不自動下單平倉
+            <span className="rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-300">
+              {TRADING_SAFETY_FLAGS.mode} · 僅監控預警，絕不自動平倉
             </span>
           </div>
           <p className="text-xs text-slate-400">
@@ -330,74 +331,74 @@ export const PositionSentinelPanel: React.FC<PositionSentinelPanelProps> = ({
             type="button"
             disabled={loading}
             onClick={() => void onRefreshCheck()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="hud-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-sky-200 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             <RefreshCw
               className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
             />
-            <span>立即檢查</span>
+            <span>立即掃描守護</span>
           </button>
           <button
             type="button"
             disabled={loading}
             onClick={() => void onImportPaper()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="hud-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-medium disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            <Activity className="h-3.5 w-3.5 text-amber-400" />
-            <span>同步紙上 OPEN 持倉</span>
+            <Activity className="h-3.5 w-3.5 text-emerald-400" />
+            <span>同步紙上持倉</span>
           </button>
           <button
             type="button"
             onClick={openAddFormWithDefaults}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-400 cursor-pointer whitespace-nowrap"
+            className="hud-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs cursor-pointer whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
-            <span>新增追蹤持倉</span>
+            <span>新增守護持倉</span>
           </button>
           <button
             type="button"
             onClick={() => setShowSettings((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap ${
               showSettings
-                ? 'border-amber-400/60 bg-amber-500/15 text-amber-200'
-                : 'border-slate-700 bg-slate-900 text-slate-300 hover:text-slate-100'
+                ? 'hud-nav-pill-active'
+                : 'hud-btn-secondary'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>哨兵參數設定</span>
+            <span>哨兵參數</span>
           </button>
         </div>
       </div>
 
-      {/* Summary KPI Strip */}
+      {/* 5 Interactive 3D Tactical Shield KPI Pods */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-        <div className="border border-slate-800 bg-slate-900/40 px-3.5 py-2.5">
-          <div className="text-[11px] text-slate-400">守護中持倉</div>
-          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-slate-100">
+        <div className="hud-pod rounded-2xl px-4 py-3">
+          <div className="text-[11px] text-slate-400">🛡️ 守護中持倉</div>
+          <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-white">
             {summary.totalTracked}
           </div>
         </div>
-        <div className="border border-slate-800 bg-slate-900/40 px-3.5 py-2.5">
-          <div className="text-[11px] text-emerald-300">趨勢延續</div>
-          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-emerald-300">
+        <div className="hud-pod rounded-2xl px-4 py-3">
+          <div className="text-[11px] text-emerald-300">🟢 趨勢延續</div>
+          <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-emerald-300">
             {summary.intactCount}
           </div>
         </div>
-        <div className="border border-slate-800 bg-slate-900/40 px-3.5 py-2.5">
-          <div className="text-[11px] text-amber-300">動能轉弱</div>
-          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-amber-300">
+        <div className="hud-pod rounded-2xl px-4 py-3">
+          <div className="text-[11px] text-amber-300">🟡 動能轉弱</div>
+          <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-amber-300">
             {summary.fadingCount}
           </div>
         </div>
-        <div className="border border-slate-800 bg-slate-900/40 px-3.5 py-2.5">
-          <div className="text-[11px] text-orange-300">早期反轉預警</div>
-          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-orange-300">
+        <div className="hud-pod rounded-2xl px-4 py-3">
+          <div className="text-[11px] text-orange-300">🟠 早期反轉預警</div>
+          <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-orange-300">
             {summary.earlyReversalCount}
           </div>
         </div>
-        <div className="border border-slate-800 bg-slate-900/40 px-3.5 py-2.5">
-          <div className="text-[11px] text-rose-300">結構失效</div>
-          <div className="mt-1 font-mono text-xl font-bold tabular-nums text-rose-300">
+        <div className="hud-pod rounded-2xl px-4 py-3">
+          <div className="text-[11px] text-rose-300">🔴 結構失效警報</div>
+          <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-rose-300">
             {summary.thesisBrokenCount}
           </div>
         </div>
@@ -407,7 +408,7 @@ export const PositionSentinelPanel: React.FC<PositionSentinelPanelProps> = ({
       {showAddForm && (
         <form
           onSubmit={(e) => void handleSubmitAdd(e)}
-          className="border border-amber-500/40 bg-slate-900/60 p-4 space-y-3"
+          className="hud-panel rounded-2xl p-4 space-y-3"
         >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-semibold text-amber-200">
