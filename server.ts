@@ -80,6 +80,7 @@ import {
 import { generateGeminiExplanation } from './server/services/GeminiExplainService.ts';
 import { PaperShadowMonitor } from './server/services/PaperShadowMonitor.ts';
 import { FirestorePaperSync } from './server/services/FirestorePaperSync.ts';
+import { RealtimeKlineWsService } from './server/services/RealtimeKlineWsService.ts';
 import { PositionSentinelService } from './server/services/PositionSentinelService.ts';
 import { SignalOutcomeTracker } from './server/services/SignalOutcomeTracker.ts';
 import { SmcBatchScanService } from './server/services/SmcBatchScanService.ts';
@@ -439,6 +440,91 @@ export async function createApp(options: CreateAppOptions = {}) {
     }, 60_000);
     syncTimer.unref?.();
   }
+
+  let lastTickCompletedAtMs = 0;
+  let tickInFlight = false;
+  const runBarCloseTickCycle = async (opts?: {
+    maxSymbolsPerCycle?: number;
+    source?: string;
+    exchange?: ExchangeId;
+  }) => {
+    if (tickInFlight) {
+      return { skipped: true, reason: 'TICK_ALREADY_IN_FLIGHT' };
+    }
+    tickInFlight = true;
+    try {
+      if (firestorePaperSync.isEnabled() && !firestorePaperSync.getCloudMeta()) {
+        await firestorePaperSync.hydrate().catch(() => {});
+      }
+      const stBefore = paperShadowMonitor.getStatus();
+      const targetExchange =
+        opts?.exchange ??
+        (firestorePaperSync.getCloudMeta()?.exchange as ExchangeId | undefined) ??
+        stBefore.exchange;
+      if (stBefore.workerState !== 'RUNNING') {
+        await paperShadowMonitor.start({
+          exchange: targetExchange,
+          runImmediateCycle: false,
+          maxSymbolsPerCycle: opts?.maxSymbolsPerCycle ?? 12,
+        });
+      }
+      const cycleStatus = await paperShadowMonitor.runSingleCycle({
+        maxSymbolsToEvaluate: opts?.maxSymbolsPerCycle ?? 12,
+      });
+
+      const localSignals = paperMonitorDb.listTrackedSignals({
+        exchange: cycleStatus.exchange,
+        includeBlocked: true,
+        limit: 150,
+      });
+      const localLedger = db.listPaperLedgerEntries(150);
+      await firestorePaperSync.syncSignals(localSignals);
+      await firestorePaperSync.syncLedgerEntries(localLedger);
+      await firestorePaperSync.saveTrialMeta({
+        running: cycleStatus.workerState === 'RUNNING',
+        exchange: cycleStatus.exchange,
+        startedAt: cycleStatus.startedAt,
+      });
+
+      if (latestLiveCandidates.length > 0) {
+        void externalNotificationService
+          .dispatchCandidates({
+            candidates: latestLiveCandidates,
+            mode: 'live',
+            isDemo: false,
+          })
+          .catch(() => {});
+      }
+
+      lastTickCompletedAtMs = Date.now();
+      return {
+        skipped: false,
+        source: opts?.source ?? 'manual',
+        exchange: cycleStatus.exchange,
+        workerState: cycleStatus.workerState,
+        lastScanAt: cycleStatus.lastScanAt,
+        signalsSynced: localSignals.length,
+        ledgerSynced: localLedger.length,
+        cloudSync: firestorePaperSync.getStatus(),
+      };
+    } finally {
+      tickInFlight = false;
+    }
+  };
+
+  const realtimeKlineWs = new RealtimeKlineWsService({
+    disabled: Boolean(options.skipViteMiddleware || process.env.NODE_ENV === 'test'),
+    onBarClose: async (evt) => {
+      const st = paperShadowMonitor.getStatus();
+      if (st.workerState === 'RUNNING' || firestorePaperSync.getCloudMeta()?.running) {
+        await runBarCloseTickCycle({
+          maxSymbolsPerCycle: Math.min(16, Math.max(8, evt.symbols.length)),
+          source: `ws_bar_close_${evt.timeframe}`,
+        });
+      }
+    },
+  });
+  realtimeKlineWs.start();
 
   let latestLiveCandidates: ScannedCandidate[] = [];
   const externalNotificationService = new ExternalNotificationService({
@@ -1320,7 +1406,18 @@ export async function createApp(options: CreateAppOptions = {}) {
           hasCachedData: hasCached,
         });
 
-        const k15mCached = symKlines?.['15m'] ?? [];
+        const requestedTfRaw = String(req.query.timeframe ?? '15m');
+        const scanPlaybookTf: Timeframe =
+          requestedTfRaw === '5m' ||
+          requestedTfRaw === '15m' ||
+          requestedTfRaw === '1h' ||
+          requestedTfRaw === '4h'
+            ? requestedTfRaw
+            : '15m';
+        const tfKlinesCached =
+          symKlines?.[scanPlaybookTf] && symKlines[scanPlaybookTf]!.length >= 8
+            ? symKlines[scanPlaybookTf]!
+            : symKlines?.['15m'] ?? [];
         const cachedSmcEntry = atomicSmcMap.get(candidateItem.symbol) as
           | Partial<SmcAnalysisResult>
           | undefined;
@@ -1329,28 +1426,27 @@ export async function createApp(options: CreateAppOptions = {}) {
             ? cachedSmcEntry.atr14
             : null;
         const cachedIfvg =
-          k15mCached.length >= 6
-            ? detectInverseFairValueGaps(k15mCached, { atr14: cachedAtr })
+          tfKlinesCached.length >= 6
+            ? detectInverseFairValueGaps(tfKlinesCached, { atr14: cachedAtr })
             : cachedSmcEntry?.ifvgAnalysis ?? null;
         const cachedIct =
-          cachedSmcEntry?.ictAnalysis ??
-          (k15mCached.length >= 12
+          tfKlinesCached.length >= 12
             ? analyzeIctConcepts({
                 symbol: candidateItem.symbol,
-                timeframe: '15m',
-                klines: k15mCached,
+                timeframe: scanPlaybookTf,
+                klines: tfKlinesCached,
                 atr14: cachedAtr,
                 premiumDiscount: cachedSmcEntry?.premiumDiscount ?? null,
                 fvg: cachedSmcEntry?.fvg ?? null,
                 ifvgAnalysis: cachedIfvg,
               })
-            : null);
+            : cachedSmcEntry?.ictAnalysis ?? null;
         const cachedOf =
-          k15mCached.length >= 8
+          tfKlinesCached.length >= 8
             ? analyzeOrderFlow({
                 symbol: candidateItem.symbol,
-                timeframe: '15m',
-                klines: k15mCached,
+                timeframe: scanPlaybookTf,
+                klines: tfKlinesCached,
                 atr14: cachedAtr,
               })
             : null;
@@ -2536,6 +2632,12 @@ export async function createApp(options: CreateAppOptions = {}) {
         atr14: smcAnalysis.atr14,
         microstructure,
       });
+      const detailBtcBias: 'BULL' | 'BEAR' | 'NEUTRAL' | null =
+        btcMarketRegime?.state === 'BULL_TREND'
+          ? 'BULL'
+          : btcMarketRegime?.state === 'BEAR_TREND'
+            ? 'BEAR'
+            : null;
       const playbookDecision = evaluatePlaybookDecision({
         symbol,
         lastPrice: candidate.lastPrice,
@@ -2546,6 +2648,11 @@ export async function createApp(options: CreateAppOptions = {}) {
         earlyIgnition: candidate.earlyIgnition ?? null,
         isLowLiquidity: candidate.isLowLiquidity,
         stale: detailProvenance.stale,
+        btcHtfBias: detailBtcBias,
+        relativeBtcStrengthPct:
+          typeof candidate.relativeBtcStrength === 'number'
+            ? candidate.relativeBtcStrength
+            : null,
       });
       candidate.playbookDecision = playbookDecision;
 
@@ -4786,10 +4893,76 @@ export async function createApp(options: CreateAppOptions = {}) {
         ? `紙上監控目前綁定 ${activeExchange}，尚未切換到 ${parsed.exchange}。請以目前選擇的交易所重新啟動監控。`
         : st.lastError,
       cloudSync: firestorePaperSync.getStatus(),
+      realtimeWs: realtimeKlineWs.getStatus(),
       consistencyErrors:
         (st as { consistencyErrors?: string[] }).consistencyErrors ?? [],
       snapshotConsistency: 'INDEPENDENT_ENDPOINT_SNAPSHOT' as const,
     });
+  });
+
+  app.get('/api/realtime-ws/status', (_req: Request, res: Response) => {
+    res.json({
+      safety: TRADING_SAFETY_FLAGS,
+      realtimeWs: realtimeKlineWs.getStatus(),
+      cloudSync: firestorePaperSync.getStatus(),
+      lastTickCompletedAt:
+        lastTickCompletedAtMs > 0
+          ? new Date(lastTickCompletedAtMs).toISOString()
+          : null,
+    });
+  });
+
+  app.post('/api/paper-monitor/tick', async (req: Request, res: Response) => {
+    const requiredToken =
+      process.env.RADAR_CRON_TOKEN || process.env.RADAR_ADMIN_API_KEY || '';
+    if (requiredToken) {
+      const provided =
+        String(req.headers['x-cron-token'] ?? '') ||
+        String(req.headers['x-admin-api-key'] ?? '') ||
+        String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '') ||
+        String(req.query.token ?? '');
+      if (provided !== requiredToken) {
+        res.status(401).json({
+          ok: false,
+          error: 'Unauthorized: invalid cron token',
+          safety: TRADING_SAFETY_FLAGS,
+        });
+        return;
+      }
+    } else if (Date.now() - lastTickCompletedAtMs < 15_000) {
+      res.status(429).json({
+        ok: false,
+        skipped: true,
+        error: 'Cooldown active (15s minimum between unauthenticated ticks)',
+        safety: TRADING_SAFETY_FLAGS,
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      maxSymbolsPerCycle?: number;
+      source?: string;
+      exchange?: ExchangeId;
+    };
+    try {
+      const result = await runBarCloseTickCycle({
+        maxSymbolsPerCycle: Math.min(24, Math.max(4, Number(body.maxSymbolsPerCycle) || 12)),
+        source: body.source ?? 'http_tick',
+        exchange: body.exchange,
+      });
+      res.json({
+        ok: true,
+        safety: TRADING_SAFETY_FLAGS,
+        realtimeWs: realtimeKlineWs.getStatus(),
+        ...result,
+      });
+    } catch (err) {
+      res.status(503).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Bar-close tick failed',
+        safety: TRADING_SAFETY_FLAGS,
+      });
+    }
   });
 
   app.get('/api/paper-monitor/diagnostics', (_req: Request, res: Response) => {

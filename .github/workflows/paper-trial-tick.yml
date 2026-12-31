@@ -1,0 +1,31 @@
+name: 30-Day Forward Paper Trial 15m Bar-Close Tick
+
+on:
+  schedule:
+    # Run 1 minute after every 15m candle close (:01, :16, :31, :46 UTC)
+    - cron: '1,16,31,46 * * * *'
+  workflow_dispatch:
+
+jobs:
+  tick-cloud-run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake Cloud Run & run 15m bar-close scan + Firestore sync
+        env:
+          APP_URL: ${{ secrets.DATA_HUNTER_APP_URL }}
+          CRON_TOKEN: ${{ secrets.RADAR_CRON_TOKEN }}
+        run: |
+          TARGET_URL="${APP_URL:-https://data-hunter-pro.cloud.run}"
+          echo "Triggering ${TARGET_URL}/api/paper-monitor/tick"
+          if [ -n "${CRON_TOKEN}" ]; then
+            curl -fsS -m 55 -X POST \
+              -H "Content-Type: application/json" \
+              -H "x-cron-token: ${CRON_TOKEN}" \
+              -d '{"maxSymbolsPerCycle":12,"source":"github_actions_15m_cron"}' \
+              "${TARGET_URL}/api/paper-monitor/tick"
+          else
+            curl -fsS -m 55 -X POST \
+              -H "Content-Type: application/json" \
+              -d '{"maxSymbolsPerCycle":12,"source":"github_actions_15m_cron"}' \
+              "${TARGET_URL}/api/paper-monitor/tick"
+          fi
