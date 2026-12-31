@@ -49,29 +49,29 @@ export const MicrostructureCard: React.FC<MicrostructureCardProps> = ({
   return (
     <div
       id="microstructure-panel"
-      className="@container apple-subcard p-4 space-y-3.5 overflow-hidden"
+      className="@container hud-glass p-4 space-y-3.5 overflow-hidden"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs min-w-0">
           <Layers className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
-          <h4 className="font-semibold text-[var(--apple-text-primary)] truncate">
+          <h4 className="font-bold text-slate-100 truncate">
             期現基差結構 &amp; 訂單簿深度 / 市價滑點預估 ({data.symbol})
           </h4>
         </div>
-        <span className="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">
+        <span className="hud-skill-pill hud-skill-pill-on !py-0.5 !text-[10px] font-mono tabular-nums shrink-0">
           {orderbook.status === 'READY' && orderbook.spreadBps !== null
             ? `盤口價差 ${orderbook.spreadBps.toFixed(2)} bps`
             : '即時深度狀態'}
         </span>
       </div>
 
-      {/* Main Layout: Stacks in split mode, 2 columns when full-width */}
-      <div className="grid grid-cols-1 gap-3 @3xl:grid-cols-2">
+      {/* Main Layout: Frameless 2-column split */}
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
         {/* Column 1: Spot vs Perp Basis & Volume Ratio */}
-        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-3.5 space-y-2.5">
+        <div className="min-w-0 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-semibold text-slate-200">
+            <span className="font-bold text-slate-200">
               1. 現貨 vs 合約基差與量能結構
             </span>
             <span className={`font-mono text-[11px] font-semibold shrink-0 ${basisColorClass}`}>
@@ -81,76 +81,78 @@ export const MicrostructureCard: React.FC<MicrostructureCardProps> = ({
 
           {spotPerpBasis.status === 'READY' ? (
             <>
-              <div className="grid grid-cols-1 gap-2 @sm:grid-cols-3 font-mono tabular-nums text-xs">
-                <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5">
-                  <div className="font-sans text-[10px] text-slate-400 truncate">
-                    期現基差 (Basis)
+              <div className="hud-metric-strip">
+                <div className="grid grid-cols-1 @sm:grid-cols-3 hud-metric-divider font-mono tabular-nums text-xs">
+                  <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                    <div className="font-sans text-[10px] text-slate-400 truncate">
+                      期現基差 Basis
+                    </div>
+                    <div className={`mt-0.5 text-sm font-bold truncate ${basisColorClass}`}>
+                      {spotPerpBasis.basisPct !== null
+                        ? `${spotPerpBasis.basisPct >= 0 ? '+' : ''}${spotPerpBasis.basisPct.toFixed(3)}%`
+                        : 'N/A'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {spotPerpBasis.basisBps !== null
+                        ? `${spotPerpBasis.basisBps >= 0 ? '+' : ''}${spotPerpBasis.basisBps.toFixed(1)} bps`
+                        : '—'}
+                    </div>
                   </div>
-                  <div className={`mt-0.5 text-sm font-bold truncate ${basisColorClass}`}>
-                    {spotPerpBasis.basisPct !== null
-                      ? `${spotPerpBasis.basisPct >= 0 ? '+' : ''}${spotPerpBasis.basisPct.toFixed(3)}%`
-                      : 'N/A'}
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {spotPerpBasis.basisBps !== null
-                      ? `${spotPerpBasis.basisBps >= 0 ? '+' : ''}${spotPerpBasis.basisBps.toFixed(1)} bps`
-                      : '—'}
-                  </div>
-                </div>
 
-                <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5">
-                  <div className="font-sans text-[10px] text-slate-400 truncate">
-                    合約 / 現貨量比
+                  <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                    <div className="font-sans text-[10px] text-slate-400 truncate">
+                      合約 / 現貨量比
+                    </div>
+                    <div
+                      className={`mt-0.5 text-sm font-bold truncate ${
+                        spotPerpBasis.perpToSpotVolumeRatio !== null &&
+                        spotPerpBasis.perpToSpotVolumeRatio >= 6
+                          ? 'text-amber-300'
+                          : spotPerpBasis.perpToSpotVolumeRatio !== null &&
+                              spotPerpBasis.perpToSpotVolumeRatio <= 2.2
+                            ? 'text-emerald-400'
+                            : 'text-slate-100'
+                      }`}
+                    >
+                      {spotPerpBasis.perpToSpotVolumeRatio !== null
+                        ? `${spotPerpBasis.perpToSpotVolumeRatio.toFixed(2)}x`
+                        : 'N/A'}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      現貨 {formatUsdCompact(spotPerpBasis.spotQuoteVolume24h)}
+                    </div>
                   </div>
-                  <div
-                    className={`mt-0.5 text-sm font-bold truncate ${
-                      spotPerpBasis.perpToSpotVolumeRatio !== null &&
-                      spotPerpBasis.perpToSpotVolumeRatio >= 6
-                        ? 'text-amber-300'
-                        : spotPerpBasis.perpToSpotVolumeRatio !== null &&
-                            spotPerpBasis.perpToSpotVolumeRatio <= 2.2
-                          ? 'text-emerald-400'
-                          : 'text-slate-100'
-                    }`}
-                  >
-                    {spotPerpBasis.perpToSpotVolumeRatio !== null
-                      ? `${spotPerpBasis.perpToSpotVolumeRatio.toFixed(2)}x`
-                      : 'N/A'}
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    現貨 {formatUsdCompact(spotPerpBasis.spotQuoteVolume24h)}
-                  </div>
-                </div>
 
-                <div className="min-w-0 overflow-hidden rounded-lg border border-slate-800/80 bg-slate-900/60 p-2.5">
-                  <div className="font-sans text-[10px] text-slate-400 truncate">
-                    現貨報價 ({spotPerpBasis.spotSymbol})
-                  </div>
-                  <div className="mt-0.5 text-sm font-bold text-slate-100 truncate">
-                    {formatPriceShort(spotPerpBasis.spotPrice)}
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    合約 {formatPriceShort(spotPerpBasis.perpPrice)}
+                  <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                    <div className="font-sans text-[10px] text-slate-400 truncate">
+                      現貨 ({spotPerpBasis.spotSymbol})
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-slate-100 truncate">
+                      {formatPriceShort(spotPerpBasis.spotPrice)}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      合約 {formatPriceShort(spotPerpBasis.perpPrice)}
+                    </div>
                   </div>
                 </div>
               </div>
-              <p className="text-[11px] leading-relaxed text-slate-300 break-words">
+              <p className="text-[11px] leading-relaxed text-slate-400 break-words">
                 {spotPerpBasis.interpretationZh}
               </p>
             </>
           ) : (
-            <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs text-slate-400 break-words">
+            <div className="text-xs text-slate-400 break-words">
               {spotPerpBasis.interpretationZh}
             </div>
           )}
         </div>
 
         {/* Column 2: Orderbook Depth OBI & Whale Walls */}
-        <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-3.5 space-y-2.5">
+        <div className="min-w-0 space-y-2.5 @3xl:border-l @3xl:border-cyan-400/15 @3xl:pl-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200 min-w-0">
+            <span className="inline-flex items-center gap-1.5 font-bold text-slate-200 min-w-0">
               <BookOpen className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span className="truncate">2. 盤口掛單失衡 (OBI) 與巨鯨深度牆</span>
+              <span className="truncate">2. 盤口掛單失衡 (OBI) 與深度牆</span>
             </span>
             <span
               className={`font-mono text-[11px] font-semibold shrink-0 ${
@@ -167,13 +169,13 @@ export const MicrostructureCard: React.FC<MicrostructureCardProps> = ({
 
           {orderbook.status === 'READY' ? (
             <>
-              {/* Visual OBI Balance Bar (±0.5% depth) */}
+              {/* Template 4: Visual OBI Tug-of-War Bar (±0.5% depth) */}
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
                   <span className="text-emerald-400">
                     買盤 ±0.5%: {formatUsdCompact(orderbook.bidDepth50bpsUsd)}
                   </span>
-                  <span className="font-semibold text-slate-200">
+                  <span className="font-semibold text-cyan-200">
                     OBI{' '}
                     {orderbook.obi50bpsPct !== null
                       ? `${orderbook.obi50bpsPct >= 0 ? '+' : ''}${orderbook.obi50bpsPct.toFixed(1)}%`
@@ -183,15 +185,16 @@ export const MicrostructureCard: React.FC<MicrostructureCardProps> = ({
                     賣盤 ±0.5%: {formatUsdCompact(orderbook.askDepth50bpsUsd)}
                   </span>
                 </div>
-                <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="hud-tug-track flex">
                   <div
-                    className="bg-emerald-500/80 transition-all"
+                    className="h-full bg-gradient-to-r from-emerald-500/80 to-cyan-400 transition-all duration-500"
                     style={{ width: `${bidShare50.toFixed(1)}%` }}
                   />
                   <div
-                    className="bg-rose-500/80 transition-all"
+                    className="h-full bg-gradient-to-l from-rose-500/80 to-amber-400/80 transition-all duration-500"
                     style={{ width: `${(100 - bidShare50).toFixed(1)}%` }}
                   />
+                  <div className="absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/60" />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 font-mono text-[10px] tabular-nums text-slate-400">
                   <span>±1.0% 買盤 {formatUsdCompact(orderbook.bidDepth100bpsUsd)}</span>

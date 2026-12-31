@@ -95,7 +95,7 @@ export const BtcCorrelationCard: React.FC<BtcCorrelationCardProps> = ({
 
   if (!analysis) {
     return (
-      <div className="apple-subcard p-4 text-xs text-[var(--apple-text-secondary)]">
+      <div className="hud-glass p-4 text-xs text-[var(--apple-text-secondary)]">
         與比特幣 (BTCUSDT) 過去 K 線重合性分析資料尚未載入。
       </div>
     );
@@ -176,7 +176,7 @@ export const BtcCorrelationCard: React.FC<BtcCorrelationCardProps> = ({
   return (
     <div
       id="btc-correlation-panel"
-      className="@container apple-subcard p-4 space-y-3 overflow-hidden"
+      className="@container hud-glass p-4 space-y-3 overflow-hidden"
     >
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Activity, Layers, ShieldAlert, TrendingDown, TrendingUp } from 'lucide-react';
+import { Activity, ChevronDown, Layers, ShieldAlert, TrendingDown, TrendingUp } from 'lucide-react';
 import { OrderFlowAnalysis, SmcOrderFlowConfluence } from '../types/market';
 import { formatTaipeiTime } from '../utils/taipeiTime';
 
@@ -31,7 +31,7 @@ const SETUP_LABELS: Record<OrderFlowAnalysis['setupType'], string> = {
   LIMIT_WALL_DEFENSE: '掛單牆防守',
   INITIATIVE_BREAKOUT: '主動失衡推進',
   CVD_DIVERGENCE: 'CVD 背離',
-  NONE: '中性無明顯形態',
+  NONE: '中性無形態',
 };
 
 export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
@@ -55,15 +55,13 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
 
   if (!orderFlow || !orderFlow.available) {
     return (
-      <div className="apple-subcard rounded-2xl border border-slate-800/80 p-4 space-y-2">
+      <div className="hud-glass p-4 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-100">
-            <Activity className="w-4 h-4 text-sky-400" />
-            <span>Order Flow 獨立訂單流面板</span>
+            <Activity className="w-4 h-4 text-cyan-400" />
+            <span>Order Flow 訂單流</span>
           </div>
-          <span className="rounded-full border border-slate-700 bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-400">
-            UNAVAILABLE
-          </span>
+          <span className="hud-skill-pill !py-0.5 !text-[10px]">UNAVAILABLE</span>
         </div>
         <p className="text-xs text-slate-400">
           {orderFlow?.keySignalZh ?? '尚未載入此幣種的收盤主動買賣流與 L2 訂單簿資料。'}
@@ -72,12 +70,12 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
     );
   }
 
-  const biasColor =
+  const biasPill =
     orderFlow.bias === 'BULLISH'
-      ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+      ? 'hud-skill-pill-green'
       : orderFlow.bias === 'BEARISH'
-        ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-        : 'border-slate-600/60 bg-slate-800/70 text-slate-300';
+        ? 'hud-skill-pill-rose'
+        : 'hud-skill-pill';
 
   const biasLabel =
     orderFlow.bias === 'BULLISH'
@@ -91,144 +89,186 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
     ? Math.max(1, ...vp.bins.map((b) => b.totalQuoteVolume))
     : 1;
 
+  // Template 4: Tug-of-War Buy Share (0–100%) from L2 OBI (fallback to Delta%)
+  const rawPressure =
+    orderFlow.book.obi50bpsPct !== null
+      ? orderFlow.book.obi50bpsPct
+      : orderFlow.latestDeltaPct;
+  const buySharePct = Math.max(12, Math.min(88, 50 + rawPressure * 0.6));
+  const sellSharePct = 100 - buySharePct;
+
+  const totalEvents =
+    orderFlow.absorptionEvents.length + orderFlow.imbalanceEvents.length;
+
   // Build SVG coordinates for Delta bars + CVD line
   const svgW = 520;
-  const svgH = 160;
-  const midY = 82;
-  const deltaMaxH = 56;
+  const svgH = 152;
+  const midY = 78;
+  const deltaMaxH = 54;
 
   return (
-    <div className="cyber-glass relative overflow-hidden rounded-2xl border border-sky-400/35 p-4 space-y-3.5 shadow-[0_0_24px_-10px_rgba(56,189,248,0.35)]">
+    <div className="hud-glass relative overflow-hidden p-4 space-y-3.5">
       <div className="cyber-scanline absolute top-0 left-0 right-0" />
+
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Activity className="w-4 h-4 text-sky-400" />
-          <span className="text-sm font-semibold text-slate-100">
-            Order Flow 獨立訂單流面板
+          <Activity className="w-4 h-4 text-cyan-400" />
+          <span className="text-sm font-bold text-slate-100 tracking-wide">
+            Order Flow 訂單流
           </span>
-          <span className="rounded-md bg-sky-500/10 border border-sky-500/25 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
-            與 SMC 獨立運算
+          <span className="rounded-full bg-cyan-500/10 border border-cyan-400/25 px-2 py-0.5 text-[10px] font-mono text-cyan-300">
+            獨立運算
           </span>
         </div>
         <div className="flex items-center gap-1.5">
-          <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${biasColor}`}>
-            {biasLabel} · {orderFlow.score} 分
+          <span className={`hud-skill-pill !py-0.5 !text-[11px] ${biasPill}`}>
+            {biasLabel} · {orderFlow.score}
           </span>
-          <span className="rounded-full border border-slate-700 bg-slate-900/70 px-2 py-0.5 text-[11px] text-slate-300">
+          <span className="hud-skill-pill !py-0.5 !text-[11px]">
             {SETUP_LABELS[orderFlow.setupType]}
           </span>
         </div>
       </div>
 
-      {/* SMC <-> Order Flow Confluence Strip */}
+      {/* Confluence Slim Pill */}
       {confluence && (
         <div
-          className={`rounded-xl border px-3 py-2 text-xs flex items-start gap-2 ${
+          className={`rounded-full border px-3 py-1.5 text-[11px] flex items-center gap-2 ${
             confluence.status === 'ALIGNED'
-              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+              ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
               : confluence.status === 'CONFLICTING'
-                ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                : 'border-slate-700/70 bg-slate-900/50 text-slate-300'
+                ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                : 'border-cyan-400/20 bg-slate-900/50 text-slate-300'
           }`}
+          title={confluence.summaryZh}
         >
           {confluence.status === 'CONFLICTING' ? (
-            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0 text-amber-400" />
           ) : confluence.orderFlowSide === 'LONG' ? (
-            <TrendingUp className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+            <TrendingUp className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
           ) : (
-            <TrendingDown className="w-4 h-4 shrink-0 mt-0.5 text-sky-400" />
+            <TrendingDown className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
           )}
-          <div>
-            <span className="font-semibold mr-1.5">
-              {confluence.status === 'ALIGNED'
-                ? 'SMC × Order Flow 同向共振：'
-                : confluence.status === 'CONFLICTING'
-                  ? 'SMC × Order Flow 訊號分歧：'
-                  : 'SMC × Order Flow 互補對照：'}
-            </span>
-            <span>{confluence.summaryZh}</span>
-          </div>
+          <span className="font-semibold shrink-0">
+            {confluence.status === 'ALIGNED'
+              ? 'SMC × 訂單流共振'
+              : confluence.status === 'CONFLICTING'
+                ? 'SMC × 訂單流分歧'
+                : 'SMC × 訂單流對照'}
+          </span>
+          <span className="truncate opacity-85">{confluence.summaryZh}</span>
         </div>
       )}
 
-      {/* Key Metrics Strip */}
-      <div className="grid grid-cols-2 @md:grid-cols-4 gap-2 text-xs">
-        <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2.5">
-          <div className="text-[10px] text-slate-400">最新收盤 Delta%</div>
+      {/* Template 4: Bidirectional Buy vs Sell Energy Tug-of-War Bar */}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] font-mono">
+          <span className="text-emerald-300 font-semibold">
+            買方力道 {buySharePct.toFixed(0)}%
+          </span>
+          <span className="text-[10px] text-slate-400 font-sans">
+            {orderFlow.book.obi50bpsPct !== null ? 'L2 盤口 ±0.5% 對抗' : '主動 Delta 對抗'}
+          </span>
+          <span className="text-rose-300 font-semibold">
+            賣方力道 {sellSharePct.toFixed(0)}%
+          </span>
+        </div>
+        <div className="hud-tug-track flex">
           <div
-            className={`mt-0.5 font-mono font-semibold text-sm ${
-              orderFlow.latestDeltaPct > 0
-                ? 'text-emerald-400'
-                : orderFlow.latestDeltaPct < 0
-                  ? 'text-rose-400'
-                  : 'text-slate-200'
-            }`}
-          >
-            {orderFlow.latestDeltaPct > 0 ? '+' : ''}
-            {orderFlow.latestDeltaPct.toFixed(1)}%
-          </div>
-          <div className="text-[10px] text-slate-500 font-mono">
-            {fmtUsdCompact(orderFlow.latestDeltaQuote)}
-          </div>
-        </div>
-        <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2.5">
-          <div className="text-[10px] text-slate-400">32-Bar CVD 狀態</div>
-          <div className="mt-0.5 font-mono font-semibold text-xs text-sky-300 truncate">
-            {orderFlow.cvdDivergence}
-          </div>
-          <div className="text-[10px] text-slate-500 font-mono">
-            累計 {fmtUsdCompact(orderFlow.cvdChangeQuote)}
-          </div>
-        </div>
-        <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2.5">
-          <div className="text-[10px] text-slate-400">連續主動失衡</div>
-          <div className="mt-0.5 font-mono font-semibold text-sm text-slate-100">
-            {orderFlow.stackedInitiativeSide === 'NONE'
-              ? '無堆疊'
-              : `${orderFlow.stackedInitiativeSide === 'BUY' ? '連買' : '連賣'} ×${orderFlow.stackedInitiativeCount}`}
-          </div>
-          <div className="text-[10px] text-slate-500">
-            吸收 {orderFlow.absorptionEvents.length} / 失衡 {orderFlow.imbalanceEvents.length}
-          </div>
-        </div>
-        <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2.5">
-          <div className="text-[10px] text-slate-400">L2 盤口壓力 (±0.5%)</div>
+            className="h-full bg-gradient-to-r from-emerald-500/75 via-emerald-400 to-cyan-300 transition-all duration-500 shadow-[0_0_12px_rgba(52,211,153,0.6)]"
+            style={{ width: `${buySharePct}%` }}
+          />
           <div
-            className={`mt-0.5 font-mono font-semibold text-sm ${
-              orderFlow.book.bookBias === 'BID_HEAVY'
-                ? 'text-emerald-400'
+            className="h-full bg-gradient-to-l from-rose-500/80 via-rose-400 to-amber-400/80 transition-all duration-500 shadow-[0_0_12px_rgba(244,63,94,0.55)]"
+            style={{ width: `${sellSharePct}%` }}
+          />
+          <div className="absolute inset-y-0 left-1/2 w-[1.5px] -translate-x-1/2 bg-white/70" />
+        </div>
+      </div>
+
+      {/* Template 3: Frameless 4-Column Metric Strip */}
+      <div className="hud-metric-strip">
+        <div className="grid grid-cols-2 @md:grid-cols-4 hud-metric-divider">
+          <div className="hud-metric-cell !py-2.5 !px-3">
+            <div className="text-[10px] text-slate-400/80">收盤 Delta%</div>
+            <div
+              className={`mt-0.5 font-mono font-bold text-sm tabular-nums ${
+                orderFlow.latestDeltaPct > 0
+                  ? 'text-emerald-400'
+                  : orderFlow.latestDeltaPct < 0
+                    ? 'text-rose-400'
+                    : 'text-slate-200'
+              }`}
+            >
+              {orderFlow.latestDeltaPct > 0 ? '+' : ''}
+              {orderFlow.latestDeltaPct.toFixed(1)}%
+            </div>
+            <div className="text-[10px] text-slate-500 font-mono">
+              {fmtUsdCompact(orderFlow.latestDeltaQuote)}
+            </div>
+          </div>
+
+          <div className="hud-metric-cell !py-2.5 !px-3" title={orderFlow.cvdDivergence}>
+            <div className="text-[10px] text-slate-400/80">32-Bar CVD</div>
+            <div className="mt-0.5 font-mono font-bold text-xs text-cyan-300 truncate">
+              {orderFlow.cvdDivergence}
+            </div>
+            <div className="text-[10px] text-slate-500 font-mono">
+              {fmtUsdCompact(orderFlow.cvdChangeQuote)}
+            </div>
+          </div>
+
+          <div className="hud-metric-cell !py-2.5 !px-3">
+            <div className="text-[10px] text-slate-400/80">主動失衡堆疊</div>
+            <div className="mt-0.5 font-mono font-bold text-sm text-slate-100">
+              {orderFlow.stackedInitiativeSide === 'NONE'
+                ? '無堆疊'
+                : `${orderFlow.stackedInitiativeSide === 'BUY' ? '連買' : '連賣'} ×${orderFlow.stackedInitiativeCount}`}
+            </div>
+            <div className="text-[10px] text-slate-500 font-mono">
+              吸 {orderFlow.absorptionEvents.length} / 失 {orderFlow.imbalanceEvents.length}
+            </div>
+          </div>
+
+          <div className="hud-metric-cell !py-2.5 !px-3">
+            <div className="text-[10px] text-slate-400/80">L2 盤口 OBI</div>
+            <div
+              className={`mt-0.5 font-mono font-bold text-sm tabular-nums ${
+                orderFlow.book.bookBias === 'BID_HEAVY'
+                  ? 'text-emerald-400'
+                  : orderFlow.book.bookBias === 'ASK_HEAVY'
+                    ? 'text-rose-400'
+                    : 'text-slate-300'
+              }`}
+            >
+              {orderFlow.book.obi50bpsPct !== null
+                ? `${orderFlow.book.obi50bpsPct > 0 ? '+' : ''}${orderFlow.book.obi50bpsPct.toFixed(1)}%`
+                : 'N/A'}
+            </div>
+            <div className="text-[10px] text-slate-500">
+              {orderFlow.book.bookBias === 'BID_HEAVY'
+                ? '買盤承接強'
                 : orderFlow.book.bookBias === 'ASK_HEAVY'
-                  ? 'text-rose-400'
-                  : 'text-slate-300'
-            }`}
-          >
-            {orderFlow.book.obi50bpsPct !== null
-              ? `${orderFlow.book.obi50bpsPct > 0 ? '+' : ''}${orderFlow.book.obi50bpsPct.toFixed(1)}%`
-              : 'N/A'}
-          </div>
-          <div className="text-[10px] text-slate-500">
-            {orderFlow.book.bookBias === 'BID_HEAVY'
-              ? '買盤承接強'
-              : orderFlow.book.bookBias === 'ASK_HEAVY'
-                ? '賣盤壓制強'
-                : orderFlow.book.available
-                  ? '買賣均衡'
-                  : '無即時深度'}
+                  ? '賣盤壓制強'
+                  : orderFlow.book.available
+                    ? '買賣均衡'
+                    : '無深度'}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Pure-SVG Delta Histogram + CVD Curve */}
+      {/* Seamless Delta Histogram + CVD Curve (No inner box) */}
       {chartData && (
-        <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-3">
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
-            <span>單根主動買賣 Delta 柱狀圖 ＋ CVD 累計曲線（近 {chartData.bars.length} 根收盤）</span>
-            <span className="font-mono text-sky-300">藍線: CVD</span>
+        <div className="pt-2.5 border-t border-cyan-400/15">
+          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+            <span>Delta 柱狀 ＋ CVD 曲線（近 {chartData.bars.length} 根）</span>
+            <span className="font-mono text-cyan-300">青線: CVD</span>
           </div>
           <svg
             viewBox={`0 0 ${svgW} ${svgH}`}
-            className="w-full h-36 select-none"
+            className="w-full h-32 select-none"
             role="img"
             aria-label="Order Flow Delta and CVD Chart"
           >
@@ -237,7 +277,7 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
               y1={midY}
               x2={svgW - 8}
               y2={midY}
-              stroke="rgba(148,163,184,0.28)"
+              stroke="rgba(0,240,255,0.2)"
               strokeDasharray="3 3"
             />
             {chartData.bars.map((b, idx) => {
@@ -253,8 +293,8 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
                   y={y}
                   width={barW}
                   height={Math.max(1, h)}
-                  rx={1}
-                  fill={b.deltaQuote >= 0 ? 'rgba(16,185,129,0.72)' : 'rgba(244,63,94,0.72)'}
+                  rx={1.5}
+                  fill={b.deltaQuote >= 0 ? 'rgba(16,185,129,0.78)' : 'rgba(244,63,94,0.78)'}
                 >
                   <title>
                     {`${formatTaipeiTime(b.openTime)} | Delta: ${fmtUsdCompact(b.deltaQuote)} (${b.deltaPct.toFixed(1)}%) | CVD: ${fmtUsdCompact(b.cvdQuote)}`}
@@ -264,14 +304,14 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
             })}
             <polyline
               fill="none"
-              stroke="#38bdf8"
+              stroke="#00f0ff"
               strokeWidth={1.8}
               points={chartData.bars
                 .map((b, idx) => {
                   const slotW = (svgW - 16) / Math.max(1, chartData.bars.length);
                   const x = 8 + idx * slotW + slotW / 2;
                   const norm = (b.cvdQuote - chartData.minCvd) / chartData.cvdSpan;
-                  const y = svgH - 14 - norm * (svgH - 28);
+                  const y = svgH - 12 - norm * (svgH - 24);
                   return `${x.toFixed(1)},${y.toFixed(1)}`;
                 })
                 .join(' ')}
@@ -280,13 +320,13 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
         </div>
       )}
 
-      {/* Horizontal Volume Profile (POC / VAH / VAL) */}
+      {/* Seamless Horizontal Volume Profile (POC / VAH / VAL) */}
       {vp && (
-        <div className="rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 space-y-2">
+        <div className="pt-2.5 border-t border-cyan-400/15 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-1.5 text-slate-300 font-medium">
               <Layers className="w-3.5 h-3.5 text-amber-400" />
-              <span>可見區間 Volume Profile（{vp.windowBars} 根）</span>
+              <span>Volume Profile（{vp.windowBars} 根）</span>
             </div>
             <div className="flex items-center gap-2 font-mono text-[10px]">
               <span className="text-amber-300">POC {fmtPrice(vp.poc)}</span>
@@ -315,7 +355,7 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
                   <span className="w-16 text-right shrink-0">
                     {fmtPrice(bin.priceMid)}
                   </span>
-                  <div className="flex-1 h-2.5 rounded bg-slate-900 overflow-hidden relative">
+                  <div className="flex-1 h-2 rounded-full bg-slate-900/90 overflow-hidden relative">
                     <div
                       className="h-full flex"
                       style={{
@@ -324,11 +364,11 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
                       }}
                     >
                       <div
-                        className="h-full bg-emerald-500/80"
+                        className="h-full bg-emerald-400/85"
                         style={{ width: `${buyRatio}%` }}
                       />
                       <div
-                        className="h-full bg-rose-500/80"
+                        className="h-full bg-rose-400/85"
                         style={{ width: `${100 - buyRatio}%` }}
                       />
                     </div>
@@ -343,45 +383,39 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
         </div>
       )}
 
-      {/* L2 Walls + Absorption / Imbalance Events */}
-      <div className="grid grid-cols-1 @md:grid-cols-2 gap-2.5 text-xs">
-        <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2.5 space-y-1.5">
-          <div className="text-[11px] font-semibold text-slate-300">
-            L2 盤口巨鯨掛單牆
+      {/* Frameless L2 Whale Walls Strip */}
+      <div className="pt-2.5 border-t border-cyan-400/15 grid grid-cols-2 divide-x divide-cyan-400/15 text-[11px] font-mono">
+        <div className="pr-3">
+          <div className="text-[10px] font-sans text-slate-400">下方買牆 Bid Wall</div>
+          <div className="mt-0.5 text-emerald-300 font-semibold truncate">
+            {orderFlow.book.available && orderFlow.book.nearestBidWall
+              ? `${fmtPrice(orderFlow.book.nearestBidWall.price)} (${fmtUsdCompact(orderFlow.book.nearestBidWall.notionalUsd)})`
+              : '無顯著大單'}
           </div>
-          {orderFlow.book.available ? (
-            <div className="space-y-1 text-[11px] font-mono">
-              <div className="flex justify-between text-emerald-300">
-                <span>下方買牆 (Bid Wall)</span>
-                <span>
-                  {orderFlow.book.nearestBidWall
-                    ? `${fmtPrice(orderFlow.book.nearestBidWall.price)} (${fmtUsdCompact(orderFlow.book.nearestBidWall.notionalUsd)})`
-                    : '無顯著大單'}
-                </span>
-              </div>
-              <div className="flex justify-between text-rose-300">
-                <span>上方賣牆 (Ask Wall)</span>
-                <span>
-                  {orderFlow.book.nearestAskWall
-                    ? `${fmtPrice(orderFlow.book.nearestAskWall.price)} (${fmtUsdCompact(orderFlow.book.nearestAskWall.notionalUsd)})`
-                    : '無顯著大單'}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="text-[11px] text-slate-500">無即時深度快照</div>
-          )}
         </div>
-
-        <div className="rounded-xl bg-slate-900/60 border border-slate-800/80 p-2.5 space-y-1.5">
-          <div className="text-[11px] font-semibold text-slate-300">
-            近期吸收與失衡事件
+        <div className="pl-3">
+          <div className="text-[10px] font-sans text-slate-400">上方賣牆 Ask Wall</div>
+          <div className="mt-0.5 text-rose-300 font-semibold truncate">
+            {orderFlow.book.available && orderFlow.book.nearestAskWall
+              ? `${fmtPrice(orderFlow.book.nearestAskWall.price)} (${fmtUsdCompact(orderFlow.book.nearestAskWall.notionalUsd)})`
+              : '無顯著大單'}
           </div>
-          {orderFlow.absorptionEvents.length === 0 &&
-          orderFlow.imbalanceEvents.length === 0 ? (
-            <div className="text-[11px] text-slate-500">近 12 根無顯著放量吸收／失衡事件</div>
+        </div>
+      </div>
+
+      {/* Template 5: Slim Intel Drawer for Absorption/Imbalance Events & Data Disclosure */}
+      <details className="hud-intel-drawer px-3 py-1.5 text-[11px]">
+        <summary className="cursor-pointer select-none flex items-center justify-between text-cyan-200/85 font-medium">
+          <span>
+            吸收與失衡事件（{totalEvents} 筆）· 資料說明
+          </span>
+          <ChevronDown className="w-3.5 h-3.5 text-cyan-300/70" />
+        </summary>
+        <div className="mt-2 pt-2 border-t border-cyan-400/15 space-y-2">
+          {totalEvents === 0 ? (
+            <div className="text-slate-500">近 12 根無顯著放量吸收／失衡事件</div>
           ) : (
-            <ul className="space-y-1 text-[11px] text-slate-300">
+            <ul className="space-y-1 text-slate-300">
               {orderFlow.absorptionEvents.slice(0, 2).map((ev) => (
                 <li key={`abs-${ev.openTime}`} className="leading-snug">
                   <span
@@ -401,7 +435,7 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
                   <span
                     className={
                       ev.side === 'AGGRESSIVE_BUY'
-                        ? 'text-sky-400 font-semibold mr-1'
+                        ? 'text-cyan-400 font-semibold mr-1'
                         : 'text-amber-400 font-semibold mr-1'
                     }
                   >
@@ -412,12 +446,12 @@ export const OrderFlowPanel: React.FC<OrderFlowPanelProps> = ({
               ))}
             </ul>
           )}
+          <div className="text-[10px] text-slate-500 border-t border-cyan-400/10 pt-1.5">
+            {orderFlow.dataDisclosureZh}
+          </div>
         </div>
-      </div>
-
-      <div className="text-[10px] text-slate-500 border-t border-slate-800/70 pt-2">
-        {orderFlow.dataDisclosureZh}
-      </div>
+      </details>
     </div>
   );
 };
+

@@ -319,7 +319,7 @@ export const PositionRiskPlannerCard: React.FC<
   return (
     <div
       id="position-risk-planner"
-      className="@container apple-subcard p-4 space-y-3 overflow-hidden"
+      className="@container hud-glass p-4 space-y-3 overflow-hidden"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">

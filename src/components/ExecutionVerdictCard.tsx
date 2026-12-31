@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   Bot,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Crosshair,
   ShieldCheck,
@@ -36,38 +37,41 @@ const ORDER_TYPE_BADGES: Record<
   { label: string; cls: string }
 > = {
   LIMIT: {
-    label: '建議委託：掛限價單 (LIMIT)',
-    cls: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300',
+    label: '掛限價單 LIMIT',
+    cls: 'hud-skill-pill-green',
   },
   MARKET_OR_TRIGGER: {
-    label: '建議委託：市價／觸發單 (MARKET)',
-    cls: 'border-sky-500/40 bg-sky-500/15 text-sky-300',
+    label: '市價／觸發 MARKET',
+    cls: 'hud-skill-pill-on',
   },
   STAGGERED_LIMIT: {
-    label: '建議委託：分批回踩限價 (STAGGERED LIMIT)',
-    cls: 'border-amber-500/40 bg-amber-500/15 text-amber-300',
+    label: '分批回踩限價',
+    cls: 'hud-skill-pill-amber',
   },
   WAIT: {
-    label: '建議委託：空手等待 (WAIT)',
-    cls: 'border-slate-600 bg-slate-800/80 text-slate-300',
+    label: '空手等待 WAIT',
+    cls: 'hud-skill-pill',
   },
 };
 
 const TIMING_LABELS: Record<PlaybookDecision['timingStatus'], string> = {
-  OPTIMAL_NOW: '現在正是理想執行窗口',
-  PLACE_LIMIT_WAIT: '結構已成，掛限價單等回踩',
-  WAIT_CONFIRMATION: '測試關鍵位，等收盤／吸收確認',
-  OVEREXTENDED_NO_CHASE: '已遠離起漲區，禁止市價追單',
-  NO_EDGE: '目前無明確正期望優勢',
+  OPTIMAL_NOW: '理想執行窗口',
+  PLACE_LIMIT_WAIT: '掛限價等回踩',
+  WAIT_CONFIRMATION: '等收盤／吸收確認',
+  OVEREXTENDED_NO_CHASE: '已遠離起漲區・禁追',
+  NO_EDGE: '目前無正期望優勢',
 };
 
-const STANCE_LABELS: Record<NonNullable<GeminiExplainResponse['stance']>, { text: string; cls: string }> = {
-  EXECUTE_LONG: { text: 'AI 立場：可執行偏多劇本', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
-  EXECUTE_SHORT: { text: 'AI 立場：可執行偏空劇本', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/40' },
-  LIMIT_LONG_WAIT: { text: 'AI 立場：偏多掛限價埋伏', cls: 'bg-emerald-500/15 text-emerald-200 border-emerald-500/35' },
-  LIMIT_SHORT_WAIT: { text: 'AI 立場：偏空掛限價埋伏', cls: 'bg-rose-500/15 text-rose-200 border-rose-500/35' },
-  WAIT_CONFIRMATION: { text: 'AI 立場：等吸收／收盤確認', cls: 'bg-amber-500/15 text-amber-200 border-amber-500/35' },
-  AVOID_NO_EDGE: { text: 'AI 立場：無優勢，直接放棄', cls: 'bg-slate-800 text-slate-300 border-slate-600' },
+const STANCE_LABELS: Record<
+  NonNullable<GeminiExplainResponse['stance']>,
+  { text: string; cls: string }
+> = {
+  EXECUTE_LONG: { text: 'AI 立場：可執行偏多', cls: 'hud-skill-pill-green' },
+  EXECUTE_SHORT: { text: 'AI 立場：可執行偏空', cls: 'hud-skill-pill-rose' },
+  LIMIT_LONG_WAIT: { text: 'AI 立場：偏多限價埋伏', cls: 'hud-skill-pill-green' },
+  LIMIT_SHORT_WAIT: { text: 'AI 立場：偏空限價埋伏', cls: 'hud-skill-pill-rose' },
+  WAIT_CONFIRMATION: { text: 'AI 立場：等吸收確認', cls: 'hud-skill-pill-amber' },
+  AVOID_NO_EDGE: { text: 'AI 立場：無優勢放棄', cls: 'hud-skill-pill' },
 };
 
 export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
@@ -78,71 +82,84 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
   onCreatePaperLimit,
   onAddSentinel,
 }) => {
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState<string | null>(null);
+
   if (!decision) return null;
 
   const lightStyles =
     decision.trafficLight === 'GREEN'
       ? {
-          border: 'cyber-glass border-emerald-400/50 shadow-[0_0_28px_-10px_rgba(52,211,153,0.45)]',
-          pill: 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 shadow-[0_0_14px_rgba(52,211,153,0.5)]',
-          icon: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
+          glow: 'border-emerald-400/45 shadow-[0_0_28px_-12px_rgba(52,211,153,0.45)]',
+          pill: 'bg-gradient-to-r from-emerald-400 to-cyan-300 text-slate-950 shadow-[0_0_16px_rgba(52,211,153,0.5)]',
+          dot: 'bg-emerald-950 animate-ping',
+          icon: <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />,
           label: '綠燈 · 優質機會',
         }
       : decision.trafficLight === 'YELLOW'
         ? {
-            border: 'cyber-glass border-amber-400/45 shadow-[0_0_24px_-10px_rgba(251,191,36,0.35)]',
-            pill: 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.4)]',
-            icon: <Clock className="w-4 h-4 text-amber-400" />,
-            label: '黃燈 · 埋伏／觀察',
+            glow: 'border-amber-400/40 shadow-[0_0_24px_-12px_rgba(251,191,36,0.35)]',
+            pill: 'bg-amber-400 text-slate-950 shadow-[0_0_14px_rgba(251,191,36,0.45)]',
+            dot: 'bg-amber-950 animate-pulse',
+            icon: <Clock className="w-3.5 h-3.5 text-amber-300" />,
+            label: '黃燈 · 埋伏觀察',
           }
         : {
-            border: 'cyber-glass border-rose-500/40',
-            pill: 'bg-rose-500/90 text-white',
-            icon: <XCircle className="w-4 h-4 text-rose-400" />,
+            glow: 'border-rose-500/35',
+            pill: 'bg-rose-500/90 text-white shadow-[0_0_14px_rgba(244,63,94,0.4)]',
+            dot: '',
+            icon: <XCircle className="w-3.5 h-3.5 text-rose-400" />,
             label: '紅燈 · 禁追／無優勢',
           };
 
   const orderBadge = ORDER_TYPE_BADGES[decision.orderType];
   const plan = decision.executionPlan;
+  const activeDetailPb = decision.playbooks.find((pb) => pb.id === selectedPlaybookId) ?? null;
 
   return (
-    <div className={`relative overflow-hidden rounded-2xl border p-4 space-y-3.5 ${lightStyles.border}`}>
+    <div className={`hud-glass relative overflow-hidden p-4 space-y-3.5 ${lightStyles.glow}`}>
       <div className="cyber-scanline absolute top-0 left-0 right-0" />
-      {/* Top Row: Traffic Light + Grade + Order Type + Quick Actions */}
+
+      {/* Top Row: Traffic Light Pill + Order Type Pill + Action Pills */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold tracking-wide ${lightStyles.pill}`}
+            className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-xs font-extrabold tracking-wide ${lightStyles.pill}`}
           >
+            {lightStyles.dot && (
+              <span className="relative flex h-2 w-2">
+                <span className={`absolute inline-flex h-full w-full rounded-full opacity-75 ${lightStyles.dot}`} />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-slate-950" />
+              </span>
+            )}
             {lightStyles.label}
-            {decision.grade !== 'NONE' && <span>({decision.grade})</span>}
+            {decision.grade !== 'NONE' && <span className="font-mono">({decision.grade})</span>}
           </span>
-          <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${orderBadge.cls}`}>
+          <span className={`hud-skill-pill !py-1 !text-[11px] ${orderBadge.cls}`}>
             {orderBadge.label}
           </span>
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-200">
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-200">
             {lightStyles.icon}
             {TIMING_LABELS[decision.timingStatus]}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {onGenerateAi && (
             <button
               type="button"
               onClick={onGenerateAi}
               disabled={aiLoading}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-500/20 border border-sky-400/40 px-3 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-500/30 disabled:opacity-50 transition-colors cursor-pointer"
+              className="hud-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {aiLoading ? 'AI 交易台研判中…' : 'AI 交易台實質意見'}
+              {aiLoading ? 'AI 研判中…' : 'AI 交易台意見'}
             </button>
           )}
           {onCreatePaperLimit && plan && decision.trafficLight !== 'RED' && (
             <button
               type="button"
               onClick={onCreatePaperLimit}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30 transition-colors cursor-pointer"
+              className="hud-skill-pill hud-skill-pill-green !px-3.5 !py-1.5 !text-xs active:scale-95 cursor-pointer"
             >
               <Crosshair className="w-3.5 h-3.5" />
               登記模擬計畫單
@@ -152,7 +169,7 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
             <button
               type="button"
               onClick={onAddSentinel}
-              className="inline-flex items-center gap-1 rounded-xl bg-slate-800 border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer"
+              className="hud-skill-pill !px-3.5 !py-1.5 !text-xs active:scale-95 cursor-pointer"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
               加入持倉哨兵
@@ -161,138 +178,195 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
         </div>
       </div>
 
-      {/* Plain-Language Timing & Order Type Rationale */}
-      <div className="grid grid-cols-1 @xl:grid-cols-2 gap-2.5 text-xs">
-        <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3">
-          <div className="text-[11px] font-semibold text-slate-400 mb-1">
-            現在是不是最佳機會？
-          </div>
-          <p className="text-slate-100 leading-relaxed">{decision.timingAdviceZh}</p>
-        </div>
-        <div className="rounded-xl bg-slate-950/60 border border-slate-800/80 p-3">
-          <div className="text-[11px] font-semibold text-slate-400 mb-1">
-            限價單 vs 市價單理由
-          </div>
-          <p className="text-slate-100 leading-relaxed">{decision.orderTypeReasonZh}</p>
-        </div>
-      </div>
-
-      {decision.conflictWarningZh && (
-        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
-          <span>{decision.conflictWarningZh}</span>
-        </div>
-      )}
-
-      {/* 4 Quantifiable Playbooks Row */}
-      <div className="grid grid-cols-2 @2xl:grid-cols-4 gap-2">
-        {decision.playbooks.map((pb) => {
-          const isPrimary = pb.id === decision.primaryPlaybook;
-          return (
-            <div
-              key={pb.id}
-              className={`rounded-xl border p-2.5 text-xs ${
-                isPrimary
-                  ? 'border-sky-400/50 bg-sky-500/10'
-                  : pb.active
-                    ? 'border-emerald-500/35 bg-emerald-500/5'
-                    : 'border-slate-800/80 bg-slate-950/40 opacity-70'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1">
-                <span className="font-semibold text-slate-100 truncate">
-                  {pb.labelZh}
-                </span>
+      {/* Template 2: 4 Quantifiable Playbooks Skill Pill Matrix */}
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {decision.playbooks.map((pb) => {
+            const isPrimary = pb.id === decision.primaryPlaybook;
+            const isSelected = pb.id === selectedPlaybookId;
+            const pillTone = isPrimary
+              ? 'hud-skill-pill-on'
+              : pb.active
+                ? pb.side === 'LONG'
+                  ? 'hud-skill-pill-green'
+                  : 'hud-skill-pill-rose'
+                : 'opacity-65';
+            return (
+              <button
+                key={pb.id}
+                type="button"
+                title={pb.summaryZh}
+                onClick={() =>
+                  setSelectedPlaybookId((prev) => (prev === pb.id ? null : pb.id))
+                }
+                className={`hud-skill-pill cursor-pointer active:scale-95 ${pillTone} ${
+                  isSelected ? 'ring-1 ring-cyan-300/80' : ''
+                }`}
+              >
                 <span
-                  className={`font-mono text-[10px] px-1.5 py-0.5 rounded ${
+                  className={`h-1.5 w-1.5 rounded-full ${
                     pb.active
                       ? pb.side === 'LONG'
-                        ? 'bg-emerald-500/20 text-emerald-300'
-                        : 'bg-rose-500/20 text-rose-300'
-                      : 'bg-slate-800 text-slate-500'
+                        ? 'bg-emerald-400 shadow-[0_0_8px_#34d399]'
+                        : 'bg-rose-400 shadow-[0_0_8px_#fb7185]'
+                      : 'bg-slate-600'
                   }`}
-                >
-                  {pb.active ? `${pb.side} ${pb.strength}` : '未觸發'}
+                />
+                <span>{pb.labelZh}</span>
+                <span className="font-mono text-[10px] opacity-85">
+                  {pb.active ? `${pb.side} ${pb.strength}` : '待命'}
                 </span>
-              </div>
-              <p className="mt-1 text-[11px] text-slate-400 line-clamp-2">
-                {pb.summaryZh}
-              </p>
-            </div>
-          );
-        })}
+              </button>
+            );
+          })}
+        </div>
+
+        {activeDetailPb && (
+          <div className="text-[11px] text-cyan-100/90 pl-2 border-l-2 border-cyan-400/50 py-0.5 leading-relaxed">
+            <span className="font-semibold text-cyan-300 mr-1.5">
+              {activeDetailPb.labelZh}：
+            </span>
+            {activeDetailPb.summaryZh}
+          </div>
+        )}
       </div>
 
-      {/* Exact Execution Plan Strip */}
+      {/* Template 3: Frameless Execution Plan Metric Strip */}
       {plan && (
-        <div className="grid grid-cols-2 @md:grid-cols-6 gap-2 rounded-xl bg-slate-950/70 border border-slate-800/80 p-3 text-xs font-mono">
-          <div>
-            <div className="text-[10px] text-slate-400 font-sans">進場參考價</div>
-            <div className="text-slate-100 font-semibold">{fmtPrice(plan.entryPrice)}</div>
-            <div className="text-[10px] text-slate-500">
-              [{fmtPrice(plan.entryZoneLow)}–{fmtPrice(plan.entryZoneHigh)}]
+        <div className="hud-metric-strip">
+          <div className="grid grid-cols-2 @md:grid-cols-6 hud-metric-divider">
+            <div
+              className="hud-metric-cell !py-2.5 !px-3"
+              title={`區間 [${fmtPrice(plan.entryZoneLow)} – ${fmtPrice(plan.entryZoneHigh)}]`}
+            >
+              <div className="text-[10px] uppercase tracking-wider text-slate-400/80">
+                進場參考價
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-slate-100 tabular-nums">
+                {fmtPrice(plan.entryPrice)}
+              </div>
+              <div className="text-[10px] font-mono text-slate-500 truncate">
+                {fmtPrice(plan.entryZoneLow)}–{fmtPrice(plan.entryZoneHigh)}
+              </div>
             </div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-sans">結構止損 (SL)</div>
-            <div className="text-rose-400 font-semibold">{fmtPrice(plan.stopLoss)}</div>
-            <div className="text-[10px] text-slate-500">風險 {plan.riskPct}%</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-sans">TP1 流動性目標</div>
-            <div className="text-emerald-400 font-semibold">{fmtPrice(plan.tp1)}</div>
-            <div className="text-[10px] text-emerald-500/80">淨 R:R 1:{plan.netRR}</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-sans">TP2 / TP3</div>
-            <div className="text-emerald-300 font-semibold">
-              {fmtPrice(plan.tp2)}
+
+            <div className="hud-metric-cell !py-2.5 !px-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400/80">
+                結構止損 SL
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-rose-400 tabular-nums">
+                {fmtPrice(plan.stopLoss)}
+              </div>
+              <div className="text-[10px] font-mono text-rose-300/70">
+                風險 {plan.riskPct}%
+              </div>
             </div>
-            <div className="text-[10px] text-slate-500">
-              {plan.tp3 ? `TP3 ${fmtPrice(plan.tp3)}` : '—'}
+
+            <div className="hud-metric-cell !py-2.5 !px-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400/80">
+                TP1 目標
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-emerald-400 tabular-nums">
+                {fmtPrice(plan.tp1)}
+              </div>
+              <div className="text-[10px] font-mono text-emerald-400/80">
+                淨 R:R 1:{plan.netRR}
+              </div>
             </div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-sans">建議倉位係數</div>
-            <div className="text-sky-300 font-semibold">
-              {Math.round(plan.suggestedSizeMultiplier * 100)}%
+
+            <div className="hud-metric-cell !py-2.5 !px-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400/80">
+                TP2 / TP3
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-emerald-300 tabular-nums">
+                {fmtPrice(plan.tp2)}
+              </div>
+              <div className="text-[10px] font-mono text-slate-500">
+                {plan.tp3 ? `TP3 ${fmtPrice(plan.tp3)}` : '—'}
+              </div>
             </div>
-            <div className="text-[10px] text-slate-500">依分級動態縮放</div>
-          </div>
-          <div>
-            <div className="text-[10px] text-slate-400 font-sans">限價單效期</div>
-            <div className="text-amber-300 font-semibold">{plan.expiresAfterBars} 根 K</div>
-            <div className="text-[10px] text-slate-500">未成交自動撤單</div>
+
+            <div className="hud-metric-cell !py-2.5 !px-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400/80">
+                倉位係數
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-cyan-300 tabular-nums">
+                {Math.round(plan.suggestedSizeMultiplier * 100)}%
+              </div>
+              <div className="text-[10px] text-slate-500">動態分級</div>
+            </div>
+
+            <div className="hud-metric-cell !py-2.5 !px-3">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400/80">
+                限價效期
+              </div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-amber-300 tabular-nums">
+                {plan.expiresAfterBars} 根 K
+              </div>
+              <div className="text-[10px] text-slate-500">逾時自動撤單</div>
+            </div>
           </div>
         </div>
       )}
 
-      {/* Decisive AI Trading Desk Co-Pilot Output */}
+      {decision.conflictWarningZh && (
+        <div className="flex items-center gap-2 rounded-full border border-amber-400/40 bg-amber-500/10 px-3.5 py-1.5 text-[11px] text-amber-200">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+          <span className="truncate" title={decision.conflictWarningZh}>
+            {decision.conflictWarningZh}
+          </span>
+        </div>
+      )}
+
+      {/* Template 5: Slim Collapsible Intel Drawer for Timing & Order-Type Rationale */}
+      <details className="hud-intel-drawer px-3.5 py-2 text-xs">
+        <summary className="cursor-pointer select-none flex items-center justify-between gap-2 text-cyan-200/90 font-medium">
+          <span className="inline-flex items-center gap-2 truncate">
+            <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_#00f0ff]" />
+            <span>時機與委託方式研判理由（點擊展開）</span>
+          </span>
+          <ChevronDown className="w-3.5 h-3.5 shrink-0 text-cyan-300/70" />
+        </summary>
+        <div className="mt-2.5 pt-2.5 border-t border-cyan-400/15 grid grid-cols-1 @xl:grid-cols-2 gap-3 text-[11px] leading-relaxed">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-cyan-300/70 mb-0.5">
+              現在是不是最佳機會？
+            </div>
+            <p className="text-slate-200">{decision.timingAdviceZh}</p>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-cyan-300/70 mb-0.5">
+              限價單 vs 市價單理由
+            </div>
+            <p className="text-slate-200">{decision.orderTypeReasonZh}</p>
+          </div>
+        </div>
+      </details>
+
+      {/* Decisive AI Trading Desk Co-Pilot Output (Frameless Hairline Section) */}
       {aiResult && (
-        <div className="rounded-xl border border-sky-500/35 bg-sky-950/20 p-3.5 space-y-2.5 text-xs">
+        <div className="pt-3 border-t border-cyan-400/20 space-y-2 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Bot className="w-4 h-4 text-sky-400" />
-              <span className="font-semibold text-sky-200">
-                AI 交易台副駕駛實質研判
+              <Bot className="w-4 h-4 text-cyan-400" />
+              <span className="font-semibold text-cyan-200">
+                AI 交易台實質研判
               </span>
               {aiResult.modelUsed && (
-                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300">
+                <span className="rounded-full bg-cyan-500/10 border border-cyan-400/25 px-2 py-0.5 font-mono text-[10px] text-cyan-300">
                   {aiResult.modelUsed}
                 </span>
               )}
             </div>
             <div className="flex items-center gap-2">
               {aiResult.stance && (
-                <span
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${STANCE_LABELS[aiResult.stance].cls}`}
-                >
+                <span className={`hud-skill-pill !py-0.5 !text-[11px] ${STANCE_LABELS[aiResult.stance].cls}`}>
                   {STANCE_LABELS[aiResult.stance].text}
                 </span>
               )}
               {typeof aiResult.convictionScore === 'number' && (
-                <span className="font-mono text-[11px] text-slate-300">
-                  AI 信心 {aiResult.convictionScore}/100
+                <span className="font-mono text-xs font-bold text-cyan-200">
+                  信心 {aiResult.convictionScore}/100
                 </span>
               )}
             </div>
@@ -301,20 +375,20 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
             <div className="text-slate-100 font-medium">{aiResult.timingVerdictZh}</div>
           )}
           {aiResult.actionablePlanZh && (
-            <div className="rounded-lg bg-slate-950/60 border border-slate-800/80 p-2.5 text-slate-200 leading-relaxed">
-              <span className="text-sky-300 font-semibold mr-1">執行劇本：</span>
+            <div className="pl-2.5 border-l-2 border-cyan-400/60 text-slate-200 leading-relaxed">
+              <span className="text-cyan-300 font-semibold mr-1">執行劇本：</span>
               {aiResult.actionablePlanZh}
             </div>
           )}
           {aiResult.smcOrderFlowSynthesisZh && (
             <div className="text-slate-300 leading-relaxed">
-              <span className="text-emerald-300 font-semibold mr-1">SMC × 訂單流綜合：</span>
+              <span className="text-emerald-300 font-semibold mr-1">SMC × 訂單流：</span>
               {aiResult.smcOrderFlowSynthesisZh}
             </div>
           )}
           {aiResult.invalidationAndExitPlanZh && (
             <div className="text-slate-300 leading-relaxed">
-              <span className="text-rose-300 font-semibold mr-1">撤單與反手底線：</span>
+              <span className="text-rose-300 font-semibold mr-1">撤單底線：</span>
               {aiResult.invalidationAndExitPlanZh}
             </div>
           )}
@@ -323,3 +397,4 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
     </div>
   );
 };
+
