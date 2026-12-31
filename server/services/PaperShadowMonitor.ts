@@ -989,7 +989,7 @@ export class PaperShadowMonitor {
         if (!wk) return null;
         const winM = /^win_(\d{12,})$/.exec(wk);
         if (winM) return Math.floor(Number(winM[1]) / 900_000) * 900_000;
-        const w15M = /^win15m_(\d+)$/.exec(wk);
+        const w15M = /^win_?15m_(\d+)$/.exec(wk);
         if (w15M) return Number(w15M[1]) * 900_000;
         return null;
       };
