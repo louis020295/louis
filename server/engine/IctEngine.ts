@@ -544,7 +544,8 @@ export function analyzeIctConcepts(input: AnalyzeIctInput): IctAnalysis {
     let sweepIdx = -1;
     let lowest = Infinity;
     for (let i = lastIdx; i >= recentStart; i--) {
-      if (confirmed[i].openTime < asiaEndMs && levelType === 'ASIAN_LOW') break;
+      if (levelType === 'ASIAN_LOW' && confirmed[i].openTime < asiaEndMs) break;
+      if (levelType === 'PDL' && confirmed[i].openTime < dayStartMs) break;
       if (confirmed[i].low < levelPrice) {
         if (confirmed[i].low < lowest) lowest = confirmed[i].low;
         if (sweepIdx < 0) sweepIdx = i;
@@ -570,7 +571,8 @@ export function analyzeIctConcepts(input: AnalyzeIctInput): IctAnalysis {
     let sweepIdx = -1;
     let highest = -Infinity;
     for (let i = lastIdx; i >= recentStart; i--) {
-      if (confirmed[i].openTime < asiaEndMs && levelType === 'ASIAN_HIGH') break;
+      if (levelType === 'ASIAN_HIGH' && confirmed[i].openTime < asiaEndMs) break;
+      if (levelType === 'PDH' && confirmed[i].openTime < dayStartMs) break;
       if (confirmed[i].high > levelPrice) {
         if (confirmed[i].high > highest) highest = confirmed[i].high;
         if (sweepIdx < 0) sweepIdx = i;

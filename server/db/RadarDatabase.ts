@@ -4369,6 +4369,8 @@ export class RadarDatabase {
        * keeps CLOSED_MANUAL / MANUAL_CANCEL. Automatic callers must pass a kind.
        */
       closeKind?: PaperLedgerCloseKind;
+      overrideNetR?: number | null;
+      overrideGrossR?: number | null;
     }
   ): PaperLedgerEntry | null {
     const existing = this.getPaperLedgerEntryById(id);
@@ -4421,9 +4423,19 @@ export class RadarDatabase {
           costConfig: existing.costConfig,
         });
 
-    const pnlR = costBreakdown.grossRMultiple;
+    const pnlR =
+      !isUnfilledLimit &&
+      typeof options?.overrideGrossR === 'number' &&
+      Number.isFinite(options.overrideGrossR)
+        ? Number(options.overrideGrossR.toFixed(4))
+        : costBreakdown.grossRMultiple;
     const pnlPercent = costBreakdown.grossPnlPercent;
-    const netR = costBreakdown.netRMultiple;
+    const netR =
+      !isUnfilledLimit &&
+      typeof options?.overrideNetR === 'number' &&
+      Number.isFinite(options.overrideNetR)
+        ? Number(options.overrideNetR.toFixed(4))
+        : costBreakdown.netRMultiple;
     const flatBand = 0.05;
 
     let status: PaperLedgerEntry['status'];

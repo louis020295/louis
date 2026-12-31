@@ -72,20 +72,27 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
   const [status, setStatus] = useState<OmsStatusResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const mountedRef = React.useRef(true);
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch('/api/oms/status');
-      if (res.ok) {
+      const res = await fetch('/api/oms/status', { signal });
+      if (res.ok && mountedRef.current) {
         setStatus((await res.json()) as OmsStatusResponse);
       }
     } catch {
-      // ignore transient network errors
+      // ignore transient network errors or abort
     }
   }, []);
 
   useEffect(() => {
-    void fetchStatus();
+    mountedRef.current = true;
+    const controller = new AbortController();
+    void fetchStatus(controller.signal);
+    return () => {
+      mountedRef.current = false;
+      controller.abort();
+    };
   }, [fetchStatus]);
 
   const callOms = async (url: string, body?: Record<string, unknown>) => {
@@ -98,6 +105,7 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
         body: body ? JSON.stringify(body) : '{}',
       });
       const json = await res.json();
+      if (!mountedRef.current) return;
       if (json.status) setStatus(json.status as OmsStatusResponse);
       if (json.order?.statusDetailZh) setFeedback(json.order.statusDetailZh);
       else if (json.detailZh) setFeedback(json.detailZh);
@@ -109,9 +117,9 @@ export const OmsControlPanel: React.FC<OmsControlPanelProps> = ({ decision, curr
         );
       }
     } catch {
-      setFeedback('OMS 請求失敗，請稍後重試');
+      if (mountedRef.current) setFeedback('OMS 請求失敗，請稍後重試');
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   };
 

@@ -444,7 +444,23 @@ export class OrderExecutionEngine {
   }
 
   private async executeOrderWithAdapter(record: OmsOrderRecord, nowMs: number): Promise<OmsOrderRecord> {
-    const res = await this.adapter.placeEntryWithStopBracket(record);
+    // Synchronously reserve exposure slot BEFORE awaiting adapter to eliminate async TOCTOU races
+    this.riskGuard.registerOpenPosition({
+      id: record.id,
+      symbol: record.symbol,
+      side: record.side,
+      entryTimeMs: nowMs,
+      exitTimeMs: Number.MAX_SAFE_INTEGER,
+    });
+
+    let res: Awaited<ReturnType<ExchangeExecutionAdapter['placeEntryWithStopBracket']>>;
+    try {
+      res = await this.adapter.placeEntryWithStopBracket(record);
+    } catch (err) {
+      this.riskGuard.releaseOpenPosition(record.id);
+      throw err;
+    }
+
     record.exchangeOrderId = res.exchangeOrderId;
     record.bracket.hardStopOrderId = res.hardStopOrderId;
     record.bracket.hardStopSyncedOnExchange = true;
@@ -454,15 +470,6 @@ export class OrderExecutionEngine {
       record.filledAtMs = nowMs;
     }
     record.statusDetailZh = `${record.isPaper ? '[模擬盤]' : '[實盤]'} 委託已送出並同步掛載硬性止損單 (${res.hardStopOrderId})。`;
-
-    // Register open exposure in PortfolioRiskGuard (far-future exit until closed)
-    this.riskGuard.registerOpenPosition({
-      id: record.id,
-      symbol: record.symbol,
-      side: record.side,
-      entryTimeMs: nowMs,
-      exitTimeMs: Number.MAX_SAFE_INTEGER,
-    });
 
     this.pushAudit({
       timestampMs: nowMs,
@@ -483,6 +490,22 @@ export class OrderExecutionEngine {
       record.blockReason = 'KILL_SWITCH_ACTIVE';
       record.updatedAtMs = nowMs;
       record.statusDetailZh = '確認失敗：緊急熔斷已啟動。';
+      return record;
+    }
+    // Re-run PortfolioRiskGuard at confirmation time so queued SEMI_AUTO orders cannot breach caps
+    const guardCheck = this.riskGuard.canOpenPosition(record.symbol, record.side, nowMs);
+    if (!guardCheck.allowed) {
+      record.status = 'BLOCKED_BY_RISK_GUARD';
+      record.blockReason = guardCheck.reason;
+      record.updatedAtMs = nowMs;
+      record.statusDetailZh = guardCheck.detailZh ?? '確認失敗：遭組合風控保護網攔截。';
+      this.pushAudit({
+        timestampMs: nowMs,
+        event: 'ORDER_BLOCKED',
+        symbol: record.symbol,
+        orderId: record.id,
+        detailZh: record.statusDetailZh,
+      });
       return record;
     }
     this.pushAudit({
@@ -529,9 +552,14 @@ export class OrderExecutionEngine {
       exitPrice,
       entryTimeMs: record.createdAtMs,
       exitTimeMs: nowMs,
-      entryOrderType: 'MARKET',
+      entryOrderType: record.orderType === 'LIMIT' ? 'LIMIT' : 'MARKET',
+      symbol: record.symbol,
     });
-    const netR = Number(costs.netRMultiple.toFixed(2));
+    const sizeScale =
+      Number.isFinite(record.sizeMultiplier) && record.sizeMultiplier > 0
+        ? record.sizeMultiplier
+        : 1;
+    const netR = Number((costs.netRMultiple * sizeScale).toFixed(2));
 
     record.status = 'CLOSED';
     record.exitPrice = exitPrice;

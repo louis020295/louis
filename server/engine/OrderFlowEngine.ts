@@ -473,11 +473,14 @@ export function analyzeOrderFlow(input: AnalyzeOrderFlowInput): OrderFlowAnalysi
     }
   }
 
+  const isAvailable = takerDataAvailable || book.available;
   const netDiff = bullPts - bearPts;
   const dominantPts = Math.max(bullPts, bearPts);
-  const score = Math.max(0, Math.min(100, Math.round(dominantPts)));
+  const score = isAvailable
+    ? Math.max(0, Math.min(100, Math.round(dominantPts)))
+    : 0;
   const bias: OrderFlowAnalysis['bias'] =
-    !takerDataAvailable && !book.available
+    !isAvailable
       ? 'UNAVAILABLE'
       : netDiff >= 14
         ? 'BULLISH'

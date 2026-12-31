@@ -448,22 +448,32 @@ export class PositionSentinelService {
     side: 'LONG' | 'SHORT',
     leverage = 1
   ): { pnlPct: number; pnlR: number } {
-    if (!(entryPrice > 0) || !(currentPrice > 0)) {
+    if (
+      !Number.isFinite(entryPrice) ||
+      !Number.isFinite(currentPrice) ||
+      !(entryPrice > 0) ||
+      !(currentPrice > 0)
+    ) {
       return { pnlPct: 0, pnlR: 0 };
     }
     const rawPct =
       side === 'LONG'
         ? ((currentPrice - entryPrice) / entryPrice) * 100
         : ((entryPrice - currentPrice) / entryPrice) * 100;
-    const riskPerUnit = Math.abs(entryPrice - invalidationPrice);
+    // Deduct estimated 0.08% round-trip fee so Sentinel PnL reflects net reality
+    const netPct = rawPct - 0.08;
+    // Minimum 0.25% risk floor prevents R-multiple explosion when user moves SL to breakeven
+    const rawRisk = Number.isFinite(invalidationPrice)
+      ? Math.abs(entryPrice - invalidationPrice)
+      : 0;
+    const riskPerUnit = Math.max(rawRisk, entryPrice * 0.0025);
+    const feeInPrice = entryPrice * 0.0008;
     const pnlR =
-      riskPerUnit > 0
-        ? side === 'LONG'
-          ? (currentPrice - entryPrice) / riskPerUnit
-          : (entryPrice - currentPrice) / riskPerUnit
-        : 0;
+      side === 'LONG'
+        ? (currentPrice - entryPrice - feeInPrice) / riskPerUnit
+        : (entryPrice - currentPrice - feeInPrice) / riskPerUnit;
     return {
-      pnlPct: Number((rawPct * leverage).toFixed(2)),
+      pnlPct: Number((netPct * leverage).toFixed(2)),
       pnlR: Number(pnlR.toFixed(2)),
     };
   }
@@ -509,6 +519,13 @@ export class PositionSentinelService {
       const activePositions = this.db.listPositionSentinelPositions({
         activeOnly: true,
       });
+      // Prune deactivated position snapshots from memory to prevent multi-hour accumulation
+      const activeIds = new Set(activePositions.map((p) => p.id));
+      for (const id of this.snapshotsByPositionId.keys()) {
+        if (!activeIds.has(id)) {
+          this.snapshotsByPositionId.delete(id);
+        }
+      }
 
       if (this.isRunning && cfg.enabled && cfg.wsStreamEnabled) {
         this.reconcileWebSockets();

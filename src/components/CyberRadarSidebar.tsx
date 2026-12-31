@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import type { ScannedCandidate, Timeframe } from '../types/market.ts';
 
@@ -24,7 +24,9 @@ interface CyberRadarSidebarProps {
   formatPrice: (price: number) => string;
 }
 
-export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
+const INITIAL_RENDER_LIMIT = 60;
+
+export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = React.memo(({
   candidates,
   selectedSymbol,
   selectedTimeframe,
@@ -40,13 +42,26 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
   scanError,
   formatPrice,
 }) => {
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_RENDER_LIMIT);
+  const watchlistSet = useMemo(() => new Set(watchlist), [watchlist]);
+
+  useEffect(() => {
+    setVisibleLimit(INITIAL_RENDER_LIMIT);
+  }, [categoryFilter, searchQuery]);
+
+  const renderedCandidates = useMemo(
+    () => candidates.slice(0, visibleLimit),
+    [candidates, visibleLimit]
+  );
+  const remainingCount = Math.max(0, candidates.length - renderedCandidates.length);
+
   return (
-    <aside className="xl:col-span-3 xl:sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-panel rounded-2xl overflow-hidden min-w-0">
+    <aside className="xl:col-span-3 xl:sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-glass overflow-hidden min-w-0">
       <div className="cyber-scanline absolute top-0 left-0 right-0" />
-      <div className="shrink-0 space-y-2.5 border-b border-sky-400/20 p-3 bg-slate-950/70">
+      <div className="shrink-0 space-y-2.5 border-b border-cyan-400/15 p-3 bg-slate-950/60">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-extrabold tracking-wide text-white flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border border-sky-300 border-t-transparent hud-radar-spin inline-block" />
+            <span className="h-2.5 w-2.5 rounded-full border border-cyan-300 border-t-transparent hud-radar-spin inline-block" />
             <span>自動機會雷達 ({candidates.length})</span>
           </h2>
           <span className="text-[10px] font-mono text-slate-400">
@@ -56,13 +71,13 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
 
         {/* Built-in Symbol Search */}
         <div className="relative">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cyan-400/60" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="搜尋幣種 (SOL, SUI, BTC)..."
-            className="w-full rounded-xl border border-slate-800 bg-slate-950/90 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-400/60 focus:outline-none"
+            className="w-full rounded-full border border-cyan-400/20 bg-slate-950/90 py-1.5 pl-8 pr-3 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-400/60 focus:outline-none"
           />
         </div>
 
@@ -73,10 +88,8 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
               key={f.key}
               type="button"
               onClick={() => onSelectCategory(f.key)}
-              className={`px-2 py-0.5 rounded-lg text-[11px] cursor-pointer transition whitespace-nowrap ${
-                categoryFilter === f.key
-                  ? 'bg-sky-500/20 text-sky-200 font-bold border border-sky-400/50'
-                  : 'bg-slate-900/70 text-slate-400 border border-slate-800/80 hover:text-slate-200'
+              className={`hud-skill-pill !px-2.5 !py-0.5 !text-[11px] active:scale-95 cursor-pointer whitespace-nowrap ${
+                categoryFilter === f.key ? 'hud-skill-pill-on' : ''
               }`}
             >
               {f.label}
@@ -86,7 +99,7 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
       </div>
 
       {/* Scrollable Neon Opportunity Cards */}
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-2 max-h-[540px] xl:max-h-none">
+      <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 max-h-[540px] xl:max-h-none">
         {scanLoading ? (
           Array.from({ length: 8 }).map((_, idx) => (
             <div
@@ -101,9 +114,10 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
               : '無符合目前篩選條件之合約標的。'}
           </div>
         ) : (
-          candidates.map((c) => {
+          <>
+          {renderedCandidates.map((c) => {
             const isSelected = c.symbol === selectedSymbol;
-            const inWatchlist = watchlist.includes(c.symbol);
+            const inWatchlist = watchlistSet.has(c.symbol);
             const pb = c.playbookDecision;
             const light = pb?.trafficLight ?? 'RED';
             const dotColor =
@@ -216,9 +230,19 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = ({
                 )}
               </div>
             );
-          })
+          })}
+          {remainingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setVisibleLimit((prev) => prev + 60)}
+              className="w-full hud-skill-pill justify-center !py-2 !text-xs active:scale-95 cursor-pointer"
+            >
+              顯示更多標的（尚餘 {remainingCount} 檔）
+            </button>
+          )}
+          </>
         )}
       </div>
     </aside>
   );
-};
+});

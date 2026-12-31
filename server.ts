@@ -1418,9 +1418,14 @@ export async function createApp(options: CreateAppOptions = {}) {
           symKlines?.[scanPlaybookTf] && symKlines[scanPlaybookTf]!.length >= 8
             ? symKlines[scanPlaybookTf]!
             : symKlines?.['15m'] ?? [];
-        const cachedSmcEntry = atomicSmcMap.get(candidateItem.symbol) as
+        const cachedMapWrapper = atomicSmcMap.get(candidateItem.symbol) as
+          | { smcAnalysis?: Partial<SmcAnalysisResult> }
           | Partial<SmcAnalysisResult>
           | undefined;
+        const cachedSmcEntry: Partial<SmcAnalysisResult> | undefined =
+          cachedMapWrapper && 'smcAnalysis' in cachedMapWrapper && cachedMapWrapper.smcAnalysis
+            ? cachedMapWrapper.smcAnalysis
+            : (cachedMapWrapper as Partial<SmcAnalysisResult> | undefined);
         const cachedAtr =
           typeof cachedSmcEntry?.atr14 === 'number' && cachedSmcEntry.atr14 > 0
             ? cachedSmcEntry.atr14
@@ -3623,6 +3628,14 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   app.post('/api/paper-ledger', (req: Request, res: Response) => {
+    if (orderExecutionEngine.getStatus().killSwitch.active) {
+      res.status(423).json({
+        error: '緊急一鍵熔斷 (KILL SWITCH) 已啟動，暫停所有新模擬倉位登記。',
+        code: 'KILL_SWITCH_ACTIVE',
+        safety: TRADING_SAFETY_FLAGS,
+      });
+      return;
+    }
     const body = req.body as {
       symbol?: string;
       exchange?: ExchangeId;

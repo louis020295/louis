@@ -39,7 +39,7 @@ function closeKindForPlanOutcome(
     if (status === 'CANCELLED_TARGET_MISSED') return 'CANCELLED_TARGET_MISSED';
     return 'EXPIRED_UNFILLED';
   }
-  if (exitReason === 'TP1') return 'TP';
+  if (exitReason === 'TP1' || exitReason === 'TP2') return 'TP';
   if (exitReason === 'GAP_STOP') return 'GAP_STOP';
   if (exitReason === 'BREAKEVEN') return 'BREAKEVEN';
   if (exitReason === 'TIME_STOP') return 'TIME_STOP';
@@ -1179,10 +1179,12 @@ export class SignalOutcomeTracker {
             closedAtIso: exitBar
               ? new Date(exitBar.closeTime || exitBar.openTime).toISOString()
               : new Date().toISOString(),
-            exitIsLimitFill: outcome.exitReason === 'TP1',
+            exitIsLimitFill: outcome.exitReason === 'TP1' || outcome.exitReason === 'TP2',
             fundingRatePer8h: plan.fundingRate,
             fundingIntervalHours: plan.fundingIntervalHours,
             closeKind: closeKindForPlanOutcome(true, status, outcome.exitReason),
+            overrideNetR: netR,
+            overrideGrossR: outcome.grossR,
           }
         );
       }

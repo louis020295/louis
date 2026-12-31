@@ -38,14 +38,15 @@ function fmtPrice(val: number | null | undefined): string {
 const RadialGauge: React.FC<{
   label: string;
   sublabel: string;
-  score: number;
+  score: number | null;
   active: boolean;
   strokeHex: string;
 }> = ({ label, sublabel, score, active, strokeHex }) => {
-  const clamped = Math.max(0, Math.min(100, Math.round(score)));
+  const isAvailable = score !== null && Number.isFinite(score);
+  const clamped = isAvailable ? Math.max(0, Math.min(100, Math.round(score))) : 0;
   const r = 27;
   const circ = 2 * Math.PI * r;
-  const offset = circ * (1 - clamped / 100);
+  const offset = isAvailable ? circ * (1 - clamped / 100) : circ;
 
   return (
     <div
@@ -78,24 +79,24 @@ const RadialGauge: React.FC<{
             cy="37"
             r={r}
             fill="none"
-            stroke={strokeHex}
+            stroke={isAvailable ? strokeHex : 'rgba(148,163,184,0.25)'}
             strokeWidth="6"
             strokeLinecap="round"
             strokeDasharray={circ.toFixed(1)}
             strokeDashoffset={offset.toFixed(1)}
             transform="rotate(-90 37 37)"
-            style={{ filter: `drop-shadow(0 0 7px ${strokeHex})` }}
+            style={isAvailable ? { filter: `drop-shadow(0 0 7px ${strokeHex})` } : undefined}
           />
           <text
             x="37"
             y="42"
             textAnchor="middle"
-            fill="#f8fafc"
+            fill={isAvailable ? '#f8fafc' : '#94a3b8'}
             fontSize="15"
             fontWeight="800"
             className="font-mono tabular-nums"
           >
-            {clamped}
+            {isAvailable ? clamped : '—'}
           </text>
         </svg>
       </div>
@@ -107,7 +108,7 @@ const RadialGauge: React.FC<{
   );
 };
 
-export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
+export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = React.memo(({
   symbol,
   candidate,
   smcAnalysis,
@@ -135,32 +136,43 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
   const ictPb = pbMap.get('ICT_PO3_KILLZONE');
   const ofPb = pbMap.get('ORDER_FLOW_SETUP');
 
-  const smcScore = smcPb?.strength ?? Math.round(smcAnalysis?.signalDecision?.confidence ?? 0);
-  const ifvgScore = ifvgPb?.strength ?? 0;
-  const ictScore = ictPb?.strength ?? Math.round(ictAnalysis?.score ?? 0);
-  const ofScore = ofPb?.strength ?? Math.round(orderFlow?.score ?? 0);
+  const smcReady = Boolean(smcPb || smcAnalysis?.signalDecision);
+  const smcScore = smcReady
+    ? (smcPb?.strength ?? Math.round(smcAnalysis?.signalDecision?.confidence ?? 0))
+    : null;
+  const ifvgScore = decision ? (ifvgPb?.strength ?? 0) : null;
+  const ictScore = ictAnalysis?.available
+    ? (ictPb?.strength ?? Math.round(ictAnalysis.score ?? 0))
+    : null;
+  const ofScore = orderFlow?.available
+    ? (ofPb?.strength ?? Math.round(orderFlow.score ?? 0))
+    : null;
 
   const chg24h = candidate?.priceChangePercent24h ?? null;
   const rsPct = candidate?.relativeBtcStrength ?? null;
-  const light = decision?.trafficLight ?? 'RED';
+  const light = decision?.trafficLight ?? null;
   const grade = decision?.grade ?? 'NONE';
   const side = decision?.side ?? 'NEUTRAL';
 
   const lightText =
-    light === 'GREEN'
-      ? `🟢 綠燈 [${grade}] ${side === 'LONG' ? '做多' : side === 'SHORT' ? '做空' : ''}`
-      : light === 'YELLOW'
-        ? `🟡 黃燈 [${grade}] 觀察`
-        : '🔴 紅燈 · 空手觀望';
+    light === null
+      ? '載入研判中…'
+      : light === 'GREEN'
+        ? `🟢 綠燈 [${grade}] ${side === 'LONG' ? '做多' : side === 'SHORT' ? '做空' : ''}`
+        : light === 'YELLOW'
+          ? `🟡 黃燈 [${grade}] 觀察`
+          : '🔴 紅燈 · 空手觀望';
 
   const lightColorCls =
-    light === 'GREEN'
-      ? 'text-emerald-300'
-      : light === 'YELLOW'
-        ? 'text-amber-300'
-        : 'text-rose-400';
+    light === null
+      ? 'text-slate-400'
+      : light === 'GREEN'
+        ? 'text-emerald-300'
+        : light === 'YELLOW'
+          ? 'text-amber-300'
+          : 'text-rose-400';
 
-  const mtfMap: Partial<Record<'15m' | '1h' | '4h' | '1d', string>> =
+  const mtfMap: Partial<Record<'5m' | '15m' | '1h' | '4h', string>> =
     smcAnalysis?.mtfAlignment?.byTimeframe ?? {};
 
   return (
@@ -195,7 +207,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
             </div>
           </div>
 
-          <div className="hud-metric-cell" title={`4h 主趨勢：${mtfMap['4h'] ?? 'NEUTRAL'}`}>
+          <div className="hud-metric-cell" title={`4h 主趨勢：${mtfMap['4h'] ?? '—'}`}>
             <div className="text-[11px] text-slate-400/80">相對 BTC 強弱</div>
             <div
               className={`text-lg font-black font-mono tabular-nums mt-1 ${
@@ -209,7 +221,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
               {rsPct === null ? '基準' : `${rsPct >= 0 ? '+' : ''}${rsPct.toFixed(2)}%`}
             </div>
             <div className="text-[11px] text-slate-400/75 mt-0.5">
-              4h {mtfMap['4h'] ?? 'NEUTRAL'}
+              4h {mtfMap['4h'] ?? '—'}
             </div>
           </div>
 
@@ -256,7 +268,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
             <span className="text-slate-400">多週期對齊：</span>
-            {(['15m', '1h', '4h', '1d'] as const).map((tf) => {
+            {(['5m', '15m', '1h', '4h'] as const).map((tf) => {
               const dir = mtfMap[tf] ?? 'MISSING';
               const badgeCls =
                 dir === 'BULL'
@@ -265,7 +277,7 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
                     ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
                     : 'border-slate-700 bg-slate-900 text-slate-400';
               return (
-                <span key={tf} className={`px-2 py-0.5 rounded-md border font-bold ${badgeCls}`}>
+                <span key={tf} className={`px-2 py-0.5 rounded-full border font-bold ${badgeCls}`}>
                   {tf.toUpperCase()} {dir === 'MISSING' ? '—' : dir}
                 </span>
               );
@@ -276,21 +288,21 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
           <RadialGauge
             label="SMC 結構 (OB/FVG)"
-            sublabel={smcPb?.active ? `啟動 · ${smcPb.side}` : '觀察中'}
+            sublabel={smcScore === null ? '載入中' : smcPb?.active ? `啟動 · ${smcPb.side}` : '觀察中'}
             score={smcScore}
             active={Boolean(smcPb?.active)}
             strokeHex="#38bdf8"
           />
           <RadialGauge
             label="IFVG 機構反轉"
-            sublabel={ifvgPb?.active ? `啟動 · ${ifvgPb.side}` : '無新鮮缺口'}
+            sublabel={ifvgScore === null ? '載入中' : ifvgPb?.active ? `啟動 · ${ifvgPb.side}` : '無新鮮缺口'}
             score={ifvgScore}
             active={Boolean(ifvgPb?.active)}
             strokeHex="#34d399"
           />
           <RadialGauge
             label="ICT PO3 / Killzone"
-            sublabel={ictPb?.active ? ictAnalysis?.killzoneLabelZh ?? '共振中' : '非主動窗口'}
+            sublabel={ictScore === null ? '待載入' : ictPb?.active ? ictAnalysis?.killzoneLabelZh ?? '共振中' : '非主動窗口'}
             score={ictScore}
             active={Boolean(ictPb?.active)}
             strokeHex="#a78bfa"
@@ -306,4 +318,4 @@ export const CyberQuantMatrixHero: React.FC<CyberQuantMatrixHeroProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -376,20 +376,23 @@ export function evaluatePlaybookDecision(
           ? poc
           : lastPrice
     );
-    const stopDist = Math.min(
-      Math.max(atr * 2.5, ofEntry * 0.024),
-      Math.max(atr * 1.25, ofEntry * 0.01)
-    );
+    const minStop = Math.max(atr * 1.25, ofEntry * 0.01);
+    const maxStop = Math.max(atr * 2.5, ofEntry * 0.024);
+    const stopDist = Math.min(maxStop, Math.max(minStop, atr * 1.5));
     ofStop = roundPrice(ofSide === 'LONG' ? ofEntry - stopDist : ofEntry + stopDist);
     const oppTarget =
       ofSide === 'LONG'
         ? orderFlow.book.nearestAskWall?.price ?? orderFlow.volumeProfile?.vah ?? null
         : orderFlow.book.nearestBidWall?.price ?? orderFlow.volumeProfile?.val ?? null;
     const minTargetDist = stopDist * 2.0;
-    const oppDist = oppTarget ? Math.abs(oppTarget - ofEntry) : 0;
+    const isDirectionalTarget =
+      oppTarget !== null &&
+      Number.isFinite(oppTarget) &&
+      (ofSide === 'LONG' ? oppTarget > ofEntry : oppTarget < ofEntry);
+    const oppDist = isDirectionalTarget ? Math.abs(oppTarget! - ofEntry) : 0;
     const rawTarget =
-      oppTarget && oppDist >= stopDist * 1.65 && oppDist <= stopDist * 3.0
-        ? oppTarget
+      isDirectionalTarget && oppDist >= stopDist * 1.65 && oppDist <= stopDist * 3.0
+        ? oppTarget!
         : ofSide === 'LONG'
           ? ofEntry + minTargetDist
           : ofEntry - minTargetDist;
@@ -459,10 +462,13 @@ export function evaluatePlaybookDecision(
   const resolvedSide: 'LONG' | 'SHORT' | 'NEUTRAL' = primary?.side ?? 'NEUTRAL';
   const confluence = computeConfluence(resolvedSide, smcDir, orderFlow);
 
-  // Hard blockers
+  // Hard blockers: low liquidity, stale data, or SMC HIGH RISK (extreme funding / volatility risk)
   const isOverextended =
     smcAnalysis?.entryZoneAnalysis?.status === 'OVEREXTENDED';
-  const hasHardBlocker = Boolean(input.isLowLiquidity || input.stale);
+  const smcHighRisk = smcAnalysis?.actionState === 'HIGH RISK';
+  const smcWaitOrPending =
+    smcAnalysis?.actionState === 'WAIT' || smcAnalysis?.actionState === 'PENDING';
+  const hasHardBlocker = Boolean(input.isLowLiquidity || input.stale || smcHighRisk);
 
   // Build unified ExecutionPlan (ready for Paper tracking now & future OrderExecutionAdapter)
   let executionPlan: PlaybookExecutionPlan | null = null;
@@ -525,6 +531,9 @@ export function evaluatePlaybookDecision(
     executionPlan && atr > 0
       ? Math.abs(lastPrice - executionPlan.entryPrice) / atr
       : Infinity;
+  const distAtrLabel = Number.isFinite(distToEntryAtr)
+    ? `${distToEntryAtr.toFixed(2)} ATR`
+    : '過遠';
   const priceInsideZone =
     executionPlan !== null &&
     lastPrice >= executionPlan.entryZoneLow &&
@@ -546,7 +555,9 @@ export function evaluatePlaybookDecision(
     orderType = 'WAIT';
     timingAdviceZh = input.stale
       ? '資料已過期，暫停交易決策直到最新收盤資料恢復。'
-      : '流動性不足或價差過寬，不符合紀律交易底線，放棄此標的。';
+      : smcHighRisk
+        ? 'SMC 判定為 HIGH RISK（極端資金費率或流動性波動異常），強制封鎖為紅燈禁單。'
+        : '流動性不足或價差過寬，不符合紀律交易底線，放棄此標的。';
     orderTypeReasonZh = '硬性風控底線未通過，禁止委託。';
   } else if (!primary || !executionPlan) {
     trafficLight = 'RED';
@@ -561,12 +572,12 @@ export function evaluatePlaybookDecision(
     timingAdviceZh = `雖有 ${primary.labelZh} 訊號，但扣費後淨盈虧比僅 1:${executionPlan.netRR}（低於 1:${minNetRR} 底線），盈虧比不划算。`;
     orderTypeReasonZh = '等待更佳回踩價位以拉開盈虧比，目前不進場。';
   } else if (isOverextended && primary.id === 'SMC_OB_FVG') {
-    trafficLight = 'RED';
+    trafficLight = 'YELLOW';
     grade = 'B';
     timingStatus = 'OVEREXTENDED_NO_CHASE';
-    orderType = 'LIMIT';
-    timingAdviceZh = '行情已明顯遠離結構起漲區，現在追價勝率差！若仍想參與，只能掛低位回踩限價單等待。';
-    orderTypeReasonZh = '禁止市價追高／追空；僅允許於 POI 區間掛限價單等待回測。';
+    orderType = 'STAGGERED_LIMIT';
+    timingAdviceZh = '行情已明顯遠離結構起漲區，禁止市價追高／追空；若仍想參與，僅可於 POI 區間輕倉分批掛回踩限價單等待。';
+    orderTypeReasonZh = '禁止市價追價；僅允許於 POI 區間掛回踩限價單等待回測。';
   } else if (confluence.status === 'CONFLICTING') {
     trafficLight = 'YELLOW';
     grade = 'B';
@@ -622,7 +633,9 @@ export function evaluatePlaybookDecision(
       !isCounterAltRs &&
       !isAltOfWithoutL2 &&
       !standaloneIctWatch &&
-      (isAligned || (multiPlaybookAligned && primary.strength >= 70));
+      !smcWaitOrPending &&
+      isAligned &&
+      (multiPlaybookAligned || primary.strength >= 75);
 
     if (isCounterHtf || isCounterBtcHtf) {
       trafficLight = 'YELLOW';
@@ -631,9 +644,17 @@ export function evaluatePlaybookDecision(
       orderType = 'LIMIT';
       conflictWarningZh = isCounterHtf
         ? `逆高週期趨勢警告：4h 大週期主結構偏${htfDir === 'LONG' ? '多' : '空'}，此筆屬逆勢反彈／回調，僅列黃燈輕倉觀察。`
-        : `逆 BTC 4h 大盤趨勢警告：BTC 4h 主結構偏${btcDir === 'LONG' ? '多' : '空'}，山寨幣逆大盤方向僅列黃燈輕倉觀察。`;
-      timingAdviceZh = `逆 4h 主趨勢訊號僅列為黃燈觀察：若要參與，僅能於 ${executionPlan.entryPrice} 輕倉掛限價單並嚴守止損 ${executionPlan.stopLoss}。`;
+        : `逆 BTC 大盤趨勢警告：BTC 主結構偏${btcDir === 'LONG' ? '多' : '空'}，山寨幣逆大盤方向僅列黃燈輕倉觀察。`;
+      timingAdviceZh = `逆高週期主趨勢訊號僅列為黃燈觀察：若要參與，僅能於 ${executionPlan.entryPrice} 輕倉掛限價單並嚴守止損 ${executionPlan.stopLoss}。`;
       orderTypeReasonZh = '逆勢操作僅允許保守限價單（減半倉位），切勿市價追單。';
+    } else if (smcWaitOrPending && primary.id !== 'EARLY_IGNITION') {
+      trafficLight = 'YELLOW';
+      grade = 'B';
+      timingStatus = 'WAIT_CONFIRMATION';
+      orderType = 'LIMIT';
+      conflictWarningZh = `SMC 主結構仍處於 ${smcAnalysis?.actionState}（尚未通過完整結構閘門），不可發放綠燈，僅列黃燈輕倉觀察。`;
+      timingAdviceZh = `雖有 ${primary.labelZh} 觸發，但 SMC 狀態為 ${smcAnalysis?.actionState}：等待結構收盤確認，或僅於 ${executionPlan.entryPrice} 輕倉掛限價埋伏。`;
+      orderTypeReasonZh = '主結構未完全確認前不發綠燈與滿倉市價單，僅允許輕倉限價單觀察。';
     } else if (isCounterAltRs || isAltOfWithoutL2) {
       trafficLight = 'YELLOW';
       grade = isAligned ? 'A' : 'B';
@@ -652,14 +673,13 @@ export function evaluatePlaybookDecision(
       timingAdviceZh = `ICT 時段／流動性模型已就位，但尚缺 IFVG 位移或 Order Flow 主動結構共振：列為黃燈觀察，可於 ${executionPlan.entryPrice} 掛保守限價單等待。`;
       orderTypeReasonZh = `單獨 ICT 訊號作為大局觀察與流動性目標參考，建議等 IFVG／訂單流同向觸發升為綠燈，或掛輕倉限價單（LIMIT @ ${executionPlan.entryPrice}）。`;
     } else {
-      grade = isAPlus ? 'A+' : isAligned ? 'A' : 'B';
-
       if (priceInsideZone || distToEntryAtr <= 0.45) {
         trafficLight = isAligned ? 'GREEN' : 'YELLOW';
+        grade = trafficLight === 'GREEN' ? (isAPlus ? 'A+' : 'A') : 'B';
         timingStatus = 'OPTIMAL_NOW';
         if (primary.id === 'EARLY_IGNITION' || (primary.id === 'SMC_IFVG' && isAligned && !isCounterHtf)) {
           orderType = 'MARKET_OR_TRIGGER';
-          orderTypeReasonZh = `現價已落於確認區（距進場點 ${distToEntryAtr.toFixed(2)} ATR）且${isAligned ? '訂單流同向推升' : '量能與 OI 啟動'}，可用市價／觸發單進場（或分批 50% 市價 + 50% 回踩限價）。`;
+          orderTypeReasonZh = `現價已落於確認區（距進場點 ${distAtrLabel}）且${isAligned ? '訂單流同向推升' : '量能與 OI 啟動'}，可用市價／觸發單進場（或分批 50% 市價 + 50% 回踩限價）。`;
         } else {
           orderType = 'LIMIT';
           orderTypeReasonZh = `現價正處於理想進場區間 [${executionPlan.entryZoneLow}–${executionPlan.entryZoneHigh}]，掛限價單（Maker）可節省手續費與滑價，並保持 1:${executionPlan.netRR} 淨盈虧比。`;
@@ -670,18 +690,19 @@ export function evaluatePlaybookDecision(
             : `黃燈觀察可小倉：結構已近關鍵位，但 Order Flow 尚未同向確認，建議僅掛保守限價或等主動流表態。`;
       } else if (distToEntryAtr <= 2.2) {
         trafficLight = isAligned ? 'GREEN' : 'YELLOW';
+        grade = trafficLight === 'GREEN' ? (isAPlus ? 'A+' : 'A') : 'B';
         timingStatus = 'PLACE_LIMIT_WAIT';
         orderType = 'LIMIT';
         timingAdviceZh = isAligned
           ? `綠燈回踩埋伏（${grade} 級）：SMC/ICT 與 Order Flow 同向共振，請於 ${executionPlan.entryPrice} 掛限價單等回踩（${executionPlan.expiresAfterBars} 根未成交自動撤單）。`
-          : `結構已成但 Order Flow 尚未共振（偏離 ${distToEntryAtr.toFixed(2)} ATR）：列為黃燈觀察，若參與請掛保守限價 ${executionPlan.entryPrice}。`;
+          : `結構已成但 Order Flow 尚未共振（偏離 ${distAtrLabel}）：列為黃燈觀察，若參與請掛保守限價 ${executionPlan.entryPrice}。`;
         orderTypeReasonZh = `掛限價單（LIMIT @ ${executionPlan.entryPrice}）可避免追價回撤，將淨盈虧比鎖定在 1:${executionPlan.netRR}。`;
       } else {
         trafficLight = 'YELLOW';
         grade = 'B';
         timingStatus = 'OVEREXTENDED_NO_CHASE';
         orderType = 'STAGGERED_LIMIT';
-        timingAdviceZh = `現價距理想進場區已達 ${distToEntryAtr.toFixed(2)} ATR，絕不市價追單；若要參與，請在回踩區間分批掛限價單。`;
+        timingAdviceZh = `現價距理想進場區已達 ${distAtrLabel}，絕不市價追單；若要參與，請在回踩區間分批掛限價單。`;
         orderTypeReasonZh = '偏離過大，僅可分批掛回踩限價單並等待成交。';
       }
     }

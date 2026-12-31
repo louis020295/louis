@@ -107,9 +107,10 @@ export function aggregateClosedHtfKlines(
   targetStepMs: number,
   cutoffCloseTimeMs: number
 ): Kline[] {
+  const sortedBars = [...bars].sort((a, b) => a.openTime - b.openTime);
   const buckets = new Map<number, Kline[]>();
-  for (const b of bars) {
-    if (b.isClosed === false) continue;
+  for (const b of sortedBars) {
+    if (b.isClosed !== true) continue;
     if (b.closeTime > cutoffCloseTimeMs) break;
     const bucketStart = Math.floor(b.openTime / targetStepMs) * targetStepMs;
     const list = buckets.get(bucketStart);
@@ -455,7 +456,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
 
   // Pre-build closed BTC 1h & 4h candles for zero-lookahead macro regime & relative strength on altcoins
   const rawBtcSeries = (params.btcSeries ?? seriesBySymbol['BTCUSDT'] ?? [])
-    .filter((k) => k && k.isClosed !== false)
+    .filter((k) => k && k.isClosed === true)
     .sort((a, b) => a.openTime - b.openTime);
   const btcAll1h =
     useBtcRegimeFilter && rawBtcSeries.length > 0
@@ -472,7 +473,7 @@ export function runMultiPlaybookHistoricalBacktest(params: {
 
   for (const symbol of symbols) {
     const klines = (seriesBySymbol[symbol] ?? [])
-      .filter((k) => k && k.isClosed !== false)
+      .filter((k) => k && k.isClosed === true)
       .sort((a, b) => a.openTime - b.openTime);
     if (klines.length <= warmupBars + 35) continue;
 

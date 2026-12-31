@@ -198,7 +198,7 @@ function detectDirectionalSequence(
 
   for (const pool of pools) {
     let levelAlreadyTraded = false;
-    for (let i = pool.formedAtIndex + 1; i < confirmed.length; i++) {
+    for (let i = pool.formedAtIndex + n; i < confirmed.length; i++) {
       const candle = confirmed[i];
       const tradedThrough =
         direction === 'LONG'

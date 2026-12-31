@@ -17,6 +17,7 @@ export interface ExchangeErrorMetadata {
   retryAttempts?: number;
   isTimeout?: boolean;
   isRateLimited?: boolean;
+  retryAfterSec?: number | null;
 }
 
 export class ExchangeApiUnavailableError extends Error {
@@ -25,6 +26,7 @@ export class ExchangeApiUnavailableError extends Error {
   public readonly retryAttempts: number;
   public readonly isTimeout: boolean;
   public readonly isRateLimited: boolean;
+  public readonly retryAfterSec: number | null;
 
   constructor(
     message: string,
@@ -38,7 +40,11 @@ export class ExchangeApiUnavailableError extends Error {
     this.statusCode = statusCode ?? meta.statusCode;
     this.retryAttempts = meta.retryAttempts ?? 0;
     this.isTimeout = meta.isTimeout ?? false;
-    this.isRateLimited = meta.isRateLimited ?? statusCode === 429;
+    this.isRateLimited = meta.isRateLimited ?? (statusCode === 429 || statusCode === 418);
+    this.retryAfterSec =
+      typeof meta.retryAfterSec === 'number' && Number.isFinite(meta.retryAfterSec)
+        ? meta.retryAfterSec
+        : null;
   }
 }
 
@@ -133,7 +139,6 @@ export async function fetchWithResilience<T>(
             'User-Agent': 'CryptoMarketRadar/2.0',
           },
         });
-        clearTimeout(timer);
 
         if (res.status === 429 || res.status === 418) {
           sawRateLimit = true;
@@ -141,6 +146,7 @@ export async function fetchWithResilience<T>(
           const retryAfterRaw = res.headers?.get?.('retry-after');
           const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
           const text = await res.text().catch(() => '');
+          clearTimeout(timer);
           lastError = new ExchangeApiUnavailableError(
             `${sourceLabel} HTTP ${res.status} Rate Limited: ${text.slice(0, 120) || 'Too Many Requests'}`,
             base,
@@ -149,6 +155,7 @@ export async function fetchWithResilience<T>(
               retryAttempts: totalRetries,
               isRateLimited: true,
               isTimeout: false,
+              retryAfterSec: Number.isFinite(retryAfterSec) ? retryAfterSec : null,
             }
           );
           // 429/418: stop immediately and let the caller back off.
@@ -159,6 +166,7 @@ export async function fetchWithResilience<T>(
         if (!res.ok) {
           lastStatusCode = res.status;
           const text = await res.text().catch(() => '');
+          clearTimeout(timer);
           lastError = new ExchangeApiUnavailableError(
             `${sourceLabel} HTTP ${res.status}: ${text.slice(0, 140) || res.statusText}`,
             base,
@@ -177,6 +185,7 @@ export async function fetchWithResilience<T>(
         }
 
         const rawText = await res.text();
+        clearTimeout(timer);
         if (!rawText || !rawText.trim()) {
           lastError = new ExchangeApiUnavailableError(
             `${sourceLabel} returned empty response body`,
@@ -765,20 +774,43 @@ export class BinanceFuturesAdapter implements ExchangeAdapter {
     const { data, endpointUsed, usedFallbackEndpoint } =
       await this.request<BinanceKlineTuple[]>(`/fapi/v1/klines?${params.toString()}`);
 
-    const klines: Kline[] = (data || []).map((tuple) => {
+    const rawRows = Array.isArray(data) ? data : [];
+    const klines: Kline[] = [];
+    for (const tuple of rawRows) {
+      if (!Array.isArray(tuple) || tuple.length < 8) continue;
       const openTime = Number(tuple[0]);
+      const open = Number.parseFloat(tuple[1]);
+      const high = Number.parseFloat(tuple[2]);
+      const low = Number.parseFloat(tuple[3]);
+      const close = Number.parseFloat(tuple[4]);
+      const volume = Number.parseFloat(tuple[5]);
       const closeTime = Number(tuple[6]);
+      const quoteVolume = Number.parseFloat(tuple[7]);
+      if (
+        !Number.isFinite(openTime) ||
+        !Number.isFinite(closeTime) ||
+        !Number.isFinite(open) ||
+        !Number.isFinite(high) ||
+        !Number.isFinite(low) ||
+        !Number.isFinite(close) ||
+        !Number.isFinite(volume) ||
+        !Number.isFinite(quoteVolume) ||
+        high <= 0 ||
+        low <= 0
+      ) {
+        continue;
+      }
       const parsedTakerBuyBase = Number.parseFloat(tuple[9]);
       const parsedTakerBuyQuote = Number.parseFloat(tuple[10]);
-      return {
+      klines.push({
         openTime,
-        open: Number.parseFloat(tuple[1]),
-        high: Number.parseFloat(tuple[2]),
-        low: Number.parseFloat(tuple[3]),
-        close: Number.parseFloat(tuple[4]),
-        volume: Number.parseFloat(tuple[5]),
+        open,
+        high,
+        low,
+        close,
+        volume,
         closeTime,
-        quoteVolume: Number.parseFloat(tuple[7]),
+        quoteVolume,
         takerBuyVolume: Number.isFinite(parsedTakerBuyBase)
           ? parsedTakerBuyBase
           : null,
@@ -786,8 +818,8 @@ export class BinanceFuturesAdapter implements ExchangeAdapter {
           ? parsedTakerBuyQuote
           : null,
         isClosed: closeTime <= nowMs,
-      };
-    });
+      });
+    }
 
     const missingData: string[] = [];
     if (klines.length === 0) missingData.push(`klines_${timeframe}`);

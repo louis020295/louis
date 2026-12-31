@@ -1258,15 +1258,16 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
       }
     }
 
-    // 3. BOS / MSS detection against recent swing highs/lows
-    const priorHighs = swingHighs.filter((sh) => sh.index < confirmedKlines.length - 2);
-    const priorLows = swingLows.filter((sl) => sl.index < confirmedKlines.length - 2);
+    // 3. BOS / MSS detection against confirmed swing highs/lows (strict right-side confirmation lag)
+    const nConfirm = Math.max(1, structureConfig.swingConfirmationBars);
+    const priorHighs = swingHighs.filter((sh) => sh.index + nConfirm < confirmedKlines.length);
+    const priorLows = swingLows.filter((sl) => sl.index + nConfirm < confirmedKlines.length);
     const refSwingHigh = priorHighs.length > 0 ? priorHighs[priorHighs.length - 1] : null;
     const refSwingLow = priorLows.length > 0 ? priorLows[priorLows.length - 1] : null;
 
     for (let i = confirmedKlines.length - 1; i >= lookbackStart; i--) {
       const c = confirmedKlines[i];
-      if (refSwingHigh && i > refSwingHigh.index && c.close > refSwingHigh.price) {
+      if (refSwingHigh && i >= refSwingHigh.index + nConfirm && c.close > refSwingHigh.price) {
         // CHoCH / MSS: the broken high is itself a lower high, or the last two swing lows are descending.
         const prevSwingHigh = priorHighs.length >= 2 ? priorHighs[priorHighs.length - 2] : null;
         const lastTwoLows = priorLows.slice(-2);
@@ -1283,7 +1284,7 @@ export function evaluateSmcStructure(input: EvaluateSmcInput): SmcAnalysisResult
         };
         break;
       }
-      if (refSwingLow && i > refSwingLow.index && c.close < refSwingLow.price) {
+      if (refSwingLow && i >= refSwingLow.index + nConfirm && c.close < refSwingLow.price) {
         const prevSwingLow = priorLows.length >= 2 ? priorLows[priorLows.length - 2] : null;
         const lastTwoHighs = priorHighs.slice(-2);
         const wasUptrend =

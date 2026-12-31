@@ -1385,7 +1385,8 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
         exitPrice: 102.5,
         entryTimeMs: closeJson.order?.createdAtMs ?? Date.now(),
         exitTimeMs: closeJson.order?.closedAtMs ?? Date.now(),
-        entryOrderType: 'MARKET',
+        entryOrderType: 'LIMIT',
+        symbol: 'SOLUSDT',
       });
       assert.equal(
         closeJson.order?.realizedNetR,

@@ -80,9 +80,26 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
     setHoverIdx(null);
     setRulerStart(null);
     setRulerEnd(null);
+    dragStateRef.current = { active: false, startX: 0, startPan: 0, moved: false };
   }, [symbol, timeframe, compact]);
 
   const totalKlines = klines.length;
+
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      if (totalKlines <= 15) return;
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 6 : -6;
+      setVisibleCount((prev) =>
+        Math.max(15, Math.min(totalKlines, prev + delta))
+      );
+    };
+    svg.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onNativeWheel);
+  }, [totalKlines]);
+
   const clampedVisibleCount = Math.min(
     Math.max(15, visibleCount),
     Math.max(15, totalKlines)
@@ -99,7 +116,7 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
 
   if (visibleKlines.length === 0) {
     return (
-      <div className="apple-subcard flex h-56 items-center justify-center p-6 text-sm text-[var(--apple-text-secondary)]">
+      <div className="hud-glass flex h-56 items-center justify-center p-6 text-sm text-slate-400">
         無可用 K 線資料（禁止繪製虛構走勢）
       </div>
     );
@@ -198,21 +215,6 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
     const idx = Math.max(0, Math.min(visibleKlines.length - 1, rawIdx));
     return { x, y, idx, price: yToPrice(y) };
   };
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const onNativeWheel = (e: WheelEvent) => {
-      if (totalKlines <= 15) return;
-      e.preventDefault();
-      const delta = e.deltaY > 0 ? 6 : -6;
-      setVisibleCount((prev) =>
-        Math.max(15, Math.min(totalKlines, prev + delta))
-      );
-    };
-    svg.addEventListener('wheel', onNativeWheel, { passive: false });
-    return () => svg.removeEventListener('wheel', onNativeWheel);
-  }, [totalKlines]);
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (rulerMode) {

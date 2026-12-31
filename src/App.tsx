@@ -918,7 +918,7 @@ export default function App() {
         }
       }
     },
-    [dataMode, selectedExchange, minQuoteVolume24h]
+    [dataMode, selectedExchange, minQuoteVolume24h, selectedTimeframe]
   );
 
   // 2. Load Single Symbol Detail & Decision Trace
@@ -978,10 +978,22 @@ export default function App() {
           let changed = false;
           const nextCandidates = prev.candidates.map((c) => {
             if (c.symbol !== detail.symbol) return c;
+            const nextLight = detail.playbookDecision?.trafficLight ?? c.playbookDecision?.trafficLight;
+            const nextGrade = detail.playbookDecision?.grade ?? c.playbookDecision?.grade;
+            const nextSide = detail.playbookDecision?.side ?? c.playbookDecision?.side;
+            const nextPrice = detail.candidate.lastPrice ?? c.lastPrice;
+            const sameState =
+              c.smcActionState === detail.smcAnalysis.actionState &&
+              c.smcEvaluationStatus === detail.smcAnalysis.smcEvaluationStatus &&
+              c.playbookDecision?.trafficLight === nextLight &&
+              c.playbookDecision?.grade === nextGrade &&
+              c.playbookDecision?.side === nextSide &&
+              c.lastPrice === nextPrice;
+            if (sameState) return c;
             changed = true;
             return {
               ...c,
-              lastPrice: detail.candidate.lastPrice ?? c.lastPrice,
+              lastPrice: nextPrice,
               priceChangePercent24h:
                 detail.candidate.priceChangePercent24h ?? c.priceChangePercent24h,
               smcActionState: detail.smcAnalysis.actionState,
@@ -1001,13 +1013,6 @@ export default function App() {
         } else {
           setDecisionTraceData(null);
         }
-        setLoadedOiBySymbol((prev) => ({
-          ...prev,
-          [symbol]: {
-            oi: detail.openInterest.openInterest,
-            oiValue: detail.openInterest.openInterestValue,
-          },
-        }));
       } catch (err) {
         if (reqSeq !== symbolDetailSeqRef.current) return;
         if (
@@ -2771,28 +2776,55 @@ export default function App() {
   );
   const prevCompletedCyclesRef = useRef<number | undefined>(undefined);
 
+  // Cleanup in-flight market scan and symbol detail requests on unmount
+  useEffect(() => {
+    return () => {
+      marketScanAbortRef.current?.abort('UNMOUNT');
+      symbolDetailAbortRef.current?.abort('UNMOUNT');
+    };
+  }, []);
+
+  const hasScanData = Boolean(scanData);
+  const hasScanApiError = Boolean(scanData?.apiError);
+  const scanFetchedAt = scanData?.fetchedAt ?? null;
+
   // Poll lightweight SMC queue status & Paper Monitor status only after initial scan commits (5s RUNNING, 10s IDLE)
   useEffect(() => {
-    if (!scanData) return;
+    if (!hasScanData) return;
+    let inFlight = false;
+    const controller = new AbortController();
     const intervalMs = smcScanStatus?.workerState === 'RUNNING' ? 5000 : 10000;
     const id = setInterval(() => {
-      void fetchSmcScanStatus();
-      if (dataMode === 'live' && !scanData?.apiError) {
+      if (inFlight) return;
+      inFlight = true;
+      const tasks: Promise<unknown>[] = [fetchSmcScanStatus()];
+      if (dataMode === 'live' && !hasScanApiError) {
         const targetEx =
           selectedExchange === 'demo_synthetic' ? 'binance_usdm' : selectedExchange;
-        void fetch(`/api/paper-monitor/status?exchange=${targetEx}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            if (d) {
-              setPaperMonitorStatus(d as PaperMonitorStatusResponse);
-            }
+        tasks.push(
+          fetch(`/api/paper-monitor/status?exchange=${targetEx}`, {
+            signal: controller.signal,
           })
-          .catch(() => {});
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d) {
+                setPaperMonitorStatus(d as PaperMonitorStatusResponse);
+              }
+            })
+            .catch(() => {})
+        );
       }
+      void Promise.allSettled(tasks).finally(() => {
+        inFlight = false;
+      });
     }, intervalMs);
-    return () => clearInterval(id);
+    return () => {
+      clearInterval(id);
+      controller.abort();
+    };
   }, [
-    scanData,
+    hasScanData,
+    hasScanApiError,
     smcScanStatus?.workerState,
     dataMode,
     selectedExchange,
@@ -2817,7 +2849,7 @@ export default function App() {
     if (
       cycleFinished &&
       dataMode === 'live' &&
-      !scanData?.apiError &&
+      !hasScanApiError &&
       !scanLoading
     ) {
       void fetchPaperMonitorAll();
@@ -2828,7 +2860,7 @@ export default function App() {
   }, [
     smcScanStatus?.workerState,
     smcScanStatus?.completedScanCyclesCount,
-    scanData?.apiError,
+    hasScanApiError,
     dataMode,
     scanLoading,
     detailLoading,
@@ -2837,25 +2869,17 @@ export default function App() {
     fetchPaperMonitorAll,
   ]);
 
-  // When scan finishes and candidates are available, load detail for selectedSymbol
+  // When a NEW scan commits (keyed strictly on scanFetchedAt), load detail for selectedSymbol once
   useEffect(() => {
     if (scanData && scanData.candidates.length > 0 && !scanData.apiError) {
       const exists = scanData.candidates.some(
         (c) => c.symbol === selectedSymbol
       );
       const target = exists ? selectedSymbol : scanData.candidates[0].symbol;
-      if (
-        symbolDetail &&
-        symbolDetail.symbol === target &&
-        symbolDetail.primaryTimeframe === selectedTimeframe &&
-        symbolDetail.fetchedAt === scanData.fetchedAt
-      ) {
-        return;
-      }
       loadSymbolDetail(target, selectedTimeframe);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scanData]);
+  }, [scanFetchedAt]);
 
   const nearMissRecords = useMemo(() => {
     if (!scanData || scanData.apiError) return [];

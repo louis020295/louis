@@ -51,6 +51,8 @@ export class RealtimeKlineWsService {
   private stopped = false;
   private connected = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private lastMessageAtMs = 0;
   private reconnectAttempt = 0;
   private reconnectCount = 0;
   private lastError: string | null = null;
@@ -71,9 +73,10 @@ export class RealtimeKlineWsService {
     disabled?: boolean;
     onBarClose: (event: BarCloseEvent) => Promise<void> | void;
   }) {
-    this.symbols = (opts.symbols?.length ? opts.symbols : DEFAULT_CORE_SYMBOLS).map(
-      (s) => s.toUpperCase()
-    );
+    // Enforce Binance 200-stream limit (2 timeframes per symbol => max 100 symbols)
+    this.symbols = (opts.symbols?.length ? opts.symbols : DEFAULT_CORE_SYMBOLS)
+      .slice(0, 100)
+      .map((s) => s.toUpperCase());
     this.onBarClose = opts.onBarClose;
     this.enabled =
       !opts.disabled &&
@@ -85,6 +88,7 @@ export class RealtimeKlineWsService {
     if (!this.enabled || this.ws) return;
     this.stopped = false;
     this.connect();
+    this.startWatchdog();
   }
 
   public stop(): void {
@@ -94,18 +98,23 @@ export class RealtimeKlineWsService {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
     for (const timer of this.debounceTimers.values()) {
       clearTimeout(timer);
     }
     this.debounceTimers.clear();
     this.pendingByTf.clear();
     if (this.ws) {
+      const old = this.ws;
+      this.ws = null;
       try {
-        this.ws.close();
+        old.close();
       } catch {
         // ignore close errors
       }
-      this.ws = null;
     }
   }
 
@@ -132,7 +141,30 @@ export class RealtimeKlineWsService {
         streams.push(`${lower}@kline_${tf}`);
       }
     }
-    return `wss://fstream.binance.com/stream?streams=${streams.join('/')}`;
+    return `wss://fstream.binance.com/stream?streams=${streams.slice(0, 200).join('/')}`;
+  }
+
+  private startWatchdog(): void {
+    if (this.watchdogTimer) return;
+    this.watchdogTimer = setInterval(() => {
+      if (this.stopped || !this.connected || !this.ws) return;
+      // 16+ active futures symbols emit kline frames every ~1-2s; >90s silence indicates a zombie TCP socket.
+      if (this.lastMessageAtMs > 0 && Date.now() - this.lastMessageAtMs > 90_000) {
+        this.lastError = 'WebSocket silent >90s — forcing reconnect';
+        const stale = this.ws;
+        this.ws = null;
+        this.connected = false;
+        try {
+          stale.close();
+        } catch {
+          // ignore close errors
+        }
+        this.scheduleReconnect();
+      }
+    }, 30_000);
+    if (typeof (this.watchdogTimer as NodeJS.Timeout).unref === 'function') {
+      (this.watchdogTimer as NodeJS.Timeout).unref();
+    }
   }
 
   private connect(): void {
@@ -143,12 +175,16 @@ export class RealtimeKlineWsService {
       this.ws = socket;
 
       socket.addEventListener('open', () => {
+        if (this.ws !== socket) return;
         this.connected = true;
+        this.lastMessageAtMs = Date.now();
         this.reconnectAttempt = 0;
         this.lastError = null;
       });
 
       socket.addEventListener('message', (evt) => {
+        if (this.ws !== socket) return;
+        this.lastMessageAtMs = Date.now();
         try {
           const raw = typeof evt.data === 'string' ? evt.data : String(evt.data);
           const msg = JSON.parse(raw) as {
@@ -170,11 +206,16 @@ export class RealtimeKlineWsService {
         }
       });
 
-      socket.addEventListener('error', () => {
-        this.lastError = 'Binance Futures WebSocket stream error';
+      socket.addEventListener('error', (evt) => {
+        if (this.ws !== socket) return;
+        const msg = (evt as { message?: string })?.message;
+        this.lastError = msg
+          ? `Binance Futures WebSocket error: ${msg}`
+          : 'Binance Futures WebSocket stream error';
       });
 
       socket.addEventListener('close', () => {
+        if (this.ws !== socket) return;
         this.connected = false;
         this.ws = null;
         if (!this.stopped) {
@@ -194,7 +235,9 @@ export class RealtimeKlineWsService {
     if (this.stopped || this.reconnectTimer) return;
     this.reconnectAttempt += 1;
     this.reconnectCount += 1;
-    const delayMs = Math.min(60_000, 3000 * Math.pow(2, Math.min(this.reconnectAttempt - 1, 4)));
+    const baseDelay = Math.min(60_000, 3000 * Math.pow(2, Math.min(this.reconnectAttempt - 1, 4)));
+    const jitter = Math.floor(Math.random() * 1000);
+    const delayMs = baseDelay + jitter;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       this.connect();

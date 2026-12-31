@@ -99,13 +99,28 @@ export function computeKeyLevelsAndSession(params: {
   const daysSinceMonday = (utcDay + 6) % 7;
   const weekStartUtc = todayStartUtc - daysSinceMonday * 86_400_000;
 
+  const isValidClosedBar = (k: Kline) =>
+    k &&
+    k.isClosed !== false &&
+    Number.isFinite(k.open) &&
+    Number.isFinite(k.high) &&
+    Number.isFinite(k.low) &&
+    Number.isFinite(k.close) &&
+    k.high > 0 &&
+    k.low > 0;
+
+  const safePrimary = primaryKlines.filter(isValidClosedBar);
+  const safe1h = klines1h.filter(isValidClosedBar);
+  const safe4h = klines4h.filter(isValidClosedBar);
+  const safeLastPrice = Number.isFinite(lastPrice) && lastPrice > 0 ? lastPrice : 0;
+
   // Prefer 1h bars for PDH/PDL and Daily Open; fallback to 4h then primaryKlines
   const dailySourceBars =
-    klines1h.length >= 24
-      ? klines1h
-      : klines4h.length >= 8
-        ? klines4h
-        : primaryKlines;
+    safe1h.length >= 24
+      ? safe1h
+      : safe4h.length >= 8
+        ? safe4h
+        : safePrimary;
 
   const prevDayBars = dailySourceBars.filter(
     (k) => k.openTime >= yesterdayStartUtc && k.openTime < todayStartUtc
@@ -114,8 +129,10 @@ export function computeKeyLevelsAndSession(params: {
   let pdh: number | null = null;
   let pdl: number | null = null;
   if (prevDayBars.length >= 2) {
-    pdh = roundTo(Math.max(...prevDayBars.map((k) => k.high)), 6);
-    pdl = roundTo(Math.min(...prevDayBars.map((k) => k.low)), 6);
+    const rawPdh = Math.max(...prevDayBars.map((k) => k.high));
+    const rawPdl = Math.min(...prevDayBars.map((k) => k.low));
+    pdh = Number.isFinite(rawPdh) ? roundTo(rawPdh, 6) : null;
+    pdl = Number.isFinite(rawPdl) ? roundTo(rawPdl, 6) : null;
   }
 
   // Daily Open: first bar at or after today 00:00 UTC
@@ -123,27 +140,26 @@ export function computeKeyLevelsAndSession(params: {
     .filter((k) => k.openTime >= todayStartUtc)
     .sort((a, b) => a.openTime - b.openTime);
   const dailyOpen =
-    todayBarsForOpen.length > 0 ? roundTo(todayBarsForOpen[0].open, 6) : null;
-
-  // Weekly Open: first bar at or right after Monday 00:00 UTC (search 4h then 1h)
-  const weeklyCandidateBars = [...(klines4h.length > 0 ? klines4h : klines1h)]
-    .filter(
-      (k) =>
-        k.openTime >= weekStartUtc && k.openTime <= weekStartUtc + 4 * 3600_000
-    )
-    .sort((a, b) => a.openTime - b.openTime);
-  const weeklyOpen =
-    weeklyCandidateBars.length > 0
-      ? roundTo(weeklyCandidateBars[0].open, 6)
+    todayBarsForOpen.length > 0 && Number.isFinite(todayBarsForOpen[0].open)
+      ? roundTo(todayBarsForOpen[0].open, 6)
       : null;
+
+  // Weekly Open: exact Monday 00:00 UTC bar (prefer 4h, fallback to 1h if 4h misses Monday 00:00)
+  const findWeeklyOpenBar = (bars: Kline[]) =>
+    [...bars]
+      .filter((k) => k.openTime >= weekStartUtc && k.openTime < weekStartUtc + 3600_000)
+      .sort((a, b) => a.openTime - b.openTime)[0] ?? null;
+  const weeklyBar = findWeeklyOpenBar(safe4h) ?? findWeeklyOpenBar(safe1h);
+  const weeklyOpen =
+    weeklyBar && Number.isFinite(weeklyBar.open) ? roundTo(weeklyBar.open, 6) : null;
 
   // Intraday Anchored VWAP ±1σ (anchor at today 00:00 UTC; if < 2 bars exist, rolling 24h fallback)
   const vwapSource =
-    primaryTimeframe === '4h' && klines1h.length >= 6
-      ? klines1h
-      : primaryKlines.length >= 6
-        ? primaryKlines
-        : klines1h;
+    primaryTimeframe === '4h' && safe1h.length >= 6
+      ? safe1h
+      : safePrimary.length >= 6
+        ? safePrimary
+        : safe1h;
 
   let vwapBars = vwapSource.filter((k) => k.openTime >= todayStartUtc);
   if (vwapBars.length < 2) {
@@ -185,15 +201,15 @@ export function computeKeyLevelsAndSession(params: {
         ) / sumWeight;
       const stdDev = Math.sqrt(Math.max(0, variance));
 
-      vwap = roundTo(rawVwap, 6);
-      vwapUpper1 = roundTo(rawVwap + stdDev, 6);
-      vwapLower1 = roundTo(Math.max(0, rawVwap - stdDev), 6);
+      vwap = Number.isFinite(rawVwap) ? roundTo(rawVwap, 6) : null;
+      vwapUpper1 = Number.isFinite(rawVwap + stdDev) ? roundTo(rawVwap + stdDev, 6) : null;
+      vwapLower1 = Number.isFinite(rawVwap - stdDev) ? roundTo(Math.max(0, rawVwap - stdDev), 6) : null;
 
-      if (lastPrice > 0) {
-        priceVsVwapPct = roundTo(((lastPrice - rawVwap) / rawVwap) * 100, 3);
-        if (lastPrice > rawVwap + stdDev) {
+      if (safeLastPrice > 0 && rawVwap > 0 && Number.isFinite(rawVwap)) {
+        priceVsVwapPct = roundTo(((safeLastPrice - rawVwap) / rawVwap) * 100, 3);
+        if (safeLastPrice > rawVwap + stdDev) {
           vwapPositionLabelZh = '高於 VWAP +1σ（短線偏超買溢價）';
-        } else if (lastPrice < rawVwap - stdDev) {
+        } else if (safeLastPrice < rawVwap - stdDev) {
           vwapPositionLabelZh = '低於 VWAP -1σ（短線偏超賣折價）';
         } else if (priceVsVwapPct >= 0.15) {
           vwapPositionLabelZh = '站穩日內 VWAP 上方（買方均價優勢）';
@@ -214,13 +230,13 @@ export function computeKeyLevelsAndSession(params: {
     shortLabel: string,
     price: number | null
   ) => {
-    if (price !== null && Number.isFinite(price) && price > 0 && lastPrice > 0) {
+    if (price !== null && Number.isFinite(price) && price > 0 && safeLastPrice > 0) {
       anchors.push({
         key,
         labelZh,
         shortLabel,
         price,
-        distancePct: roundTo(((price - lastPrice) / lastPrice) * 100, 3),
+        distancePct: roundTo(((price - safeLastPrice) / safeLastPrice) * 100, 3),
       });
     }
   };
