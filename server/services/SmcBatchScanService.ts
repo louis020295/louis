@@ -993,7 +993,10 @@ export class SmcBatchScanService {
       );
 
     const triggeredAt = new Date(confirmedBarCloseTime).toISOString();
-    const windowKey = `win15m_${Math.floor(confirmedBarCloseTime / 900_000)}`;
+    // confirmedBarCloseTime is the last millisecond of the bar that just closed.
+    // The active scan window is the 15m bucket that opens at that boundary, which
+    // is the same key computeWindowKey() uses for the rest of the bar.
+    const windowKey = this.computeWindowKey(confirmedBarCloseTime + 1);
 
     const enqRes = this.enqueueMarketUniverse({
       exchange,
