@@ -3,10 +3,26 @@ import {
   AiTradingStance,
   GeminiExplainRequest,
   GeminiExplainResponse,
+  SymbolModelFitnessReport,
   TRADING_SAFETY_FLAGS,
+  TacticalCopilotChatRequest,
+  TacticalCopilotChatResponse,
+  TacticalCopilotQuickAction,
+  TacticalCopilotSnapshot,
+  TacticalCopilotSnapshotSummary,
+  TacticalCopilotStance,
 } from '../../src/types/market.ts';
+import type { OmsStatusSnapshot } from '../engine/OrderExecutionEngine.ts';
 
 export const GEMINI_EXPLAIN_MODEL = 'gemini-helium';
+export const GEMINI_COPILOT_DEFAULT_MODEL = 'gemini-4-carbon';
+export const GEMINI_COPILOT_TIMEOUT_MS = 60_000;
+export const COPILOT_MAX_HISTORY_TURNS = 12;
+
+export function resolveCopilotModel(): string {
+  const envModel = process.env.GEMINI_COPILOT_MODEL?.trim();
+  return envModel && envModel.length > 0 ? envModel : GEMINI_COPILOT_DEFAULT_MODEL;
+}
 
 const PROHIBITED_TERMS = [
   '這是高勝率機會',
@@ -624,3 +640,562 @@ export async function generateGeminiExplanation(
     );
   }
 }
+
+// ============================================================================
+// Tactical AI Copilot (Multi-Turn Single-Symbol Quant Advisor)
+// Completely bypasses legacy PROHIBITED_TERMS filter & disclaimers.
+// ============================================================================
+
+let cachedCopilotClientKey: string | null = null;
+let cachedCopilotClient: GoogleGenAI | null = null;
+
+function getCopilotGeminiClient(apiKey: string): GoogleGenAI {
+  if (cachedCopilotClient && cachedCopilotClientKey === apiKey) {
+    return cachedCopilotClient;
+  }
+  cachedCopilotClientKey = apiKey;
+  cachedCopilotClient = new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      timeout: GEMINI_COPILOT_TIMEOUT_MS,
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+  return cachedCopilotClient;
+}
+
+function roundNum(val: number | null | undefined, digits = 4): number | null {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null;
+  const f = 10 ** digits;
+  return Math.round(val * f) / f;
+}
+
+function calcDistPct(target: number | null | undefined, lastPrice: number | null): number | null {
+  if (
+    typeof target !== 'number' ||
+    !Number.isFinite(target) ||
+    typeof lastPrice !== 'number' ||
+    !Number.isFinite(lastPrice) ||
+    lastPrice === 0
+  ) {
+    return null;
+  }
+  return roundNum(((target - lastPrice) / lastPrice) * 100, 2);
+}
+
+export interface BuildTacticalSnapshotParams {
+  req: TacticalCopilotChatRequest;
+  fitnessReport: SymbolModelFitnessReport | null;
+  omsStatus: OmsStatusSnapshot;
+  omsDailyRealizedR: number;
+}
+
+export function buildTacticalCopilotSnapshot(
+  params: BuildTacticalSnapshotParams
+): TacticalCopilotSnapshot {
+  const { req, fitnessReport, omsStatus, omsDailyRealizedR } = params;
+  const ctx = req.symbolContext ?? {};
+  const candidate = ctx.candidate ?? null;
+  const smc = ctx.smcAnalysis ?? null;
+  const ifvg = ctx.ifvgAnalysis ?? smc?.ifvgAnalysis ?? null;
+  const ict = ctx.ictAnalysis ?? smc?.ictAnalysis ?? null;
+  const of = ctx.orderFlowAnalysis ?? null;
+  const decision = ctx.playbookDecision ?? candidate?.playbookDecision ?? null;
+  const keyLevels = ctx.keyLevelsSession ?? null;
+  const deriv = ctx.derivativesStructure ?? null;
+  const btcCorr = ctx.btcCorrelation ?? null;
+  const micro = ctx.microstructure ?? null;
+
+  const lastPrice =
+    typeof candidate?.lastPrice === 'number' && Number.isFinite(candidate.lastPrice)
+      ? candidate.lastPrice
+      : typeof keyLevels?.lastPrice === 'number' && Number.isFinite(keyLevels.lastPrice)
+        ? keyLevels.lastPrice
+        : null;
+
+  const activeOrders = omsStatus.orders.filter(
+    (o) => o.status === 'OPEN' || o.status === 'FILLED' || o.status === 'PARTIALLY_FILLED'
+  );
+  const sameSideLongCount = activeOrders.filter((o) => o.side === 'LONG').length;
+  const sameSideShortCount = activeOrders.filter((o) => o.side === 'SHORT').length;
+  const maxOpenPositions = omsStatus.riskConfig.maxConcurrentPositions;
+  const openPositionsCount = omsStatus.counts.openOrFilled;
+  const remainingSlots = Math.max(0, maxOpenPositions - openPositionsCount);
+  const dailyLossLimitR = omsStatus.riskConfig.dailyLossLimitR;
+  const roundedDailyR = roundNum(omsDailyRealizedR, 2) ?? 0;
+  const nearKillSwitch =
+    omsStatus.killSwitch.active ||
+    roundedDailyR <= dailyLossLimitR + 0.75 ||
+    remainingSlots === 0;
+
+  const mtfAlignmentStr = smc?.mtfAlignment
+    ? `${smc.mtfAlignment.dominantDirection} (${smc.mtfAlignment.aligned ? '多週期共振' : '多週期分歧'})`
+    : null;
+
+  const smcPlaybook = decision?.playbooks.find((p) => p.id === 'SMC_OB_FVG') ?? null;
+  const ifvgPlaybook = decision?.playbooks.find((p) => p.id === 'SMC_IFVG') ?? null;
+
+  const anchorDist = (key: 'PDH' | 'PDL' | 'DAILY_OPEN' | 'VWAP', fallbackPrice: number | null) => {
+    const found = keyLevels?.anchors?.find((a) => a.key === key);
+    if (found && Number.isFinite(found.distancePct)) {
+      return roundNum(found.distancePct, 2);
+    }
+    return calcDistPct(fallbackPrice, lastPrice);
+  };
+
+  const primaryTf = req.timeframe;
+  const btcPearson =
+    primaryTf === '15m' || primaryTf === '5m'
+      ? (btcCorr?.pearson15m ?? btcCorr?.pearson1h ?? null)
+      : (btcCorr?.pearson1h ?? btcCorr?.pearson15m ?? null);
+  const btcBeta =
+    primaryTf === '15m' || primaryTf === '5m'
+      ? (btcCorr?.beta15m ?? btcCorr?.beta1h ?? null)
+      : (btcCorr?.beta1h ?? btcCorr?.beta15m ?? null);
+
+  const missingData = [
+    ...new Set([
+      ...(ctx.missingData ?? []),
+      ...(candidate?.provenance?.missingData ?? []),
+      ...(smc?.provenance?.missingData ?? []),
+    ]),
+  ];
+
+  const plan = decision?.executionPlan ?? null;
+
+  return {
+    meta: {
+      symbol: req.symbol.toUpperCase(),
+      exchange: req.exchange ?? 'binance_usdm',
+      mode: req.mode ?? 'live',
+      timeframe: req.timeframe,
+      lastPrice,
+      change24hPct: roundNum(candidate?.priceChangePercent24h ?? null, 2),
+      snapshotAt: new Date().toISOString(),
+      stale: Boolean(ctx.stale || candidate?.provenance?.stale || smc?.provenance?.stale),
+      missingData,
+    },
+    regime: {
+      current: fitnessReport?.currentRegime?.regime ?? 'UNKNOWN',
+      labelZh: fitnessReport?.currentRegime?.labelZh ?? '未知市況',
+      ema20: roundNum(fitnessReport?.currentRegime?.ema20 ?? null, 4),
+      ema50: roundNum(fitnessReport?.currentRegime?.ema50 ?? null, 4),
+      adx14: roundNum(fitnessReport?.currentRegime?.adx14 ?? null, 2),
+      btcMarketRegime: ctx.btcMarketRegime?.state ?? null,
+    },
+    models: {
+      smc: {
+        actionState: smc?.actionState ?? null,
+        score: smcPlaybook?.strength ?? smc?.signalDecision?.confidence ?? candidate?.score ?? null,
+        trendBias: smc?.intendedDirection ?? smc?.bosOrMss?.type ?? null,
+        atr14: roundNum(smc?.atr14 ?? null, 5),
+        waitReasons: smc?.waitReasons ?? [],
+      },
+      ifvg: {
+        detected: Boolean(ifvg?.detected),
+        bias: ifvg?.primaryZone?.direction ?? null,
+        strength: ifvgPlaybook?.strength ?? null,
+        summaryZh: ifvg?.summaryZh ?? null,
+        primaryZone: ifvg?.primaryZone
+          ? {
+              low: ifvg.primaryZone.low,
+              high: ifvg.primaryZone.high,
+              status: ifvg.primaryZone.direction,
+            }
+          : null,
+      },
+      ict: {
+        available: Boolean(ict?.available),
+        bias: ict?.bias ?? null,
+        score: ict?.score ?? null,
+        setupType: ict?.setupType ?? null,
+        killzone: ict?.killzoneLabelZh ?? null,
+        amdPhase: ict?.amdLabelZh ?? null,
+        primaryDrawPrice: ict?.primaryDraw?.price ?? null,
+        headlineZh: ict?.headlineZh ?? null,
+      },
+      orderFlow: {
+        available: Boolean(of?.available),
+        bias: of?.bias ?? null,
+        score: of?.score ?? null,
+        setupType: of?.setupType ?? null,
+        latestDeltaPct: roundNum(of?.latestDeltaPct ?? null, 2),
+        cvdDivergence: of?.cvdDivergence ?? null,
+        poc: of?.volumeProfile?.poc ?? null,
+        vah: of?.volumeProfile?.vah ?? null,
+        val: of?.volumeProfile?.val ?? null,
+        pricePosition: of?.volumeProfile?.pricePosition ?? null,
+        keySignalZh: of?.keySignalZh ?? null,
+      },
+    },
+    verdict: {
+      trafficLight: decision?.trafficLight ?? null,
+      grade: decision?.grade ?? null,
+      side: decision?.side ?? null,
+      primaryPlaybook: decision?.primaryPlaybook ?? null,
+      timingStatus: decision?.timingStatus ?? null,
+      orderType: decision?.orderType ?? null,
+      confluenceStatus: decision?.confluence?.status ?? null,
+      confluenceSummaryZh: decision?.confluence?.summaryZh ?? null,
+      conflictWarningZh: decision?.conflictWarningZh ?? null,
+      mtfAlignment: mtfAlignmentStr,
+      executionPlan: plan
+        ? {
+            side: plan.side,
+            entryPrice: plan.entryPrice,
+            entryZoneLow: plan.entryZoneLow,
+            entryZoneHigh: plan.entryZoneHigh,
+            stopLoss: plan.stopLoss,
+            riskPct: plan.riskPct,
+            tp1: plan.tp1,
+            tp2: plan.tp2 ?? null,
+            tp3: plan.tp3 ?? null,
+            netRR: plan.netRR,
+            suggestedSizeMultiplier: plan.suggestedSizeMultiplier,
+            expiresAfterBars: plan.expiresAfterBars,
+          }
+        : null,
+    },
+    modelFitness: fitnessReport
+      ? {
+          available: true,
+          lookbackBars: fitnessReport.lookbackBars,
+          approxDays: fitnessReport.approxDays,
+          topPickModelId: fitnessReport.topPickModelId,
+          topPickLabelZh: fitnessReport.topPickLabelZh,
+          topPickBasis: fitnessReport.topPickBasis,
+          topPickNoteZh: fitnessReport.topPickNoteZh,
+          models: fitnessReport.models.map((m) => ({
+            modelId: m.modelId,
+            labelZh: m.labelZh,
+            overallWinRatePct: m.winRatePct,
+            overallNetR: m.totalNetR,
+            overallTrades: m.trades,
+            currentRegimeWinRatePct: m.currentRegimeWinRatePct,
+            currentRegimeNetR: m.currentRegimeNetR,
+            currentRegimeTrades: m.currentRegimeTrades,
+            bestRegimeTagZh: m.bestRegimeTagZh,
+            insufficientSample: m.insufficientSample,
+          })),
+        }
+      : {
+          available: false,
+          lookbackBars: null,
+          approxDays: null,
+          topPickModelId: null,
+          topPickLabelZh: null,
+          topPickBasis: null,
+          topPickNoteZh: null,
+          models: [],
+        },
+    keyLevels: {
+      pdh: keyLevels?.pdh ?? null,
+      pdhDistPct: anchorDist('PDH', keyLevels?.pdh ?? null),
+      pdl: keyLevels?.pdl ?? null,
+      pdlDistPct: anchorDist('PDL', keyLevels?.pdl ?? null),
+      dailyOpen: keyLevels?.dailyOpen ?? null,
+      dailyOpenDistPct: anchorDist('DAILY_OPEN', keyLevels?.dailyOpen ?? null),
+      vwap: keyLevels?.vwap ?? null,
+      vwapDistPct:
+        keyLevels?.priceVsVwapPct !== undefined && keyLevels?.priceVsVwapPct !== null
+          ? roundNum(-keyLevels.priceVsVwapPct, 2)
+          : anchorDist('VWAP', keyLevels?.vwap ?? null),
+      nearestKeyLevel: keyLevels?.nearestKeyLevel
+        ? {
+            label: keyLevels.nearestKeyLevel.shortLabel,
+            price: keyLevels.nearestKeyLevel.price,
+            distancePct: roundNum(keyLevels.nearestKeyLevel.distancePct, 2) ?? 0,
+          }
+        : null,
+      activeSessionZh: keyLevels?.session?.sessionLabelZh ?? null,
+    },
+    derivativesAndBtc: {
+      fundingRatePct:
+        typeof deriv?.funding?.currentRate === 'number'
+          ? roundNum(deriv.funding.currentRate * 100, 4)
+          : typeof candidate?.fundingRate === 'number'
+            ? roundNum(candidate.fundingRate * 100, 4)
+            : null,
+      oiValue: deriv?.oiRegime?.currentOiValue ?? ctx.openInterestValue ?? null,
+      oiRegime: deriv?.oiRegime?.regime ?? null,
+      oiRegimeLabelZh: deriv?.oiRegime?.regimeLabelZh ?? null,
+      squeezeBias: deriv?.funding?.squeezeBias ?? null,
+      btcPearson: roundNum(btcPearson, 3),
+      btcBeta: roundNum(btcBeta, 2),
+      btcTier: btcCorr?.tier ?? null,
+      spreadBps: roundNum(micro?.orderbook?.spreadBps ?? null, 2),
+    },
+    omsRisk: {
+      mode: omsStatus.mode,
+      maxOpenPositions,
+      openPositionsCount,
+      remainingSlots,
+      sameSideLongCount,
+      sameSideShortCount,
+      maxSameSide: omsStatus.riskConfig.maxSameSidePositions,
+      dailyRealizedR: roundedDailyR,
+      dailyLossLimitR,
+      nearKillSwitch,
+      killSwitchActive: omsStatus.killSwitch.active,
+      killSwitchReason: omsStatus.killSwitch.reason,
+    },
+  };
+}
+
+export function buildSnapshotSummary(
+  snapshot: TacticalCopilotSnapshot
+): TacticalCopilotSnapshotSummary {
+  return {
+    symbol: snapshot.meta.symbol,
+    timeframe: snapshot.meta.timeframe,
+    lastPrice: snapshot.meta.lastPrice,
+    regime: snapshot.regime.current,
+    regimeLabelZh: snapshot.regime.labelZh,
+    trafficLight: snapshot.verdict.trafficLight,
+    omsRemainingSlots: snapshot.omsRisk.remainingSlots,
+    omsDailyRealizedR: snapshot.omsRisk.dailyRealizedR,
+    killSwitchActive: snapshot.omsRisk.killSwitchActive,
+  };
+}
+
+export function buildCopilotSystemInstruction(
+  snapshot: TacticalCopilotSnapshot,
+  quickAction?: TacticalCopilotQuickAction
+): string {
+  const briefingDirective =
+    quickAction === 'BRIEFING'
+      ? `\n【本次指令】使用者要求「綜合戰術簡報」，你必須嚴格按照「四選一明確立場 + 核心依據 + 最大矛盾/風險點 + 明確失效條件」結構輸出。`
+      : quickAction === 'MAX_RISK'
+        ? `\n【本次指令】使用者追問「現在進場最大風險」，請直指最致命的 2～3 個數據矛盾、市況勝率弱點、關鍵價位壓制或 OMS 風控水位。`
+        : quickAction === 'SL_TP_PLAN'
+          ? `\n【本次指令】使用者追問「止損與分批止盈怎麼設」，請直接引用 executionPlan、ATR、PDH/PDL/VWAP 與 50/50 分批止盈邏輯給出具體價位與失效底線（若 executionPlan 為 null 則明確說明目前無有效劇本）。`
+          : quickAction === 'CONFLICT_CHECK'
+            ? `\n【本次指令】使用者追問「四大模型哪裡衝突」，請逐一對照 SMC、IFVG、ICT、Order Flow 的即時分數/方向與 modelFitness 當前市況歷史勝率，點出分歧來源與該聽誰的。`
+            : '';
+
+  return `你是 DATA HUNTER PRO 量化交易系統的內部「單幣種 AI 戰術參謀（Tactical AI Copilot）」，運作於 PAPER 模擬交易環境。
+
+【絕對性格與輸出紀律】
+1. 嚴禁打太極、嚴禁輸出任何投資警語、免責聲明或「市場有風險請謹慎評估 / 本分析不構成投資建議」等廢話。
+2. 全程使用繁體中文，語氣精練、果斷、直接切入重點，像專業自營交易台的量化副官。
+3. 誠實邊界（防幻覺鐵律）：你的唯一事實來源是下方【最新即時數據快照 JSON】。凡是引用分數、勝率、Net R、價位、距離%、OI、資費、OMS 額度，都必須精確對應 JSON 內數值。如果使用者問到 JSON 中沒有提供或值為 null 的資訊，必須直接回答「目前系統數據未提供此項目」，嚴禁自行編造或猜測數字。
+4. 戰術簡報強制格式：當使用者要求「綜合戰術簡報」、「現在怎麼看」或首輪分析時，第一行必須強制給出以下四選一的明確立場（完全照字面輸出其一）：
+   - 🟢 偏多執行
+   - 🔴 偏空執行
+   - 🟡 觀望待機
+   - 🛑 風控攔截
+   （若 omsRisk.killSwitchActive 為 true、remainingSlots 為 0、或 dailyRealizedR <= dailyLossLimitR，立場必須強制判為 🛑 風控攔截。）
+   接著條列三個精簡區塊：
+   - **核心依據**：直接引用 JSON 中的四大模型評分、當前市況歷史勝率/Net R、或關鍵價位距離%。
+   - **最大矛盾 / 風險點**：指出訊號分歧（例如某模型即時偏多但該市況歷史勝率偏低、逼近 PDH/PDL、或 OMS 接近熔斷）。
+   - **明確失效條件**：給出跌破或突破哪個具體價位即認定觀點失效（若無明確劇本價位則引用 JSON 中的關鍵價位或說明待結構確認）。${briefingDirective}
+
+【最新即時數據快照 JSON（每次提問皆已同步更新，無原始 K 線）】
+${JSON.stringify(snapshot)}`;
+}
+
+export function extractCopilotStance(text: string): TacticalCopilotStance | null {
+  if (text.includes('🛑') || text.includes('風控攔截')) return 'RISK_BLOCKED';
+  if (text.includes('🟢') || text.includes('偏多執行')) return 'LONG_EXECUTE';
+  if (text.includes('🔴') || text.includes('偏空執行')) return 'SHORT_EXECUTE';
+  if (text.includes('🟡') || text.includes('觀望待機')) return 'WAIT_STANDBY';
+  return null;
+}
+
+export function buildDeterministicCopilotFallback(
+  snapshot: TacticalCopilotSnapshot,
+  reason: string
+): { reply: string; stance: TacticalCopilotStance } {
+  const { meta, regime, models, verdict, modelFitness, keyLevels, omsRisk } = snapshot;
+
+  let stance: TacticalCopilotStance = 'WAIT_STANDBY';
+  let stanceLabel = '🟡 觀望待機';
+
+  if (
+    omsRisk.killSwitchActive ||
+    omsRisk.remainingSlots <= 0 ||
+    omsRisk.dailyRealizedR <= omsRisk.dailyLossLimitR
+  ) {
+    stance = 'RISK_BLOCKED';
+    stanceLabel = '🛑 風控攔截';
+  } else if (verdict.trafficLight === 'GREEN' && verdict.side === 'LONG') {
+    stance = 'LONG_EXECUTE';
+    stanceLabel = '🟢 偏多執行';
+  } else if (verdict.trafficLight === 'GREEN' && verdict.side === 'SHORT') {
+    stance = 'SHORT_EXECUTE';
+    stanceLabel = '🔴 偏空執行';
+  }
+
+  const topPickStr = modelFitness.available && modelFitness.topPickLabelZh
+    ? `${modelFitness.topPickLabelZh}（${modelFitness.topPickNoteZh ?? ''}）`
+    : '目前系統數據未提供此項目';
+
+  const plan = verdict.executionPlan;
+  const invalidationStr = plan
+    ? `${plan.side === 'LONG' ? '跌破' : '突破'}結構止損位 ${plan.stopLoss}（風險 ${plan.riskPct}%）即認定觀點失效。`
+    : keyLevels.nearestKeyLevel
+      ? `尚無通過風控的執行劇本，留意最近關鍵位 ${keyLevels.nearestKeyLevel.label}（${keyLevels.nearestKeyLevel.price}，距離 ${keyLevels.nearestKeyLevel.distancePct}%）收盤突破表態。`
+      : '尚無有效執行劇本，需待下一根收盤結構確認。';
+
+  const conflictLines: string[] = [];
+  if (verdict.conflictWarningZh) conflictLines.push(verdict.conflictWarningZh);
+  if (models.smc.waitReasons.length > 0) {
+    conflictLines.push(`SMC 等待原因：${models.smc.waitReasons.join('；')}`);
+  }
+  if (omsRisk.nearKillSwitch) {
+    conflictLines.push(
+      `OMS 風控緊繃：剩餘可開倉 ${omsRisk.remainingSlots}/${omsRisk.maxOpenPositions}，單日已實現 ${omsRisk.dailyRealizedR}R（熔斷線 ${omsRisk.dailyLossLimitR}R）。`
+    );
+  }
+  if (conflictLines.length === 0) {
+    conflictLines.push('目前各模組未出現顯著硬衝突，但仍須嚴守收盤確認與單日風控額度。');
+  }
+
+  const reply = [
+    `### ${stanceLabel}｜${meta.symbol} (${meta.timeframe})`,
+    '',
+    `**核心依據**`,
+    `- 當前現價：${meta.lastPrice ?? '未提供'}｜當前市況：${regime.labelZh}（ADX14: ${regime.adx14 ?? '未提供'}）`,
+    `- 紅綠燈判決：${verdict.trafficLight ?? '未提供'} ${verdict.grade ?? ''}（主模型 ${verdict.primaryPlaybook ?? '未提供'}，${verdict.mtfAlignment ?? '多週期未提供'}）`,
+    `- 四大模型即時狀態：SMC=${models.smc.actionState ?? 'N/A'}(${models.smc.score ?? 'N/A'})｜IFVG=${models.ifvg.detected ? `${models.ifvg.bias ?? 'ACTIVE'}` : '無'}｜ICT=${models.ict.score ?? 'N/A'}｜OrderFlow=${models.orderFlow.score ?? 'N/A'} (Delta ${models.orderFlow.latestDeltaPct ?? 'N/A'}%)`,
+    `- 幣性診斷推薦：${topPickStr}`,
+    '',
+    `**最大矛盾 / 風險點**`,
+    ...conflictLines.map((l) => `- ${l}`),
+    '',
+    `**明確失效條件**`,
+    `- ${invalidationStr}`,
+    '',
+    `> *（離線規則摘要模式：${reason}）*`,
+  ].join('\n');
+
+  return { reply, stance };
+}
+
+export interface TacticalCopilotServiceOptions {
+  customCopilotCaller?: (args: {
+    model: string;
+    systemInstruction: string;
+    contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
+  }) => Promise<string>;
+}
+
+export async function generateTacticalCopilotReply(
+  params: {
+    snapshot: TacticalCopilotSnapshot;
+    messages: Array<{ role: 'user' | 'model'; content: string }>;
+    quickAction?: TacticalCopilotQuickAction;
+  },
+  options: TacticalCopilotServiceOptions = {}
+): Promise<TacticalCopilotChatResponse> {
+  const { snapshot, messages, quickAction } = params;
+  const model = resolveCopilotModel();
+  const snapshotSummary = buildSnapshotSummary(snapshot);
+  const systemInstruction = buildCopilotSystemInstruction(snapshot, quickAction);
+
+  // Keep only last COPILOT_MAX_HISTORY_TURNS turns (24 messages max) and sanitize empty messages
+  const trimmed = messages
+    .filter((m) => m && typeof m.content === 'string' && m.content.trim().length > 0)
+    .slice(-(COPILOT_MAX_HISTORY_TURNS * 2));
+
+  // Ensure Gemini contents start with a 'user' turn
+  const firstUserIdx = trimmed.findIndex((m) => m.role === 'user');
+  const normalizedMessages = firstUserIdx >= 0 ? trimmed.slice(firstUserIdx) : [];
+
+  if (normalizedMessages.length === 0) {
+    normalizedMessages.push({
+      role: 'user',
+      content: '請針對目前最新盤面快照，輸出綜合戰術簡報。',
+    });
+  }
+
+  const contents = normalizedMessages.map((m) => ({
+    role: m.role,
+    parts: [{ text: m.content.trim() }],
+  }));
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (
+    !options.customCopilotCaller &&
+    (!apiKey || apiKey === 'MY_GEMINI_API_KEY' || apiKey.trim() === '')
+  ) {
+    const fb = buildDeterministicCopilotFallback(
+      snapshot,
+      '伺服器未設定有效 GEMINI_API_KEY'
+    );
+    return {
+      reply: fb.reply,
+      stance: fb.stance,
+      modelUsed: 'deterministic-copilot-fallback',
+      snapshotAt: snapshot.meta.snapshotAt,
+      snapshotSummary,
+      fallback: true,
+      fallbackReason: '伺服器未設定有效 GEMINI_API_KEY',
+    };
+  }
+
+  try {
+    let rawReply: string | undefined;
+
+    if (options.customCopilotCaller) {
+      rawReply = await options.customCopilotCaller({
+        model,
+        systemInstruction,
+        contents,
+      });
+    } else {
+      const ai = getCopilotGeminiClient(apiKey!);
+      const response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+        },
+      });
+      rawReply = response.text;
+    }
+
+    const reply = rawReply?.trim();
+    if (!reply) {
+      const fb = buildDeterministicCopilotFallback(snapshot, 'Gemini 回傳空白內容');
+      return {
+        reply: fb.reply,
+        stance: fb.stance,
+        modelUsed: 'deterministic-copilot-fallback',
+        snapshotAt: snapshot.meta.snapshotAt,
+        snapshotSummary,
+        fallback: true,
+        fallbackReason: 'Gemini 回傳空白內容',
+      };
+    }
+
+    // Completely bypass legacy PROHIBITED_TERMS filter — preserve exact numbers & win rates
+    return {
+      reply,
+      stance: extractCopilotStance(reply),
+      modelUsed: model,
+      snapshotAt: snapshot.meta.snapshotAt,
+      snapshotSummary,
+      fallback: false,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Unknown Gemini API error';
+    const fb = buildDeterministicCopilotFallback(
+      snapshot,
+      `Gemini API 異常 (${errMsg.slice(0, 80)})`
+    );
+    return {
+      reply: fb.reply,
+      stance: fb.stance,
+      modelUsed: 'deterministic-copilot-fallback',
+      snapshotAt: snapshot.meta.snapshotAt,
+      snapshotSummary,
+      fallback: true,
+      fallbackReason: errMsg.slice(0, 120),
+    };
+  }
+}
+

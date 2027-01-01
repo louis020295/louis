@@ -78,7 +78,12 @@ import {
   ExternalNotificationService,
   FetchLike,
 } from './server/services/ExternalNotificationService.ts';
-import { generateGeminiExplanation } from './server/services/GeminiExplainService.ts';
+import {
+  buildTacticalCopilotSnapshot,
+  generateGeminiExplanation,
+  generateTacticalCopilotReply,
+  TacticalCopilotServiceOptions,
+} from './server/services/GeminiExplainService.ts';
 import { PaperShadowMonitor } from './server/services/PaperShadowMonitor.ts';
 import { FirestorePaperSync } from './server/services/FirestorePaperSync.ts';
 import { RealtimeKlineWsService } from './server/services/RealtimeKlineWsService.ts';
@@ -112,6 +117,8 @@ import {
   SmcScanQueueConfig,
   SymbolDetailResponse,
   Timeframe,
+  SymbolModelFitnessReport,
+  TacticalCopilotChatRequest,
   TradingCostConfig,
   TRADING_SAFETY_FLAGS,
   ValidationReadinessCriterion,
@@ -125,6 +132,7 @@ const __dirname = path.dirname(__filename);
 export interface CreateAppOptions {
   customAdapters?: Partial<Record<ExchangeId, ExchangeAdapter>>;
   customGeminiCaller?: (prompt: string) => Promise<string>;
+  customCopilotCaller?: TacticalCopilotServiceOptions['customCopilotCaller'];
   customDbPath?: string;
   skipViteMiddleware?: boolean;
   smcQueueConfig?: Partial<SmcScanQueueConfig>;
@@ -3098,6 +3106,71 @@ export async function createApp(options: CreateAppOptions = {}) {
       customModelCaller: options.customGeminiCaller,
     });
     res.json(explanation);
+  });
+
+  // 4B. Single-Symbol Tactical AI Copilot Multi-Turn Chat Endpoint (/api/copilot/chat)
+  app.post('/api/copilot/chat', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as TacticalCopilotChatRequest;
+    if (!body || typeof body.symbol !== 'string' || !body.symbol.trim()) {
+      res.status(400).json({ error: '必須提供 symbol 參數' });
+      return;
+    }
+
+    const symbol = body.symbol.trim().toUpperCase();
+    const validTfs: Timeframe[] = ['5m', '15m', '1h', '4h'];
+    const timeframe: Timeframe = validTfs.includes(body.timeframe)
+      ? body.timeframe
+      : '15m';
+    const resolvedMode: 'live' | 'demo' = body.mode === 'demo' ? 'demo' : 'live';
+    const exchangeId: ExchangeId = body.exchange ?? 'binance_usdm';
+    const lookbackBars =
+      body.bars === 100 || body.bars === 300 || body.bars === 500 ? body.bars : 300;
+
+    // Resolve Model Fitness report: prefer fresh client report, fallback to server fitnessReportCache
+    let fitnessReport: SymbolModelFitnessReport | null = body.fitnessReport ?? null;
+    if (!fitnessReport) {
+      const prefix = `${resolvedMode}:${exchangeId}:${symbol}:${timeframe}:${lookbackBars}:`;
+      for (const [k, v] of fitnessReportCache.entries()) {
+        if (k.startsWith(prefix)) {
+          fitnessReport = v.report;
+          break;
+        }
+      }
+    }
+
+    // Authoritative server-side OMS risk status & persisted daily realized R (UTC day)
+    const omsStatus = orderExecutionEngine.getStatus();
+    const now = new Date();
+    const todayUtcKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(now.getUTCDate()).padStart(2, '0')}`;
+    const persistedOms = db.loadOmsRuntimeState();
+    const omsDailyRealizedR = persistedOms?.dailyNetR?.[todayUtcKey] ?? 0;
+
+    const snapshot = buildTacticalCopilotSnapshot({
+      req: {
+        ...body,
+        symbol,
+        timeframe,
+        mode: resolvedMode,
+        exchange: exchangeId,
+        bars: lookbackBars,
+      },
+      fitnessReport,
+      omsStatus,
+      omsDailyRealizedR,
+    });
+
+    const result = await generateTacticalCopilotReply(
+      {
+        snapshot,
+        messages: Array.isArray(body.messages) ? body.messages : [],
+        quickAction: body.quickAction,
+      },
+      {
+        customCopilotCaller: options.customCopilotCaller,
+      }
+    );
+
+    res.json(result);
   });
 
   // 5. Notification Dry-Run Preview & Rate-Limit/Dedupe/Cooldown Endpoint

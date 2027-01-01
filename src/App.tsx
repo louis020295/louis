@@ -43,6 +43,7 @@ import {
   UpdatePositionSentinelPatch,
 } from './components/PositionSentinelPanel.tsx';
 import { PriceAlertDrawer } from './components/PriceAlertDrawer.tsx';
+import { TacticalCopilotDrawer } from './components/TacticalCopilotDrawer.tsx';
 import { ProvenanceLine } from './components/ProvenanceLine.tsx';
 import { SignalConfidenceCard } from './components/SignalConfidenceCard.tsx';
 import {
@@ -256,6 +257,10 @@ export default function App() {
   const [loadedOiBySymbol, setLoadedOiBySymbol] = useState<
     Record<string, { oi: number | null; oiValue: number | null }>
   >({});
+
+  // Single-Symbol Tactical AI Copilot Floating HUD Drawer State
+  const [copilotDrawerOpen, setCopilotDrawerOpen] = useState<boolean>(false);
+  const [copilotBriefingNonce, setCopilotBriefingNonce] = useState<number>(0);
 
   // Cross-Exchange Divergence State
   const [divergenceData, setDivergenceData] =
@@ -5682,6 +5687,10 @@ export default function App() {
                       aiResult={geminiResult}
                       aiLoading={geminiLoading}
                       onGenerateAi={requestGeminiExplanation}
+                      onOpenCopilotBriefing={() => {
+                        setCopilotDrawerOpen(true);
+                        setCopilotBriefingNonce((n) => n + 1);
+                      }}
                       onCreatePaperLimit={() => {
                         const plan = symbolDetail.playbookDecision?.executionPlan;
                         if (!plan) return;
@@ -9666,6 +9675,17 @@ export default function App() {
           setActiveSection('radar');
           void loadSymbolDetail(sym, selectedTimeframe);
         }}
+      />
+
+      <TacticalCopilotDrawer
+        symbol={symbolDetail?.symbol ?? selectedSymbol}
+        timeframe={symbolDetail?.primaryTimeframe ?? selectedTimeframe}
+        mode={dataMode}
+        exchange={selectedExchange}
+        symbolDetail={symbolDetail}
+        open={copilotDrawerOpen}
+        onOpenChange={setCopilotDrawerOpen}
+        briefingTriggerNonce={copilotBriefingNonce}
       />
 
       <PriceAlertDrawer

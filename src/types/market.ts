@@ -7677,3 +7677,234 @@ export interface SymbolModelFitnessReport {
   cached: boolean;
   computeMs: number;
 }
+
+// ============================================================================
+// Tactical AI Copilot (Multi-Turn Single-Symbol Quant Advisor)
+// ============================================================================
+
+export type TacticalCopilotStance =
+  | 'LONG_EXECUTE'
+  | 'SHORT_EXECUTE'
+  | 'WAIT_STANDBY'
+  | 'RISK_BLOCKED';
+
+export type TacticalCopilotQuickAction =
+  | 'BRIEFING'
+  | 'MAX_RISK'
+  | 'SL_TP_PLAN'
+  | 'CONFLICT_CHECK';
+
+export interface TacticalCopilotChatMessage {
+  role: 'user' | 'model';
+  content: string;
+  stance?: TacticalCopilotStance | null;
+  timestamp?: string;
+  modelUsed?: string;
+  snapshotAt?: string;
+  fallback?: boolean;
+}
+
+export interface TacticalCopilotSnapshot {
+  meta: {
+    symbol: string;
+    exchange: ExchangeId;
+    mode: 'live' | 'demo';
+    timeframe: Timeframe;
+    lastPrice: number | null;
+    change24hPct: number | null;
+    snapshotAt: string;
+    stale: boolean;
+    missingData: string[];
+  };
+  regime: {
+    current: MarketRegimeType | 'UNKNOWN';
+    labelZh: string;
+    ema20: number | null;
+    ema50: number | null;
+    adx14: number | null;
+    btcMarketRegime: BtcRegimeState | null;
+  };
+  models: {
+    smc: {
+      actionState: SmcActionState | null;
+      score: number | null;
+      trendBias: string | null;
+      atr14: number | null;
+      waitReasons: string[];
+    };
+    ifvg: {
+      detected: boolean;
+      bias: string | null;
+      strength: number | null;
+      summaryZh: string | null;
+      primaryZone: {
+        low: number;
+        high: number;
+        status: string;
+      } | null;
+    };
+    ict: {
+      available: boolean;
+      bias: string | null;
+      score: number | null;
+      setupType: string | null;
+      killzone: string | null;
+      amdPhase: string | null;
+      primaryDrawPrice: number | null;
+      headlineZh: string | null;
+    };
+    orderFlow: {
+      available: boolean;
+      bias: string | null;
+      score: number | null;
+      setupType: string | null;
+      latestDeltaPct: number | null;
+      cvdDivergence: string | null;
+      poc: number | null;
+      vah: number | null;
+      val: number | null;
+      pricePosition: string | null;
+      keySignalZh: string | null;
+    };
+  };
+  verdict: {
+    trafficLight: 'GREEN' | 'YELLOW' | 'RED' | null;
+    grade: string | null;
+    side: 'LONG' | 'SHORT' | 'NEUTRAL' | null;
+    primaryPlaybook: string | null;
+    timingStatus: string | null;
+    orderType: string | null;
+    confluenceStatus: string | null;
+    confluenceSummaryZh: string | null;
+    conflictWarningZh: string | null;
+    mtfAlignment: string | null;
+    executionPlan: {
+      side: 'LONG' | 'SHORT';
+      entryPrice: number;
+      entryZoneLow: number;
+      entryZoneHigh: number;
+      stopLoss: number;
+      riskPct: number;
+      tp1: number;
+      tp2: number | null;
+      tp3: number | null;
+      netRR: number;
+      suggestedSizeMultiplier: number;
+      expiresAfterBars: number;
+    } | null;
+  };
+  modelFitness: {
+    available: boolean;
+    lookbackBars: number | null;
+    approxDays: number | null;
+    topPickModelId: FitnessModelId | null;
+    topPickLabelZh: string | null;
+    topPickBasis: 'CURRENT_REGIME' | 'OVERALL_FALLBACK' | 'NONE' | null;
+    topPickNoteZh: string | null;
+    models: Array<{
+      modelId: FitnessModelId;
+      labelZh: string;
+      overallWinRatePct: number | null;
+      overallNetR: number;
+      overallTrades: number;
+      currentRegimeWinRatePct: number | null;
+      currentRegimeNetR: number;
+      currentRegimeTrades: number;
+      bestRegimeTagZh: string | null;
+      insufficientSample: boolean;
+    }>;
+  };
+  keyLevels: {
+    pdh: number | null;
+    pdhDistPct: number | null;
+    pdl: number | null;
+    pdlDistPct: number | null;
+    dailyOpen: number | null;
+    dailyOpenDistPct: number | null;
+    vwap: number | null;
+    vwapDistPct: number | null;
+    nearestKeyLevel: {
+      label: string;
+      price: number;
+      distancePct: number;
+    } | null;
+    activeSessionZh: string | null;
+  };
+  derivativesAndBtc: {
+    fundingRatePct: number | null;
+    oiValue: number | null;
+    oiRegime: string | null;
+    oiRegimeLabelZh: string | null;
+    squeezeBias: string | null;
+    btcPearson: number | null;
+    btcBeta: number | null;
+    btcTier: string | null;
+    spreadBps: number | null;
+  };
+  omsRisk: {
+    mode: string;
+    maxOpenPositions: number;
+    openPositionsCount: number;
+    remainingSlots: number;
+    sameSideLongCount: number;
+    sameSideShortCount: number;
+    maxSameSide: number;
+    dailyRealizedR: number;
+    dailyLossLimitR: number;
+    nearKillSwitch: boolean;
+    killSwitchActive: boolean;
+    killSwitchReason: string | null;
+  };
+}
+
+export interface TacticalCopilotSnapshotSummary {
+  symbol: string;
+  timeframe: Timeframe;
+  lastPrice: number | null;
+  regime: MarketRegimeType | 'UNKNOWN';
+  regimeLabelZh: string;
+  trafficLight: 'GREEN' | 'YELLOW' | 'RED' | null;
+  omsRemainingSlots: number;
+  omsDailyRealizedR: number;
+  killSwitchActive: boolean;
+}
+
+export interface TacticalCopilotChatRequest {
+  symbol: string;
+  timeframe: Timeframe;
+  mode?: 'live' | 'demo';
+  exchange?: ExchangeId;
+  bars?: 100 | 300 | 500;
+  messages: Array<{ role: 'user' | 'model'; content: string }>;
+  quickAction?: TacticalCopilotQuickAction;
+  /** Compact client-side symbol analysis context (strictly stripped of raw klines) */
+  symbolContext?: {
+    candidate?: ScannedCandidate | null;
+    smcAnalysis?: SmcAnalysisResult | null;
+    ifvgAnalysis?: IfvgAnalysis | null;
+    ictAnalysis?: IctAnalysis | null;
+    orderFlowAnalysis?: OrderFlowAnalysis | null;
+    playbookDecision?: PlaybookDecision | null;
+    keyLevelsSession?: KeyLevelsAndSessionAnalysis | null;
+    derivativesStructure?: DerivativesStructureAnalysis | null;
+    btcCorrelation?: BtcKlineCorrelationAnalysis | null;
+    btcMarketRegime?: BtcMarketRegime | null;
+    microstructure?: MarketMicrostructureAnalysis | null;
+    openInterestValue?: number | null;
+    fetchedAt?: string;
+    stale?: boolean;
+    missingData?: string[];
+  };
+  fitnessReport?: SymbolModelFitnessReport | null;
+}
+
+export interface TacticalCopilotChatResponse {
+  reply: string;
+  stance: TacticalCopilotStance | null;
+  modelUsed: string;
+  snapshotAt: string;
+  snapshotSummary: TacticalCopilotSnapshotSummary;
+  fallback: boolean;
+  fallbackReason?: string;
+}
+

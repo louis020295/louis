@@ -20,6 +20,7 @@ interface ExecutionVerdictCardProps {
   aiResult?: GeminiExplainResponse | null;
   aiLoading?: boolean;
   onGenerateAi?: () => void;
+  onOpenCopilotBriefing?: () => void;
   onCreatePaperLimit?: () => void;
   onAddSentinel?: () => void;
 }
@@ -79,6 +80,7 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
   aiResult,
   aiLoading,
   onGenerateAi,
+  onOpenCopilotBriefing,
   onCreatePaperLimit,
   onAddSentinel,
 }) => {
@@ -144,16 +146,28 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onGenerateAi && (
+          {onOpenCopilotBriefing ? (
             <button
               type="button"
-              onClick={onGenerateAi}
-              disabled={aiLoading}
-              className="hud-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
+              onClick={onOpenCopilotBriefing}
+              className="hud-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer active:scale-95"
+              title="展開右下角 AI 戰術參謀抽屜並自動生成首輪綜合戰術簡報"
             >
               <Sparkles className="w-3.5 h-3.5" />
-              {aiLoading ? 'AI 研判中…' : 'AI 交易台意見'}
+              ⚡ AI 戰術簡報
             </button>
+          ) : (
+            onGenerateAi && (
+              <button
+                type="button"
+                onClick={onGenerateAi}
+                disabled={aiLoading}
+                className="hud-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs disabled:opacity-50 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                {aiLoading ? 'AI 研判中…' : 'AI 交易台意見'}
+              </button>
+            )
           )}
           {onCreatePaperLimit && plan && decision.trafficLight !== 'RED' && (
             <button
