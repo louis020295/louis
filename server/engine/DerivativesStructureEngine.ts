@@ -81,7 +81,8 @@ function getNearestOiAtOrBefore(
   let best: HistoricalOpenInterestPoint | null = null;
   let bestDiff = Infinity;
   for (const pt of oiSorted) {
-    const diff = Math.abs(pt.timestamp - targetOpenTime);
+    if (pt.timestamp > targetOpenTime) continue;
+    const diff = targetOpenTime - pt.timestamp;
     if (diff <= toleranceMs && diff < bestDiff) {
       best = pt;
       bestDiff = diff;

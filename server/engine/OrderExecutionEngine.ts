@@ -213,34 +213,72 @@ export class PaperExecutionAdapter implements ExchangeExecutionAdapter {
   }
 }
 
+export interface OmsPersistedRuntimeState {
+  killSwitchActive: boolean;
+  killSwitchReason: string | null;
+  killSwitchAtMs: number | null;
+  dailyNetR: Record<string, number>;
+}
+
+export interface OmsStatePersistence {
+  load: () => OmsPersistedRuntimeState | null;
+  save: (state: OmsPersistedRuntimeState) => void;
+}
+
 export class OrderExecutionEngine {
   private mode: OmsExecutionMode;
   private adapter: ExchangeExecutionAdapter;
   private riskGuard: PortfolioRiskGuard;
   private orders = new Map<string, OmsOrderRecord>();
   private byClientOrderId = new Map<string, string>();
+  private closingOrderIds = new Set<string>();
   private killSwitchActive = false;
   private killSwitchReason: string | null = null;
   private killSwitchAtMs: number | null = null;
   private lastReconciliation: OmsReconciliationReport | null = null;
   private auditLog: OmsAuditEvent[] = [];
   private onAlert?: (event: OmsAuditEvent) => void;
+  private persistence?: OmsStatePersistence;
 
   constructor(options?: {
     mode?: OmsExecutionMode;
     adapter?: ExchangeExecutionAdapter;
     riskConfig?: Partial<PortfolioRiskConfig>;
     onAlert?: (event: OmsAuditEvent) => void;
+    persistence?: OmsStatePersistence;
   }) {
     this.adapter = options?.adapter ?? new PaperExecutionAdapter();
     this.riskGuard = new PortfolioRiskGuard(options?.riskConfig ?? DEFAULT_PORTFOLIO_RISK_CONFIG);
     this.onAlert = options?.onAlert;
+    this.persistence = options?.persistence;
+    // Restore persisted kill-switch & daily -3R loss state across restarts
+    const saved = this.persistence?.load?.();
+    if (saved) {
+      this.killSwitchActive = Boolean(saved.killSwitchActive);
+      this.killSwitchReason = saved.killSwitchReason ?? null;
+      this.killSwitchAtMs = saved.killSwitchAtMs ?? null;
+      this.riskGuard.restoreDailyNetR(saved.dailyNetR);
+    }
     // Never allow LIVE_ENABLED unless environment explicitly unlocks it AND adapter is non-paper
     const requestedMode = options?.mode ?? 'PAPER_ONLY';
     if (requestedMode === 'LIVE_ENABLED' && !this.canEnableLive()) {
       this.mode = 'PAPER_ONLY';
     } else {
       this.mode = requestedMode;
+    }
+  }
+
+  private persistRuntimeState(): void {
+    if (!this.persistence) return;
+    try {
+      this.persistence.save({
+        killSwitchActive: this.killSwitchActive,
+        killSwitchReason: this.killSwitchReason,
+        killSwitchAtMs: this.killSwitchAtMs,
+        dailyNetR: this.riskGuard.exportDailyNetR(),
+      });
+    } catch {
+      // Persistence errors must never crash OMS
     }
   }
 
@@ -282,28 +320,50 @@ export class OrderExecutionEngine {
     this.killSwitchActive = true;
     this.killSwitchReason = reason || '手動緊急熔斷';
     this.killSwitchAtMs = nowMs;
+    this.persistRuntimeState();
 
     let canceledCount = 0;
     let flattenedCount = 0;
     for (const order of this.orders.values()) {
       if (order.status === 'AWAITING_CONFIRMATION' || order.status === 'SUBMITTED' || order.status === 'OPEN') {
-        if (order.exchangeOrderId) {
-          await this.adapter.cancelOrder(order.symbol, order.exchangeOrderId);
+        try {
+          if (order.exchangeOrderId) {
+            await this.adapter.cancelOrder(order.symbol, order.exchangeOrderId);
+          }
+          order.status = 'CANCELED';
+          order.updatedAtMs = nowMs;
+          order.statusDetailZh = `因緊急熔斷撤單：${this.killSwitchReason}`;
+          canceledCount++;
+        } catch (err) {
+          this.pushAudit({
+            timestampMs: nowMs,
+            event: 'KILL_SWITCH_ENGAGED',
+            symbol: order.symbol,
+            orderId: order.id,
+            detailZh: `熔斷撤單失敗（已繼續處理其餘單）：${err instanceof Error ? err.message : String(err)}`,
+          });
         }
-        order.status = 'CANCELED';
-        order.updatedAtMs = nowMs;
-        order.statusDetailZh = `因緊急熔斷撤單：${this.killSwitchReason}`;
-        canceledCount++;
       } else if (order.status === 'FILLED' || order.status === 'PARTIALLY_FILLED') {
-        await this.adapter.closePositionMarket(order.symbol, order.side);
-        order.status = 'CLOSED';
-        order.closedAtMs = nowMs;
-        order.updatedAtMs = nowMs;
-        order.statusDetailZh = `因緊急熔斷強制平倉：${this.killSwitchReason}`;
-        flattenedCount++;
+        try {
+          await this.adapter.closePositionMarket(order.symbol, order.side);
+          order.status = 'CLOSED';
+          order.closedAtMs = nowMs;
+          order.updatedAtMs = nowMs;
+          order.statusDetailZh = `因緊急熔斷強制平倉：${this.killSwitchReason}`;
+          flattenedCount++;
+        } catch (err) {
+          this.pushAudit({
+            timestampMs: nowMs,
+            event: 'KILL_SWITCH_ENGAGED',
+            symbol: order.symbol,
+            orderId: order.id,
+            detailZh: `熔斷平倉失敗（已繼續處理其餘倉位）：${err instanceof Error ? err.message : String(err)}`,
+          });
+        }
       }
     }
     this.riskGuard.clearOpenPositions();
+    this.persistRuntimeState();
 
     this.pushAudit({
       timestampMs: nowMs,
@@ -317,6 +377,7 @@ export class OrderExecutionEngine {
     this.killSwitchActive = false;
     this.killSwitchReason = null;
     this.killSwitchAtMs = null;
+    this.persistRuntimeState();
     this.pushAudit({
       timestampMs: nowMs,
       event: 'KILL_SWITCH_RESET',
@@ -542,50 +603,65 @@ export class OrderExecutionEngine {
   async closeOrder(orderId: string, exitPrice: number, nowMs = Date.now()): Promise<OmsOrderRecord | null> {
     const record = this.orders.get(orderId);
     if (!record) return null;
-    if (record.status === 'CLOSED' || record.status === 'CANCELED') return record;
+    if (
+      record.status !== 'OPEN' &&
+      record.status !== 'FILLED' &&
+      record.status !== 'PARTIALLY_FILLED'
+    ) {
+      return record;
+    }
+    if (this.closingOrderIds.has(orderId)) {
+      return record;
+    }
+    this.closingOrderIds.add(orderId);
 
-    await this.adapter.closePositionMarket(record.symbol, record.side);
-    const costs = calculateTradeTradingCosts({
-      direction: record.side,
-      entryPrice: record.entryPrice,
-      invalidationPrice: record.bracket.hardStopLossPrice,
-      exitPrice,
-      entryTimeMs: record.createdAtMs,
-      exitTimeMs: nowMs,
-      entryOrderType: record.orderType === 'LIMIT' ? 'LIMIT' : 'MARKET',
-      symbol: record.symbol,
-    });
-    const sizeScale =
-      Number.isFinite(record.sizeMultiplier) && record.sizeMultiplier > 0
-        ? record.sizeMultiplier
-        : 1;
-    const netR = Number((costs.netRMultiple * sizeScale).toFixed(2));
+    try {
+      await this.adapter.closePositionMarket(record.symbol, record.side);
+      const costs = calculateTradeTradingCosts({
+        direction: record.side,
+        entryPrice: record.entryPrice,
+        invalidationPrice: record.bracket.hardStopLossPrice,
+        exitPrice,
+        entryTimeMs: record.createdAtMs,
+        exitTimeMs: nowMs,
+        entryOrderType: record.orderType === 'LIMIT' ? 'LIMIT' : 'MARKET',
+        symbol: record.symbol,
+      });
+      const sizeScale =
+        Number.isFinite(record.sizeMultiplier) && record.sizeMultiplier > 0
+          ? record.sizeMultiplier
+          : 1;
+      const netR = Number((costs.netRMultiple * sizeScale).toFixed(2));
 
-    record.status = 'CLOSED';
-    record.exitPrice = exitPrice;
-    record.realizedNetR = netR;
-    record.closedAtMs = nowMs;
-    record.updatedAtMs = nowMs;
-    record.statusDetailZh = `已平倉 @ ${exitPrice}，估計淨損益 ${netR >= 0 ? '+' : ''}${netR}R。`;
-    this.riskGuard.releaseOpenPosition(record.id);
+      record.status = 'CLOSED';
+      record.exitPrice = exitPrice;
+      record.realizedNetR = netR;
+      record.closedAtMs = nowMs;
+      record.updatedAtMs = nowMs;
+      record.statusDetailZh = `已平倉 @ ${exitPrice}，估計淨損益 ${netR >= 0 ? '+' : ''}${netR}R。`;
+      this.riskGuard.releaseOpenPosition(record.id);
 
-    // Feed realized PnL directly into PortfolioRiskGuard so DailyLoss / StoplossGuard / LowProfitPairs update live!
-    this.riskGuard.recordClosedTrade({
-      symbol: record.symbol,
-      side: record.side,
-      exitTimeMs: nowMs,
-      netR,
-      isLoss: netR < -0.05,
-    });
+      // Feed realized PnL directly into PortfolioRiskGuard so DailyLoss / StoplossGuard / LowProfitPairs update live!
+      this.riskGuard.recordClosedTrade({
+        symbol: record.symbol,
+        side: record.side,
+        exitTimeMs: nowMs,
+        netR,
+        isLoss: netR < -0.05,
+      });
+      this.persistRuntimeState();
 
-    this.pushAudit({
-      timestampMs: nowMs,
-      event: 'ORDER_CLOSED',
-      symbol: record.symbol,
-      orderId: record.id,
-      detailZh: `${record.symbol} ${record.side} 平倉 @ ${exitPrice}（${netR >= 0 ? '+' : ''}${netR}R）`,
-    });
-    return record;
+      this.pushAudit({
+        timestampMs: nowMs,
+        event: 'ORDER_CLOSED',
+        symbol: record.symbol,
+        orderId: record.id,
+        detailZh: `${record.symbol} ${record.side} 平倉 @ ${exitPrice}（${netR >= 0 ? '+' : ''}${netR}R）`,
+      });
+      return record;
+    } finally {
+      this.closingOrderIds.delete(orderId);
+    }
   }
 
   /**

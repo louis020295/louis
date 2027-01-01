@@ -3934,6 +3934,10 @@ export async function createApp(options: CreateAppOptions = {}) {
   // 7B. Safe OMS Execution Skeleton + Shared PortfolioRiskGuard + Kill-Switch + Reconciliation (Defaults strictly to PAPER_ONLY)
   const orderExecutionEngine = new OrderExecutionEngine({
     mode: 'PAPER_ONLY',
+    persistence: {
+      load: () => db.loadOmsRuntimeState(),
+      save: (state) => db.saveOmsRuntimeState(state),
+    },
     onAlert: (ev) => {
       if (
         ev.event === 'KILL_SWITCH_ENGAGED' ||

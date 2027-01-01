@@ -1015,7 +1015,7 @@ export interface TradePlan {
     zoneHigh: number;
     pricing: EntryPricing;
     price: number;
-    orderType: 'LIMIT';
+    orderType: 'LIMIT' | 'MARKET';
     expiresAfterBars: number;
     cancelIf: { stopTouchedBeforeFill: true; tp1TouchedBeforeFill: true };
   };

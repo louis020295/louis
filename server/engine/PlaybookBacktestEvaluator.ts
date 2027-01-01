@@ -190,8 +190,54 @@ function buildUnifiedPlanFromDecision(params: {
     usePartialTp = false,
   } = params;
   if (decision.primaryPlaybook === 'SMC_OB_FVG' && smcTradePlan && smcTradePlan.status === 'VALID') {
+    if (!usePartialTp) {
+      return {
+        ...smcTradePlan,
+        costs: costConfig,
+        fundingRate,
+        fundingIntervalHours,
+      };
+    }
+    const smcEntry = smcTradePlan.entry.price;
+    const smcStop = smcTradePlan.stop.price;
+    const smcRisk = Math.abs(smcEntry - smcStop);
+    const smcSide = smcTradePlan.side;
+    const pTp1 = smcSide === 'LONG' ? smcEntry + smcRisk * 1.25 : smcEntry - smcRisk * 1.25;
+    const existingTp2 = smcTradePlan.targets.find((t) => t.label === 'TP2' && !t.displayOnly)?.price;
+    const existingTp1 = smcTradePlan.targets.find((t) => t.label === 'TP1' && !t.displayOnly)?.price;
+    const pTp2 =
+      existingTp2 && ((smcSide === 'LONG' && existingTp2 > pTp1) || (smcSide === 'SHORT' && existingTp2 < pTp1))
+        ? existingTp2
+        : existingTp1 && ((smcSide === 'LONG' && existingTp1 > pTp1) || (smcSide === 'SHORT' && existingTp1 < pTp1))
+          ? existingTp1
+          : smcSide === 'LONG'
+            ? smcEntry + smcRisk * 2.6
+            : smcEntry - smcRisk * 2.6;
+    const pRunnerR = smcRisk > 0 ? Math.abs(pTp2 - smcEntry) / smcRisk : 2.6;
     return {
       ...smcTradePlan,
+      targets: [
+        {
+          label: 'TP1',
+          price: pTp1,
+          source: 'SWING',
+          sourceRef: 'SMC_OB_FVG_PARTIAL_1',
+          rr: 1.25,
+          netRr: Number(Math.max(0, 1.25 - 0.08).toFixed(2)),
+          closePct: 50,
+          displayOnly: false,
+        },
+        {
+          label: 'TP2',
+          price: pTp2,
+          source: 'SWING',
+          sourceRef: 'SMC_OB_FVG_RUNNER_2',
+          rr: Number(pRunnerR.toFixed(2)),
+          netRr: Number(Math.max(0, pRunnerR - 0.08).toFixed(2)),
+          closePct: 50,
+          displayOnly: false,
+        },
+      ],
       costs: costConfig,
       fundingRate,
       fundingIntervalHours,
@@ -203,7 +249,7 @@ function buildUnifiedPlanFromDecision(params: {
   if (!(risk > 0)) return null;
   const grossTp1 = Math.abs(ep.tp1 - ep.entryPrice) / risk;
 
-  // If MARKET_OR_TRIGGER, price the limit tightly at current bar close so realistic next-bar fill applies
+  // If MARKET_OR_TRIGGER, price at current bar close and charge MARKET (taker + slippage) cost
   const isMarketTrigger = decision.orderType === 'MARKET_OR_TRIGGER';
   const entryPrice = isMarketTrigger ? bar.close : ep.entryPrice;
   const adjRisk = Math.abs(entryPrice - ep.stopLoss);
@@ -278,7 +324,7 @@ function buildUnifiedPlanFromDecision(params: {
       zoneHigh: Math.max(ep.entryZoneLow, ep.entryZoneHigh),
       pricing: 'MID',
       price: entryPrice,
-      orderType: 'LIMIT',
+      orderType: isMarketTrigger ? 'MARKET' : 'LIMIT',
       expiresAfterBars: isMarketTrigger ? 2 : Math.max(4, Math.min(12, ep.expiresAfterBars)),
       cancelIf: { stopTouchedBeforeFill: true, tp1TouchedBeforeFill: true },
     },

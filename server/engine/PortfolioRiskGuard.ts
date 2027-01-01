@@ -259,4 +259,23 @@ export class PortfolioRiskGuard {
       blockedByReason: { ...this.stats.blockedByReason },
     };
   }
+
+  exportDailyNetR(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [day, val] of this.dailyNetR.entries()) {
+      if (Number.isFinite(val)) {
+        out[day] = Number(val.toFixed(4));
+      }
+    }
+    return out;
+  }
+
+  restoreDailyNetR(map: Record<string, number> | null | undefined): void {
+    if (!map || typeof map !== 'object') return;
+    for (const [day, val] of Object.entries(map)) {
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        this.dailyNetR.set(day, val);
+      }
+    }
+  }
 }

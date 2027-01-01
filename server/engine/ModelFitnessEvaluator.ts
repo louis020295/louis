@@ -522,7 +522,7 @@ export function evaluateSymbolModelFitness(params: {
 
     // 2. IFVG Model (independent detection)
     if (i > lockedUntilBar.IFVG) {
-      const ifvg = detectInverseFairValueGaps(slice);
+      const ifvg = detectInverseFairValueGaps(slice, { atr14: rp.atr14 });
       let ifvgSide: 'LONG' | 'SHORT' | null = null;
       if (ifvg.detected && ifvg.primaryZone) {
         if (ifvg.primaryZone.direction === 'BULL_IFVG') ifvgSide = 'LONG';

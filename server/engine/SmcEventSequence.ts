@@ -186,10 +186,21 @@ function detectDirectionalSequence(
   const { swingHighs, swingLows } = findConfirmedSwingPoints(confirmed, n);
   const ref = confirmed[confirmed.length - 1].close;
   const tolerance = swingEqualityTolerance(ref, atr);
-  const pools =
-    direction === 'LONG'
-      ? collectSwingLiquidityPools(swingLows, 'LOW', tolerance)
-      : collectSwingLiquidityPools(swingHighs, 'HIGH', tolerance);
+  const rawSwings = direction === 'LONG' ? swingLows : swingHighs;
+  const sideLabel = direction === 'LONG' ? ('LOW' as const) : ('HIGH' as const);
+  const clusteredPools = collectSwingLiquidityPools(rawSwings, sideLabel, tolerance);
+  const poolKeySet = new Set(clusteredPools.map((p) => `${p.formedAtIndex}:${p.price}`));
+  const pools = [
+    ...clusteredPools,
+    ...rawSwings
+      .filter((s) => !poolKeySet.has(`${s.index}:${s.price}`))
+      .map((s) => ({
+        side: sideLabel,
+        price: s.price,
+        formedAtIndex: s.index,
+        memberCount: 1,
+      })),
+  ];
   const brokenSwings = direction === 'LONG' ? swingHighs : swingLows;
   const minPen = Math.max(0, config.sweepMinPenetrationAtr) * Math.max(0, atr);
 

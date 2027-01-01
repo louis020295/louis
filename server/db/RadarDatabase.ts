@@ -1209,6 +1209,15 @@ export class RadarDatabase {
       CREATE INDEX IF NOT EXISTS idx_hist_vol_lookup
         ON historical_volume_samples(exchange, symbol, volume_timeframe, bucket_time DESC);
 
+      CREATE TABLE IF NOT EXISTS oms_runtime_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        kill_switch_active INTEGER NOT NULL DEFAULT 0,
+        kill_switch_reason TEXT,
+        kill_switch_at_ms INTEGER,
+        daily_net_r_json TEXT NOT NULL DEFAULT '{}',
+        updated_at_ms INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS paper_trading_ledger (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         symbol TEXT NOT NULL,
@@ -4499,6 +4508,14 @@ export class RadarDatabase {
       WHERE id = ?
     `);
 
+    const hasOverrideNet =
+      !isUnfilledLimit &&
+      typeof options?.overrideNetR === 'number' &&
+      Number.isFinite(options.overrideNetR);
+    const effectiveTotalCostR = hasOverrideNet
+      ? Number(Math.max(0, pnlR - netR).toFixed(4))
+      : costBreakdown.totalCostR;
+
     stmt.run(
       finalPrice,
       finalPrice,
@@ -4508,12 +4525,12 @@ export class RadarDatabase {
       closedAt,
       expiredReason,
       callerNotes ?? generatedNote,
-      costBreakdown.grossRMultiple,
-      costBreakdown.netRMultiple,
+      pnlR,
+      netR,
       costBreakdown.feeCostR,
       costBreakdown.slippageCostR,
       costBreakdown.fundingCostR,
-      costBreakdown.totalCostR,
+      effectiveTotalCostR,
       exitReason,
       id
     );
@@ -4521,6 +4538,81 @@ export class RadarDatabase {
     this.checkpointWalPassiveSafely();
     this.savePaperLedgerCheckpointToDisk();
     return this.getPaperLedgerEntryById(id);
+  }
+
+  public loadOmsRuntimeState(): {
+    killSwitchActive: boolean;
+    killSwitchReason: string | null;
+    killSwitchAtMs: number | null;
+    dailyNetR: Record<string, number>;
+  } | null {
+    try {
+      const row = this.db
+        .prepare(
+          `SELECT kill_switch_active, kill_switch_reason, kill_switch_at_ms, daily_net_r_json FROM oms_runtime_state WHERE id = 1`
+        )
+        .get() as
+        | {
+            kill_switch_active: number;
+            kill_switch_reason: string | null;
+            kill_switch_at_ms: number | null;
+            daily_net_r_json: string;
+          }
+        | undefined;
+      if (!row) return null;
+      let dailyNetR: Record<string, number> = {};
+      try {
+        const parsed = JSON.parse(row.daily_net_r_json || '{}');
+        if (parsed && typeof parsed === 'object') {
+          for (const [k, v] of Object.entries(parsed)) {
+            if (typeof v === 'number' && Number.isFinite(v)) {
+              dailyNetR[k] = v;
+            }
+          }
+        }
+      } catch {
+        dailyNetR = {};
+      }
+      return {
+        killSwitchActive: Boolean(row.kill_switch_active),
+        killSwitchReason: row.kill_switch_reason ?? null,
+        killSwitchAtMs:
+          typeof row.kill_switch_at_ms === 'number' ? row.kill_switch_at_ms : null,
+        dailyNetR,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public saveOmsRuntimeState(state: {
+    killSwitchActive: boolean;
+    killSwitchReason: string | null;
+    killSwitchAtMs: number | null;
+    dailyNetR: Record<string, number>;
+  }): void {
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO oms_runtime_state (id, kill_switch_active, kill_switch_reason, kill_switch_at_ms, daily_net_r_json, updated_at_ms)
+           VALUES (1, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             kill_switch_active = excluded.kill_switch_active,
+             kill_switch_reason = excluded.kill_switch_reason,
+             kill_switch_at_ms = excluded.kill_switch_at_ms,
+             daily_net_r_json = excluded.daily_net_r_json,
+             updated_at_ms = excluded.updated_at_ms`
+        )
+        .run(
+          state.killSwitchActive ? 1 : 0,
+          state.killSwitchReason,
+          state.killSwitchAtMs,
+          JSON.stringify(state.dailyNetR),
+          Date.now()
+        );
+    } catch {
+      // Never crash OMS execution on telemetry persistence error
+    }
   }
 
   public getPaperLedgerEntryById(id: number): PaperLedgerEntry | null {

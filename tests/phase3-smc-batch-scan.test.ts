@@ -385,7 +385,7 @@ describe('Phase 3：全市場 SMC/ICT 背景分批掃描與快取系統 (完整�
         maxConcurrency: 2,
         maxRequestsPerMinute: 400,
         maxRetries: 2,
-        baseBackoffMs: 120,
+        baseBackoffMs: 400,
         batchSize: 12,
       },
     });
@@ -400,7 +400,7 @@ describe('Phase 3：全市場 SMC/ICT 背景分批掃描與快取系統 (完整�
         maxConcurrency: 2,
         maxRequestsPerMinute: 400,
         maxRetries: 2,
-        baseBackoffMs: 120,
+        baseBackoffMs: 400,
         batchSize: 12,
       },
     });
@@ -471,16 +471,16 @@ describe('Phase 3：全市場 SMC/ICT 背景分批掃描與快取系統 (完整�
         statusAfterBatch1.highRiskCount
     );
 
-    // Wait for backoff window (120ms) and run retry 1 (ETHUSDT succeeds on retry 1; SYM005USDT hits 429 retry 2 -> RATE_LIMITED)
-    await new Promise((r) => setTimeout(r, 150));
+    // Wait for backoff window (400ms) and run retry 1 (ETHUSDT succeeds on retry 1; SYM005USDT hits 429 retry 2 -> RATE_LIMITED)
+    await new Promise((r) => setTimeout(r, 450));
     await workerA.processNextBatch('binance_usdm', 'live', 4);
 
     const statusAfterRetry1 = workerA.getStatus('binance_usdm', 'live');
     assert.equal(statusAfterRetry1.succeededCount, 5);
     assert.equal(statusAfterRetry1.rateLimitedCount, 1); // SYM005USDT at retryCount=2
 
-    // Wait for backoff window (240ms) and run retry 2 (SYM005USDT exceeds maxRetries=2 -> transitions RUNNING => FAILED)
-    await new Promise((r) => setTimeout(r, 270));
+    // Wait for backoff window (800ms) and run retry 2 (SYM005USDT exceeds maxRetries=2 -> transitions RUNNING => FAILED)
+    await new Promise((r) => setTimeout(r, 850));
     await workerA.processNextBatch('binance_usdm', 'live', 4);
 
     // Item 6: Retries exceeded maxRetries -> FAILED (terminal state, NOT counted in PENDING = QUEUED + RUNNING + RATE_LIMITED)

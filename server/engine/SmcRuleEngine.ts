@@ -407,7 +407,7 @@ export function collectSwingLiquidityPools(
     pools.push({
       side,
       price,
-      formedAtIndex: Math.min(...cluster.map((s) => s.index)),
+      formedAtIndex: Math.max(...cluster.map((s) => s.index)),
       memberCount: cluster.length,
     });
   }
