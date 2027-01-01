@@ -44,7 +44,10 @@ import {
   UpdatePositionSentinelPatch,
 } from './components/PositionSentinelPanel.tsx';
 import { PriceAlertDrawer } from './components/PriceAlertDrawer.tsx';
-import { TacticalCopilotDrawer } from './components/TacticalCopilotDrawer.tsx';
+import {
+  TACTICAL_WAR_ROOM_ID,
+  TacticalWarRoomSection,
+} from './components/TacticalWarRoomSection.tsx';
 import { ProvenanceLine } from './components/ProvenanceLine.tsx';
 import { SignalConfidenceCard } from './components/SignalConfidenceCard.tsx';
 import {
@@ -260,8 +263,7 @@ export default function App() {
     Record<string, { oi: number | null; oiValue: number | null }>
   >({});
 
-  // Single-Symbol Tactical AI Copilot Floating HUD Drawer State
-  const [copilotDrawerOpen, setCopilotDrawerOpen] = useState<boolean>(false);
+  // Single-Symbol Tactical War Room (full-width council at page bottom)
   const [copilotBriefingNonce, setCopilotBriefingNonce] = useState<number>(0);
   const [fitnessLookbackBars, setFitnessLookbackBars] = useState<
     100 | 300 | 500
@@ -274,6 +276,18 @@ export default function App() {
     },
     []
   );
+  const openTacticalWarRoom = useCallback((autoConvene: boolean) => {
+    setActiveSection('radar');
+    if (autoConvene) {
+      setCopilotBriefingNonce((n) => n + 1);
+    }
+    window.setTimeout(() => {
+      document.getElementById(TACTICAL_WAR_ROOM_ID)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 80);
+  }, []);
 
   // Cross-Exchange Divergence State
   const [divergenceData, setDivergenceData] =
@@ -3431,9 +3445,9 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setCopilotDrawerOpen(true)}
+              onClick={() => openTacticalWarRoom(false)}
               className="hud-btn-primary group flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_18px_rgba(0,240,255,0.28)]"
-              title="開啟單幣種 AI 戰術參謀（手動觸發，平常零消耗）"
+              title="捲動至頁底滿版戰情指揮室（手動觸發，平常零消耗）"
             >
               <span className="relative flex h-2 w-2">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-75" />
@@ -5719,8 +5733,7 @@ export default function App() {
                       aiLoading={geminiLoading}
                       onGenerateAi={requestGeminiExplanation}
                       onOpenCopilotBriefing={() => {
-                        setCopilotDrawerOpen(true);
-                        setCopilotBriefingNonce((n) => n + 1);
+                        openTacticalWarRoom(true);
                       }}
                       onCreatePaperLimit={() => {
                         const plan = symbolDetail.playbookDecision?.executionPlan;
@@ -6026,6 +6039,18 @@ export default function App() {
                   )}
                 </div>
               ) : null}
+              {!scanError && (
+                <TacticalWarRoomSection
+                  symbol={symbolDetail?.symbol ?? selectedSymbol}
+                  timeframe={symbolDetail?.primaryTimeframe ?? selectedTimeframe}
+                  mode={dataMode}
+                  exchange={selectedExchange}
+                  symbolDetail={symbolDetail}
+                  fitnessBars={fitnessLookbackBars}
+                  fitnessReport={copilotFitnessReport}
+                  briefingTriggerNonce={copilotBriefingNonce}
+                />
+              )}
             </div>
           </div>
           </div>
@@ -9706,19 +9731,6 @@ export default function App() {
           setActiveSection('radar');
           void loadSymbolDetail(sym, selectedTimeframe);
         }}
-      />
-
-      <TacticalCopilotDrawer
-        symbol={symbolDetail?.symbol ?? selectedSymbol}
-        timeframe={symbolDetail?.primaryTimeframe ?? selectedTimeframe}
-        mode={dataMode}
-        exchange={selectedExchange}
-        symbolDetail={symbolDetail}
-        fitnessBars={fitnessLookbackBars}
-        fitnessReport={copilotFitnessReport}
-        open={copilotDrawerOpen}
-        onOpenChange={setCopilotDrawerOpen}
-        briefingTriggerNonce={copilotBriefingNonce}
       />
 
       <PriceAlertDrawer

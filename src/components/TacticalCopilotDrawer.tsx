@@ -1,6 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Bot,
+  Crown,
+  GitBranch,
+  Landmark,
+  Layers,
   Maximize2,
   Minimize2,
   RotateCcw,
@@ -10,6 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import {
+  CouncilSpecialistOpinion,
+  CouncilSpecialistStance,
   ExchangeId,
   SymbolDetailResponse,
   SymbolModelFitnessReport,
@@ -19,6 +26,7 @@ import {
   TacticalCopilotQuickAction,
   TacticalCopilotSnapshotSummary,
   TacticalCopilotStance,
+  TacticalCouncilReport,
   Timeframe,
 } from '../types/market';
 
@@ -32,20 +40,18 @@ interface TacticalCopilotDrawerProps {
   fitnessReport: SymbolModelFitnessReport | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Incrementing this nonce opens the drawer and auto-triggers a fresh綜合戰術簡報 */
+  /** Incrementing this nonce opens the drawer and auto-triggers a fresh roundtable */
   briefingTriggerNonce?: number;
 }
+
+const ROUNDTABLE_PROMPT =
+  '請召開戰情圓桌會議，由 SMC、IFVG、ICT、訂單流四位專員各自發言，再由戰術總指揮統整最終裁決。';
 
 const QUICK_PROMPTS: Array<{
   action: TacticalCopilotQuickAction;
   label: string;
   prompt: string;
 }> = [
-  {
-    action: 'BRIEFING',
-    label: '⚡ 綜合戰術簡報',
-    prompt: '請根據目前最新數據快照，輸出綜合戰術簡報（明確立場、核心依據、最大矛盾/風險點與明確失效條件）。',
-  },
   {
     action: 'MAX_RISK',
     label: '⚠️ 現在進場最大風險？',
@@ -84,6 +90,100 @@ const STANCE_BADGES: Record<
     cls: 'border-rose-500/70 bg-rose-500/20 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.4)]',
   },
 };
+
+const SPECIALIST_BADGES: Record<
+  CouncilSpecialistStance,
+  { label: string; cls: string }
+> = {
+  BULLISH: {
+    label: '偏多',
+    cls: 'hud-skill-pill-green',
+  },
+  BEARISH: {
+    label: '偏空',
+    cls: 'hud-skill-pill-rose',
+  },
+  NEUTRAL: {
+    label: '觀望',
+    cls: 'hud-skill-pill-amber',
+  },
+};
+
+const SPECIALIST_ICONS: Record<
+  CouncilSpecialistOpinion['role'],
+  React.ReactNode
+> = {
+  smc: <Layers className="h-3.5 w-3.5" />,
+  ifvg: <GitBranch className="h-3.5 w-3.5" />,
+  ict: <Landmark className="h-3.5 w-3.5" />,
+  orderFlow: <Activity className="h-3.5 w-3.5" />,
+};
+
+function CouncilReportPanel({ council }: { council: TacticalCouncilReport }) {
+  const specialists = [council.smc, council.ifvg, council.ict, council.orderFlow];
+  const commanderBadge = STANCE_BADGES[council.commander.stance];
+  return (
+    <div className="space-y-2.5">
+      <div className="grid grid-cols-2 gap-2">
+        {specialists.map((officer) => {
+          const badge = SPECIALIST_BADGES[officer.stance];
+          return (
+            <div
+              key={officer.role}
+              className="rounded-xl border border-cyan-400/20 bg-slate-950/70 px-2.5 py-2"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5 text-cyan-200">
+                  {SPECIALIST_ICONS[officer.role]}
+                  <span className="truncate text-[11px] font-semibold">
+                    {officer.titleZh}
+                  </span>
+                </div>
+                <span className={`hud-skill-pill !px-1.5 !py-0 !text-[10px] ${badge.cls}`}>
+                  {badge.label}
+                </span>
+              </div>
+              <p className="line-clamp-2 text-[11px] leading-relaxed text-slate-300">
+                {officer.speechZh}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="rounded-xl border border-cyan-300/40 bg-cyan-500/10 px-3 py-2.5 shadow-[0_0_24px_rgba(0,240,255,0.16)]">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-cyan-100">
+            <Crown className="h-4 w-4" />
+            <span className="text-xs font-bold tracking-wide">
+              {council.commander.titleZh}最終裁決
+            </span>
+          </div>
+          <span className={`hud-skill-pill !py-0.5 !text-[11px] ${commanderBadge.cls}`}>
+            {commanderBadge.label}
+          </span>
+        </div>
+        <div className="space-y-1.5 text-[12px] leading-relaxed text-slate-100">
+          <p>
+            <span className="font-semibold text-cyan-200">最大衝突：</span>
+            {council.commander.conflictZh}
+          </p>
+          <p>
+            <span className="font-semibold text-cyan-200">決策理由：</span>
+            {council.commander.decisionReasonZh}
+          </p>
+          <p>
+            <span className="font-semibold text-cyan-200">失效價位：</span>
+            {council.commander.invalidationPrice !== null
+              ? `${council.commander.invalidationPrice} · `
+              : ''}
+            {council.commander.invalidationZh}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function renderInlineBold(text: string): React.ReactNode {
   const parts = text.split(/(\*\*[^*]+\*\*)/g);
@@ -183,6 +283,13 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
   const [latestSummary, setLatestSummary] =
     useState<TacticalCopilotSnapshotSummary | null>(null);
   const [latestModelUsed, setLatestModelUsed] = useState<string | null>(null);
+  const [councilReport, setCouncilReport] = useState<TacticalCouncilReport | null>(null);
+  const [councilMeta, setCouncilMeta] = useState<{
+    modelUsed: string;
+    snapshotAt: string;
+    fallback: boolean;
+  } | null>(null);
+  const [loadingRoundtable, setLoadingRoundtable] = useState(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -214,6 +321,9 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
     setError(null);
     setLatestSummary(null);
     setLatestModelUsed(null);
+    setCouncilReport(null);
+    setCouncilMeta(null);
+    setLoadingRoundtable(false);
   }, [contextKey]);
 
   // Abort on unmount
@@ -231,7 +341,7 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
     if (open) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, loading, open]);
+  }, [messages, loading, open, councilReport]);
 
   // Build compact symbolContext strictly stripped of raw OHLCV klines
   const compactSymbolContext = useMemo<
@@ -273,17 +383,36 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
+      const isRoundtable = quickAction === 'ROUNDTABLE';
       const baseHistory = existingHistory ?? messages;
       const userMsg: TacticalCopilotChatMessage = {
         role: 'user',
         content: trimmed,
         timestamp: new Date().toISOString(),
       };
-      const nextHistory = [...baseHistory, userMsg];
-      setMessages(nextHistory);
-      setInput('');
+      const nextHistory = isRoundtable ? baseHistory : [...baseHistory, userMsg];
+      if (!isRoundtable) {
+        setMessages(nextHistory);
+        setInput('');
+      }
       setError(null);
       setLoading(true);
+      setLoadingRoundtable(isRoundtable);
+
+      const councilContext =
+        !isRoundtable && councilReport
+          ? [
+              {
+                role: 'model' as const,
+                content: [
+                  `戰術總指揮裁決：${councilReport.commander.stance}`,
+                  `最大衝突：${councilReport.commander.conflictZh}`,
+                  `決策理由：${councilReport.commander.decisionReasonZh}`,
+                  `失效條件：${councilReport.commander.invalidationZh}`,
+                ].join('\n'),
+              },
+            ]
+          : [];
 
       const payload: TacticalCopilotChatRequest = {
         symbol,
@@ -291,10 +420,16 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
         mode,
         exchange,
         bars: fitnessBars,
-        messages: nextHistory.slice(-24).map((m) => ({
-          role: m.role,
-          content: m.content,
-        })),
+        messages: (
+          isRoundtable
+            ? [{ role: 'user' as const, content: trimmed }]
+            : [...councilContext, ...nextHistory]
+        )
+          .slice(-24)
+          .map((m) => ({
+            role: m.role,
+            content: m.content,
+          })),
         quickAction,
         symbolContext: compactSymbolContext,
         fitnessReport: matchedFitnessReport,
@@ -318,16 +453,28 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
         const data = (await res.json()) as TacticalCopilotChatResponse;
         if (controller.signal.aborted) return;
 
-        const assistantMsg: TacticalCopilotChatMessage = {
-          role: 'model',
-          content: data.reply,
-          stance: data.stance,
-          timestamp: data.snapshotAt,
-          modelUsed: data.modelUsed,
-          snapshotAt: data.snapshotAt,
-          fallback: data.fallback,
-        };
-        setMessages((prev) => [...prev, assistantMsg]);
+        if (isRoundtable) {
+          if (!data.council) {
+            throw new Error('戰情會議未回傳五角色評議');
+          }
+          setCouncilReport(data.council);
+          setCouncilMeta({
+            modelUsed: data.modelUsed,
+            snapshotAt: data.snapshotAt,
+            fallback: data.fallback,
+          });
+        } else {
+          const assistantMsg: TacticalCopilotChatMessage = {
+            role: 'model',
+            content: data.reply,
+            stance: data.stance,
+            timestamp: data.snapshotAt,
+            modelUsed: data.modelUsed,
+            snapshotAt: data.snapshotAt,
+            fallback: data.fallback,
+          };
+          setMessages((prev) => [...prev, assistantMsg]);
+        }
         setLatestSummary(data.snapshotSummary);
         setLatestModelUsed(data.modelUsed);
       } catch (err) {
@@ -341,11 +488,13 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
           setLoading(false);
+          setLoadingRoundtable(false);
         }
       }
     },
     [
       compactSymbolContext,
+      councilReport,
       dataReady,
       exchange,
       fitnessBars,
@@ -365,8 +514,7 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
       briefingTriggerNonce !== lastHandledTriggerRef.current
     ) {
       lastHandledTriggerRef.current = briefingTriggerNonce;
-      const briefing = QUICK_PROMPTS[0];
-      void sendMessage(briefing.prompt, briefing.action);
+      void sendMessage(ROUNDTABLE_PROMPT, 'ROUNDTABLE');
     }
   }, [briefingTriggerNonce, dataReady, sendMessage]);
 
@@ -378,6 +526,9 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
     setMessages([]);
     setError(null);
     setLoading(false);
+    setLoadingRoundtable(false);
+    setCouncilReport(null);
+    setCouncilMeta(null);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -463,27 +614,52 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
         </div>
       </div>
 
-      {/* Quick Prompts Bar */}
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-cyan-400/15 bg-slate-950/45">
+      {/* Council trigger + secondary follow-up chips */}
+      <div className="space-y-1.5 px-3 py-2 border-b border-cyan-400/15 bg-slate-950/45">
         {!dataReady && (
           <span className="text-[11px] text-cyan-300/90">數據同步中...</span>
         )}
-        {QUICK_PROMPTS.map((qp) => (
-          <button
-            key={qp.action}
-            type="button"
-            disabled={loading || !dataReady}
-            onClick={() => void sendMessage(qp.prompt, qp.action)}
-            className="hud-skill-pill !py-1 !px-2.5 !text-[11px] hover:border-cyan-300/60 hover:text-cyan-100 disabled:opacity-45 cursor-pointer active:scale-95 transition-all"
-          >
-            {qp.label}
-          </button>
-        ))}
+        <button
+          type="button"
+          disabled={loading || !dataReady}
+          onClick={() => void sendMessage(ROUNDTABLE_PROMPT, 'ROUNDTABLE')}
+          className="hud-btn-primary flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold disabled:opacity-45 cursor-pointer active:scale-[0.99]"
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>召開戰情會議（5 角色評議）</span>
+        </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {QUICK_PROMPTS.map((qp) => (
+            <button
+              key={qp.action}
+              type="button"
+              disabled={loading || !dataReady}
+              onClick={() => void sendMessage(qp.prompt, qp.action)}
+              className="hud-skill-pill !py-0.5 !px-2 !text-[10px] hover:border-cyan-300/60 hover:text-cyan-100 disabled:opacity-45 cursor-pointer active:scale-95 transition-all"
+            >
+              {qp.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Chat Messages Area */}
       <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 bg-slate-950/35">
-        {messages.length === 0 && !loading && (
+        {councilReport && (
+          <div className="space-y-1.5">
+            <CouncilReportPanel council={councilReport} />
+            {councilMeta && (
+              <div className="flex items-center justify-between px-0.5 text-[10px] font-mono text-slate-500">
+                <span>{councilMeta.modelUsed}</span>
+                <span>
+                  {councilMeta.fallback ? '規則摘要備援' : `快照 ${formatSnapTime(councilMeta.snapshotAt)}`}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {messages.length === 0 && !councilReport && !loading && (
           <div className="h-full flex flex-col items-center justify-center text-center px-4 py-6 space-y-2.5">
             <div className="flex h-11 w-11 items-center justify-center rounded-full bg-cyan-500/10 border border-cyan-400/30 text-cyan-300 shadow-[0_0_24px_rgba(0,240,255,0.2)]">
               <Sparkles className="w-5 h-5" />
@@ -493,7 +669,7 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed max-w-[300px]">
               {dataReady
-                ? '點擊上方任一快捷膠囊或直接輸入問題。每次追問都會自動注入最新四大模型評分、市況勝率與 OMS 風控水位，切換幣種自動清空隔離。'
+                ? '點擊「召開戰情會議」即可看到四位模型專員與總指揮裁決。會後仍可在下方直接追問。'
                 : '數據同步中...'}
             </p>
           </div>
@@ -550,7 +726,11 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
           <div className="flex items-start">
             <div className="rounded-2xl bg-slate-900/80 border border-cyan-400/30 px-3.5 py-2.5 text-xs text-cyan-200 flex items-center gap-2">
               <span className="h-2 w-2 rounded-full bg-cyan-400 animate-ping" />
-              <span>戰術參謀正在同步最新快照並深度推理…</span>
+              <span>
+                {loadingRoundtable
+                  ? '戰情會議同步快照並彙整五角色評議…'
+                  : '戰術參謀正在同步最新快照並深度推理…'}
+              </span>
             </div>
           </div>
         )}

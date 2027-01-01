@@ -4,7 +4,9 @@ import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import {
   buildCopilotSystemInstruction,
+  buildCouncilSystemInstruction,
   buildDeterministicCopilotFallback,
+  buildDeterministicCouncilFallback,
   buildTacticalCopilotSnapshot,
   COPILOT_MAX_HISTORY_TURNS,
   extractCopilotStance,
@@ -12,6 +14,7 @@ import {
   generateTacticalCopilotReply,
   isCopilotSymbolContextReady,
   isMatchingFitnessReport,
+  parseCouncilReport,
   resolveCopilotModel,
   stripCopilotStanceMarker,
 } from '../server/services/GeminiExplainService.ts';
@@ -490,4 +493,152 @@ test('Tactical Copilot: mentioning 未觸發風控攔截 does not force RISK_BLO
   assert.equal(marked.stance, 'WAIT_STANDBY');
   assert.equal(marked.reply.includes('[STANCE:'), false);
   assert.ok(marked.reply.includes('尚未觸發風控攔截'));
+});
+
+function makeCouncilJson(stance: string = 'WAIT_STANDBY'): string {
+  return JSON.stringify({
+    kind: 'ROUNDTABLE',
+    smc: { stance: 'BULLISH', speechZh: 'SMC 分數偏多，結構事件仍待收盤確認。歷史勝率僅供對照。' },
+    ifvg: { stance: 'NEUTRAL', speechZh: '目前沒有有效 IFVG 區間。勝率資料不足時維持觀望。' },
+    ict: { stance: 'BEARISH', speechZh: 'ICT 尚未進入有效 Killzone。DOL 目標仍遠，勝率不支持追價。' },
+    orderFlow: { stance: 'NEUTRAL', speechZh: 'Delta 與 CVD 未形成一致方向。L2：目前系統數據未提供。' },
+    commander: {
+      stance,
+      conflictZh: 'SMC 偏多但 ICT 偏空，方向尚未共振。',
+      decisionReasonZh: '幣性 Top Pick 與 OMS 剩餘額度都要求先等收盤確認。',
+      invalidationPrice: 94000,
+      invalidationZh: '跌破 94000 即認定本輪觀點失效。',
+    },
+  });
+}
+
+test('Tactical Copilot: ROUNDTABLE uses one JSON call and returns five council roles', async () => {
+  const snapshot = buildTacticalCopilotSnapshot({
+    req: {
+      symbol: 'BTCUSDT',
+      timeframe: '15m',
+      messages: [],
+      symbolContext: makeReadySymbolContext(),
+    },
+    fitnessReport: makeFitnessReport(),
+    omsStatus: makeMockOmsStatus(),
+    omsDailyRealizedR: 0,
+  });
+
+  let callCount = 0;
+  let capturedSystem = '';
+  const res = await generateTacticalCopilotReply(
+    {
+      snapshot,
+      messages: [{ role: 'user', content: '召開戰情會議' }],
+      quickAction: 'ROUNDTABLE',
+    },
+    {
+      customCopilotCaller: async ({ systemInstruction }) => {
+        callCount += 1;
+        capturedSystem = systemInstruction;
+        return makeCouncilJson('LONG_EXECUTE');
+      },
+    }
+  );
+
+  assert.equal(callCount, 1);
+  assert.ok(capturedSystem.includes('戰情圓桌會議'));
+  assert.ok(capturedSystem.includes('目前系統數據未提供'));
+  assert.equal(res.fallback, false);
+  assert.equal(res.stance, 'LONG_EXECUTE');
+  assert.equal(res.council?.kind, 'ROUNDTABLE');
+  assert.equal(res.council?.smc.role, 'smc');
+  assert.equal(res.council?.ifvg.titleZh, 'IFVG 缺口官');
+  assert.equal(res.council?.ict.stance, 'BEARISH');
+  assert.equal(res.council?.orderFlow.role, 'orderFlow');
+  assert.equal(res.council?.commander.invalidationPrice, 94000);
+  assert.ok(res.reply.includes('戰術總指揮裁決'));
+});
+
+test('Tactical Copilot: ROUNDTABLE fallback keeps the same five-role council shape', async () => {
+  const snapshot = buildTacticalCopilotSnapshot({
+    req: {
+      symbol: 'ETHUSDT',
+      timeframe: '1h',
+      messages: [],
+      symbolContext: makeReadySymbolContext(),
+    },
+    fitnessReport: null,
+    omsStatus: makeMockOmsStatus(),
+    omsDailyRealizedR: 0,
+  });
+
+  const council = buildDeterministicCouncilFallback(snapshot, 'unit-fallback');
+  assert.equal(council.kind, 'ROUNDTABLE');
+  assert.equal(council.smc.titleZh, 'SMC 結構官');
+  assert.equal(council.orderFlow.titleZh, '訂單流官');
+  assert.ok(council.orderFlow.speechZh.includes('目前系統數據未提供'));
+  assert.ok(council.commander.decisionReasonZh.includes('OMS 剩餘可開倉'));
+
+  const prevKey = process.env.GEMINI_API_KEY;
+  try {
+    delete process.env.GEMINI_API_KEY;
+    const res = await generateTacticalCopilotReply({
+      snapshot,
+      messages: [{ role: 'user', content: '召開戰情會議' }],
+      quickAction: 'ROUNDTABLE',
+    });
+    assert.equal(res.fallback, true);
+    assert.equal(res.council?.kind, 'ROUNDTABLE');
+    assert.equal(res.stance, res.council?.commander.stance);
+  } finally {
+    if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = prevKey;
+  }
+
+  const invalid = await generateTacticalCopilotReply(
+    {
+      snapshot,
+      messages: [{ role: 'user', content: '召開戰情會議' }],
+      quickAction: 'ROUNDTABLE',
+    },
+    {
+      customCopilotCaller: async () => '{"smc":{}}',
+    }
+  );
+  assert.equal(invalid.fallback, true);
+  assert.equal(invalid.council?.commander.role, 'commander');
+  assert.equal(parseCouncilReport('not-json'), null);
+  assert.ok(buildCouncilSystemInstruction(snapshot).includes('"symbol":"ETHUSDT"'));
+});
+
+test('Tactical Copilot: ROUNDTABLE forces RISK_BLOCKED when OMS kill switch is active', async () => {
+  const snapshot = buildTacticalCopilotSnapshot({
+    req: {
+      symbol: 'SOLUSDT',
+      timeframe: '15m',
+      messages: [],
+      symbolContext: makeReadySymbolContext(),
+    },
+    fitnessReport: null,
+    omsStatus: makeMockOmsStatus({
+      killSwitch: {
+        active: true,
+        reason: '單日虧損達 -3R 熔斷',
+        engagedAtMs: Date.now(),
+      },
+    }),
+    omsDailyRealizedR: -3.2,
+  });
+
+  const res = await generateTacticalCopilotReply(
+    {
+      snapshot,
+      messages: [{ role: 'user', content: '召開戰情會議' }],
+      quickAction: 'ROUNDTABLE',
+    },
+    {
+      customCopilotCaller: async () => makeCouncilJson('LONG_EXECUTE'),
+    }
+  );
+
+  assert.equal(res.fallback, false);
+  assert.equal(res.stance, 'RISK_BLOCKED');
+  assert.equal(res.council?.commander.stance, 'RISK_BLOCKED');
 });

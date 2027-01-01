@@ -3,6 +3,9 @@ import {
   AiTradingStance,
   GeminiExplainRequest,
   GeminiExplainResponse,
+  CouncilSpecialistOpinion,
+  CouncilSpecialistRole,
+  CouncilSpecialistStance,
   SymbolModelFitnessReport,
   TRADING_SAFETY_FLAGS,
   TacticalCopilotChatRequest,
@@ -11,6 +14,7 @@ import {
   TacticalCopilotSnapshot,
   TacticalCopilotSnapshotSummary,
   TacticalCopilotStance,
+  TacticalCouncilReport,
 } from '../../src/types/market.ts';
 import type { OmsStatusSnapshot } from '../engine/OrderExecutionEngine.ts';
 
@@ -1101,12 +1105,377 @@ export function buildDeterministicCopilotFallback(
   return { reply, stance };
 }
 
+const COUNCIL_SPECIALIST_STANCES: CouncilSpecialistStance[] = [
+  'BULLISH',
+  'BEARISH',
+  'NEUTRAL',
+];
+const COUNCIL_COMMANDER_STANCES: TacticalCopilotStance[] = [
+  'LONG_EXECUTE',
+  'SHORT_EXECUTE',
+  'WAIT_STANDBY',
+  'RISK_BLOCKED',
+];
+const COUNCIL_ROLE_TITLES: Record<CouncilSpecialistRole, string> = {
+  smc: 'SMC 結構官',
+  ifvg: 'IFVG 缺口官',
+  ict: 'ICT 機構官',
+  orderFlow: '訂單流官',
+};
+
+function omsForcesRiskBlocked(snapshot: TacticalCopilotSnapshot): boolean {
+  const { omsRisk } = snapshot;
+  return (
+    omsRisk.killSwitchActive ||
+    omsRisk.remainingSlots <= 0 ||
+    omsRisk.dailyRealizedR <= omsRisk.dailyLossLimitR
+  );
+}
+
+function fitnessWinRate(
+  snapshot: TacticalCopilotSnapshot,
+  modelId: 'SMC' | 'IFVG' | 'ICT' | 'ORDER_FLOW'
+): string {
+  const row = snapshot.modelFitness.models.find((m) => m.modelId === modelId);
+  if (!row) return '目前系統數據未提供此項目';
+  const regime =
+    row.currentRegimeWinRatePct !== null
+      ? `${row.currentRegimeWinRatePct}%`
+      : '目前系統數據未提供此項目';
+  const overall =
+    row.overallWinRatePct !== null
+      ? `${row.overallWinRatePct}%`
+      : '目前系統數據未提供此項目';
+  return `當前市況勝率 ${regime}（樣本 ${row.currentRegimeTrades}），整體勝率 ${overall}（樣本 ${row.overallTrades}）`;
+}
+
+function specialistFromBias(
+  raw: string | null | undefined
+): CouncilSpecialistStance {
+  const text = (raw ?? '').toUpperCase();
+  if (
+    text.includes('LONG') ||
+    text.includes('BULL') ||
+    text.includes('BUY')
+  ) {
+    return 'BULLISH';
+  }
+  if (
+    text.includes('SHORT') ||
+    text.includes('BEAR') ||
+    text.includes('SELL')
+  ) {
+    return 'BEARISH';
+  }
+  return 'NEUTRAL';
+}
+
+function formatCouncilReply(council: TacticalCouncilReport): string {
+  const stanceLabel: Record<TacticalCopilotStance, string> = {
+    LONG_EXECUTE: '偏多執行',
+    SHORT_EXECUTE: '偏空執行',
+    WAIT_STANDBY: '觀望待機',
+    RISK_BLOCKED: '風控攔截',
+  };
+  return [
+    `戰術總指揮裁決：${stanceLabel[council.commander.stance]}`,
+    `最大衝突：${council.commander.conflictZh}`,
+    `決策理由：${council.commander.decisionReasonZh}`,
+    `失效條件：${council.commander.invalidationZh}`,
+  ].join('\n');
+}
+
+export function buildCouncilSystemInstruction(
+  snapshot: TacticalCopilotSnapshot
+): string {
+  return `你是 DATA HUNTER PRO 的戰情圓桌會議主持人。一次輸出五個角色的結構化 JSON，禁止輸出 JSON 以外的文字。
+
+【角色與發言邊界】
+1. smc（SMC 結構官）：stance 只能是 BULLISH / BEARISH / NEUTRAL。speechZh 寫 2 到 3 句，只引用 SMC 分數、事件與歷史勝率。
+2. ifvg（IFVG 缺口官）：同上立場。只引用 IFVG 狀態、區間與勝率。
+3. ict（ICT 機構官）：同上立場。只引用 Killzone、AMD、DOL 目標與勝率。
+4. orderFlow（訂單流官）：同上立場。只引用 Delta、CVD、VP。L2 不在快照內，必須明寫「目前系統數據未提供」。若 orderFlow.available 為 false，必須誠實說無資料。
+5. commander（戰術總指揮）：stance 只能是 LONG_EXECUTE / SHORT_EXECUTE / WAIT_STANDBY / RISK_BLOCKED。必須寫出最大衝突點 conflictZh、對照 modelFitness.topPick 與 omsRisk 剩餘額度的 decisionReasonZh、以及 invalidationPrice 與 invalidationZh。
+
+【鐵律】
+- 唯一事實來源是下方快照 JSON。缺值或 null 必須寫「目前系統數據未提供此項目」，嚴禁編造數字。
+- 若 omsRisk.killSwitchActive 為 true、remainingSlots 為 0、或 dailyRealizedR <= dailyLossLimitR，commander.stance 必須是 RISK_BLOCKED。
+- 全程繁體中文。嚴禁投資警語或免責聲明。
+
+【最新即時數據快照 JSON】
+${JSON.stringify(snapshot)}`;
+}
+
+function readSpecialist(
+  raw: unknown,
+  role: CouncilSpecialistRole
+): CouncilSpecialistOpinion | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const stance = obj.stance;
+  const speechZh = typeof obj.speechZh === 'string' ? obj.speechZh.trim() : '';
+  if (
+    typeof stance !== 'string' ||
+    !COUNCIL_SPECIALIST_STANCES.includes(stance as CouncilSpecialistStance) ||
+    speechZh.length === 0
+  ) {
+    return null;
+  }
+  return {
+    role,
+    titleZh: COUNCIL_ROLE_TITLES[role],
+    stance: stance as CouncilSpecialistStance,
+    speechZh,
+  };
+}
+
+export function parseCouncilReport(raw: string): TacticalCouncilReport | null {
+  const trimmed = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const obj = parsed as Record<string, unknown>;
+  const smc = readSpecialist(obj.smc, 'smc');
+  const ifvg = readSpecialist(obj.ifvg, 'ifvg');
+  const ict = readSpecialist(obj.ict, 'ict');
+  const orderFlow = readSpecialist(obj.orderFlow, 'orderFlow');
+  const commanderRaw = obj.commander;
+  if (!smc || !ifvg || !ict || !orderFlow || !commanderRaw || typeof commanderRaw !== 'object') {
+    return null;
+  }
+  const commanderObj = commanderRaw as Record<string, unknown>;
+  const stance = commanderObj.stance;
+  const conflictZh =
+    typeof commanderObj.conflictZh === 'string' ? commanderObj.conflictZh.trim() : '';
+  const decisionReasonZh =
+    typeof commanderObj.decisionReasonZh === 'string'
+      ? commanderObj.decisionReasonZh.trim()
+      : '';
+  const invalidationZh =
+    typeof commanderObj.invalidationZh === 'string'
+      ? commanderObj.invalidationZh.trim()
+      : '';
+  const priceRaw = commanderObj.invalidationPrice;
+  const invalidationPrice =
+    typeof priceRaw === 'number' && Number.isFinite(priceRaw)
+      ? priceRaw
+      : priceRaw === null
+        ? null
+        : null;
+  if (
+    typeof stance !== 'string' ||
+    !COUNCIL_COMMANDER_STANCES.includes(stance as TacticalCopilotStance) ||
+    !conflictZh ||
+    !decisionReasonZh ||
+    !invalidationZh
+  ) {
+    return null;
+  }
+  if (priceRaw !== null && priceRaw !== undefined && invalidationPrice === null && typeof priceRaw !== 'number') {
+    return null;
+  }
+  return {
+    kind: 'ROUNDTABLE',
+    smc,
+    ifvg,
+    ict,
+    orderFlow,
+    commander: {
+      role: 'commander',
+      titleZh: '戰術總指揮',
+      stance: stance as TacticalCopilotStance,
+      conflictZh,
+      decisionReasonZh,
+      invalidationPrice,
+      invalidationZh,
+    },
+  };
+}
+
+export function enforceCouncilRiskGuards(
+  snapshot: TacticalCopilotSnapshot,
+  council: TacticalCouncilReport
+): TacticalCouncilReport {
+  if (!omsForcesRiskBlocked(snapshot)) return council;
+  return {
+    ...council,
+    commander: {
+      ...council.commander,
+      stance: 'RISK_BLOCKED',
+      decisionReasonZh: `${council.commander.decisionReasonZh} OMS 風控已觸發攔截：剩餘可開倉 ${snapshot.omsRisk.remainingSlots}，單日已實現 ${snapshot.omsRisk.dailyRealizedR}R，熔斷線 ${snapshot.omsRisk.dailyLossLimitR}R。`,
+    },
+  };
+}
+
+export function buildDeterministicCouncilFallback(
+  snapshot: TacticalCopilotSnapshot,
+  reason: string
+): TacticalCouncilReport {
+  const { models, verdict, modelFitness, keyLevels, omsRisk } = snapshot;
+  const smcStance: CouncilSpecialistStance =
+    models.smc.actionState === 'LONG CANDIDATE'
+      ? 'BULLISH'
+      : models.smc.actionState === 'SHORT CANDIDATE'
+        ? 'BEARISH'
+        : specialistFromBias(models.smc.trendBias);
+  const ifvgStance = models.ifvg.detected
+    ? specialistFromBias(models.ifvg.bias)
+    : 'NEUTRAL';
+  const ictStance = models.ict.available
+    ? specialistFromBias(models.ict.bias)
+    : 'NEUTRAL';
+  const orderFlowStance = models.orderFlow.available
+    ? specialistFromBias(models.orderFlow.bias)
+    : 'NEUTRAL';
+
+  const smcSpeech = `SMC 狀態 ${models.smc.actionState ?? '目前系統數據未提供此項目'}，分數 ${models.smc.score ?? '目前系統數據未提供此項目'}，方向 ${models.smc.trendBias ?? '目前系統數據未提供此項目'}。${models.smc.waitReasons.length > 0 ? `等待原因：${models.smc.waitReasons.join('；')}。` : '目前沒有額外等待原因。'}歷史表現：${fitnessWinRate(snapshot, 'SMC')}。`;
+  const ifvgSpeech = models.ifvg.detected
+    ? `IFVG 已偵測，偏向 ${models.ifvg.bias ?? '目前系統數據未提供此項目'}，強度 ${models.ifvg.strength ?? '目前系統數據未提供此項目'}。區間 ${models.ifvg.primaryZone ? `${models.ifvg.primaryZone.low}–${models.ifvg.primaryZone.high}` : '目前系統數據未提供此項目'}，狀態 ${models.ifvg.primaryZone?.status ?? '目前系統數據未提供此項目'}。歷史表現：${fitnessWinRate(snapshot, 'IFVG')}。`
+    : `目前未偵測到有效 IFVG。歷史表現：${fitnessWinRate(snapshot, 'IFVG')}。`;
+  const ictSpeech = models.ict.available
+    ? `ICT 偏向 ${models.ict.bias ?? '目前系統數據未提供此項目'}，分數 ${models.ict.score ?? '目前系統數據未提供此項目'}。Killzone：${models.ict.killzone ?? '目前系統數據未提供此項目'}；AMD：${models.ict.amdPhase ?? '目前系統數據未提供此項目'}；DOL 目標 ${models.ict.primaryDrawPrice ?? '目前系統數據未提供此項目'}。歷史表現：${fitnessWinRate(snapshot, 'ICT')}。`
+    : `ICT 目前不可用。歷史表現：${fitnessWinRate(snapshot, 'ICT')}。`;
+  const orderFlowSpeech = models.orderFlow.available
+    ? `訂單流偏向 ${models.orderFlow.bias ?? '目前系統數據未提供此項目'}，Delta ${models.orderFlow.latestDeltaPct ?? '目前系統數據未提供此項目'}%，CVD ${models.orderFlow.cvdDivergence ?? '目前系統數據未提供此項目'}。VP POC ${models.orderFlow.poc ?? '目前系統數據未提供此項目'}，VAH ${models.orderFlow.vah ?? '目前系統數據未提供此項目'}，VAL ${models.orderFlow.val ?? '目前系統數據未提供此項目'}。L2：目前系統數據未提供。歷史表現：${fitnessWinRate(snapshot, 'ORDER_FLOW')}。`
+    : `訂單流目前無資料。L2：目前系統數據未提供。歷史表現：${fitnessWinRate(snapshot, 'ORDER_FLOW')}。`;
+
+  let stance: TacticalCopilotStance = 'WAIT_STANDBY';
+  if (omsForcesRiskBlocked(snapshot)) {
+    stance = 'RISK_BLOCKED';
+  } else if (verdict.trafficLight === 'GREEN' && verdict.side === 'LONG') {
+    stance = 'LONG_EXECUTE';
+  } else if (verdict.trafficLight === 'GREEN' && verdict.side === 'SHORT') {
+    stance = 'SHORT_EXECUTE';
+  }
+
+  const topPick = modelFitness.available && modelFitness.topPickLabelZh
+    ? `${modelFitness.topPickLabelZh}（${modelFitness.topPickNoteZh ?? '無補充說明'}）`
+    : '目前系統數據未提供此項目';
+  const plan = verdict.executionPlan;
+  const invalidationPrice = plan?.stopLoss ?? keyLevels.nearestKeyLevel?.price ?? null;
+  const invalidationZh = plan
+    ? `${plan.side === 'LONG' ? '跌破' : '突破'} ${plan.stopLoss} 即認定觀點失效。`
+    : keyLevels.nearestKeyLevel
+      ? `尚無執行劇本，收盤穿越 ${keyLevels.nearestKeyLevel.label} ${keyLevels.nearestKeyLevel.price} 需重新評估。`
+      : '尚無有效執行劇本，需待下一根收盤結構確認。';
+  const conflictZh =
+    verdict.conflictWarningZh ||
+    (models.smc.waitReasons.length > 0
+      ? `SMC 仍在等待：${models.smc.waitReasons.join('；')}`
+      : '四模型未出現必須立刻否決的硬衝突，但仍須以收盤確認為準。');
+
+  return {
+    kind: 'ROUNDTABLE',
+    smc: { role: 'smc', titleZh: COUNCIL_ROLE_TITLES.smc, stance: smcStance, speechZh: smcSpeech },
+    ifvg: { role: 'ifvg', titleZh: COUNCIL_ROLE_TITLES.ifvg, stance: ifvgStance, speechZh: ifvgSpeech },
+    ict: { role: 'ict', titleZh: COUNCIL_ROLE_TITLES.ict, stance: ictStance, speechZh: ictSpeech },
+    orderFlow: {
+      role: 'orderFlow',
+      titleZh: COUNCIL_ROLE_TITLES.orderFlow,
+      stance: orderFlowStance,
+      speechZh: orderFlowSpeech,
+    },
+    commander: {
+      role: 'commander',
+      titleZh: '戰術總指揮',
+      stance,
+      conflictZh,
+      decisionReasonZh: `幣性 Top Pick：${topPick}。OMS 剩餘可開倉 ${omsRisk.remainingSlots}/${omsRisk.maxOpenPositions}，單日已實現 ${omsRisk.dailyRealizedR}R。離線規則摘要：${reason}。`,
+      invalidationPrice,
+      invalidationZh,
+    },
+  };
+}
+
+const COUNCIL_RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    kind: { type: Type.STRING },
+    smc: {
+      type: Type.OBJECT,
+      properties: {
+        role: { type: Type.STRING },
+        titleZh: { type: Type.STRING },
+        stance: { type: Type.STRING },
+        speechZh: { type: Type.STRING },
+      },
+      required: ['stance', 'speechZh'],
+    },
+    ifvg: {
+      type: Type.OBJECT,
+      properties: {
+        role: { type: Type.STRING },
+        titleZh: { type: Type.STRING },
+        stance: { type: Type.STRING },
+        speechZh: { type: Type.STRING },
+      },
+      required: ['stance', 'speechZh'],
+    },
+    ict: {
+      type: Type.OBJECT,
+      properties: {
+        role: { type: Type.STRING },
+        titleZh: { type: Type.STRING },
+        stance: { type: Type.STRING },
+        speechZh: { type: Type.STRING },
+      },
+      required: ['stance', 'speechZh'],
+    },
+    orderFlow: {
+      type: Type.OBJECT,
+      properties: {
+        role: { type: Type.STRING },
+        titleZh: { type: Type.STRING },
+        stance: { type: Type.STRING },
+        speechZh: { type: Type.STRING },
+      },
+      required: ['stance', 'speechZh'],
+    },
+    commander: {
+      type: Type.OBJECT,
+      properties: {
+        role: { type: Type.STRING },
+        titleZh: { type: Type.STRING },
+        stance: { type: Type.STRING },
+        conflictZh: { type: Type.STRING },
+        decisionReasonZh: { type: Type.STRING },
+        invalidationPrice: { type: Type.NUMBER },
+        invalidationZh: { type: Type.STRING },
+      },
+      required: ['stance', 'conflictZh', 'decisionReasonZh', 'invalidationZh'],
+    },
+  },
+  required: ['smc', 'ifvg', 'ict', 'orderFlow', 'commander'],
+};
+
 export interface TacticalCopilotServiceOptions {
   customCopilotCaller?: (args: {
     model: string;
     systemInstruction: string;
     contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }>;
   }) => Promise<string>;
+}
+
+function councilFallbackResponse(
+  snapshot: TacticalCopilotSnapshot,
+  snapshotSummary: TacticalCopilotSnapshotSummary,
+  reason: string
+): TacticalCopilotChatResponse {
+  const council = buildDeterministicCouncilFallback(snapshot, reason);
+  return {
+    reply: formatCouncilReply(council),
+    stance: council.commander.stance,
+    council,
+    modelUsed: 'deterministic-copilot-fallback',
+    snapshotAt: snapshot.meta.snapshotAt,
+    snapshotSummary,
+    fallback: true,
+    fallbackReason: reason,
+  };
 }
 
 export async function generateTacticalCopilotReply(
@@ -1118,9 +1487,12 @@ export async function generateTacticalCopilotReply(
   options: TacticalCopilotServiceOptions = {}
 ): Promise<TacticalCopilotChatResponse> {
   const { snapshot, messages, quickAction } = params;
+  const isRoundtable = quickAction === 'ROUNDTABLE';
   const model = resolveCopilotModel();
   const snapshotSummary = buildSnapshotSummary(snapshot);
-  const systemInstruction = buildCopilotSystemInstruction(snapshot, quickAction);
+  const systemInstruction = isRoundtable
+    ? buildCouncilSystemInstruction(snapshot)
+    : buildCopilotSystemInstruction(snapshot, quickAction);
 
   // Keep only last COPILOT_MAX_HISTORY_TURNS turns (24 messages max) and sanitize empty messages
   const trimmed = messages
@@ -1134,7 +1506,9 @@ export async function generateTacticalCopilotReply(
   if (normalizedMessages.length === 0) {
     normalizedMessages.push({
       role: 'user',
-      content: '請針對目前最新盤面快照，輸出綜合戰術簡報。',
+      content: isRoundtable
+        ? '請召開戰情圓桌會議，輸出五角色 JSON 評議。'
+        : '請針對目前最新盤面快照，輸出綜合戰術簡報。',
     });
   }
 
@@ -1148,6 +1522,13 @@ export async function generateTacticalCopilotReply(
     !options.customCopilotCaller &&
     (!apiKey || apiKey === 'MY_GEMINI_API_KEY' || apiKey.trim() === '')
   ) {
+    if (isRoundtable) {
+      return councilFallbackResponse(
+        snapshot,
+        snapshotSummary,
+        '伺服器未設定有效 GEMINI_API_KEY'
+      );
+    }
     const fb = buildDeterministicCopilotFallback(
       snapshot,
       '伺服器未設定有效 GEMINI_API_KEY'
@@ -1155,6 +1536,7 @@ export async function generateTacticalCopilotReply(
     return {
       reply: stripCopilotStanceMarker(fb.reply),
       stance: fb.stance,
+      council: null,
       modelUsed: 'deterministic-copilot-fallback',
       snapshotAt: snapshot.meta.snapshotAt,
       snapshotSummary,
@@ -1177,20 +1559,31 @@ export async function generateTacticalCopilotReply(
       const response = await ai.models.generateContent({
         model,
         contents,
-        config: {
-          systemInstruction,
-          temperature: 0.2,
-        },
+        config: isRoundtable
+          ? {
+              systemInstruction,
+              temperature: 0.2,
+              responseMimeType: 'application/json',
+              responseSchema: COUNCIL_RESPONSE_SCHEMA,
+            }
+          : {
+              systemInstruction,
+              temperature: 0.2,
+            },
       });
       rawReply = response.text;
     }
 
     const reply = rawReply?.trim();
     if (!reply) {
+      if (isRoundtable) {
+        return councilFallbackResponse(snapshot, snapshotSummary, 'Gemini 回傳空白內容');
+      }
       const fb = buildDeterministicCopilotFallback(snapshot, 'Gemini 回傳空白內容');
       return {
         reply: stripCopilotStanceMarker(fb.reply),
         stance: fb.stance,
+        council: null,
         modelUsed: 'deterministic-copilot-fallback',
         snapshotAt: snapshot.meta.snapshotAt,
         snapshotSummary,
@@ -1199,11 +1592,33 @@ export async function generateTacticalCopilotReply(
       };
     }
 
+    if (isRoundtable) {
+      const parsed = parseCouncilReport(reply);
+      if (!parsed) {
+        return councilFallbackResponse(
+          snapshot,
+          snapshotSummary,
+          'Gemini 圓桌 JSON 無法解析'
+        );
+      }
+      const council = enforceCouncilRiskGuards(snapshot, parsed);
+      return {
+        reply: formatCouncilReply(council),
+        stance: council.commander.stance,
+        council,
+        modelUsed: model,
+        snapshotAt: snapshot.meta.snapshotAt,
+        snapshotSummary,
+        fallback: false,
+      };
+    }
+
     // Completely bypass legacy PROHIBITED_TERMS filter — preserve exact numbers & win rates
     const parsedStance = extractCopilotStance(reply);
     return {
       reply: stripCopilotStanceMarker(reply),
       stance: parsedStance ?? 'WAIT_STANDBY',
+      council: null,
       modelUsed: model,
       snapshotAt: snapshot.meta.snapshotAt,
       snapshotSummary,
@@ -1211,6 +1626,13 @@ export async function generateTacticalCopilotReply(
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Unknown Gemini API error';
+    if (isRoundtable) {
+      return councilFallbackResponse(
+        snapshot,
+        snapshotSummary,
+        `Gemini API 異常 (${errMsg.slice(0, 80)})`
+      );
+    }
     const fb = buildDeterministicCopilotFallback(
       snapshot,
       `Gemini API 異常 (${errMsg.slice(0, 80)})`
@@ -1218,6 +1640,7 @@ export async function generateTacticalCopilotReply(
     return {
       reply: stripCopilotStanceMarker(fb.reply),
       stance: fb.stance,
+      council: null,
       modelUsed: 'deterministic-copilot-fallback',
       snapshotAt: snapshot.meta.snapshotAt,
       snapshotSummary,

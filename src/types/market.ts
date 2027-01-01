@@ -7690,9 +7690,40 @@ export type TacticalCopilotStance =
 
 export type TacticalCopilotQuickAction =
   | 'BRIEFING'
+  | 'ROUNDTABLE'
   | 'MAX_RISK'
   | 'SL_TP_PLAN'
   | 'CONFLICT_CHECK';
+
+export type CouncilSpecialistStance = 'BULLISH' | 'BEARISH' | 'NEUTRAL';
+
+export type CouncilSpecialistRole = 'smc' | 'ifvg' | 'ict' | 'orderFlow';
+
+export interface CouncilSpecialistOpinion {
+  role: CouncilSpecialistRole;
+  titleZh: string;
+  stance: CouncilSpecialistStance;
+  speechZh: string;
+}
+
+export interface CouncilCommanderVerdict {
+  role: 'commander';
+  titleZh: '戰術總指揮';
+  stance: TacticalCopilotStance;
+  conflictZh: string;
+  decisionReasonZh: string;
+  invalidationPrice: number | null;
+  invalidationZh: string;
+}
+
+export interface TacticalCouncilReport {
+  kind: 'ROUNDTABLE';
+  smc: CouncilSpecialistOpinion;
+  ifvg: CouncilSpecialistOpinion;
+  ict: CouncilSpecialistOpinion;
+  orderFlow: CouncilSpecialistOpinion;
+  commander: CouncilCommanderVerdict;
+}
 
 export interface TacticalCopilotChatMessage {
   role: 'user' | 'model';
@@ -7901,6 +7932,7 @@ export interface TacticalCopilotChatRequest {
 export interface TacticalCopilotChatResponse {
   reply: string;
   stance: TacticalCopilotStance | null;
+  council: TacticalCouncilReport | null;
   modelUsed: string;
   snapshotAt: string;
   snapshotSummary: TacticalCopilotSnapshotSummary;
