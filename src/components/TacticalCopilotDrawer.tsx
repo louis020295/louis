@@ -386,28 +386,9 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
     void sendMessage(input);
   };
 
-  // Collapsed state: minimal bottom-right glowing HUD pill (zero interference with K-line chart)
+  // Collapsed trigger lives in the top nav so the chart and lower controls stay fully clear.
   if (!open) {
-    return (
-      <div className="fixed right-5 bottom-5 z-50">
-        <button
-          type="button"
-          onClick={() => onOpenChange(true)}
-          className="hud-btn-primary group flex items-center gap-2.5 rounded-full px-4 py-2.5 text-xs font-semibold shadow-[0_8px_32px_rgba(0,240,255,0.28)] cursor-pointer active:scale-95 transition-transform"
-          title="開啟單幣種 AI 戰術參謀（手動觸發，平常零消耗）"
-        >
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-75" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300" />
-          </span>
-          <Bot className="w-4 h-4 text-cyan-200 group-hover:scale-110 transition-transform" />
-          <span>AI 戰術參謀</span>
-          <span className="rounded-full bg-slate-950/60 border border-cyan-300/35 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
-            {symbol} · {timeframe}
-          </span>
-        </button>
-      </div>
-    );
+    return null;
   }
 
   // Expanded state: Floating HUD Glass Drawer

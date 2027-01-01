@@ -56,9 +56,9 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = React.memo(({
   const remainingCount = Math.max(0, candidates.length - renderedCandidates.length);
 
   return (
-    <aside className="xl:col-span-3 xl:!sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-glass overflow-hidden min-w-0">
+    <aside className="xl:col-span-3 xl:!sticky xl:top-[72px] xl:h-[calc(100vh-88px)] flex flex-col hud-glass overflow-hidden min-w-0 min-h-0">
       <div className="cyber-scanline absolute top-0 left-0 right-0" />
-      <div className="shrink-0 space-y-2.5 border-b border-cyan-400/15 p-3 bg-slate-950/60">
+      <div className="relative z-20 shrink-0 space-y-2.5 border-b border-cyan-400/15 p-3 bg-slate-950">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-extrabold tracking-wide text-white flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full border border-cyan-300 border-t-transparent hud-radar-spin inline-block" />
@@ -99,7 +99,7 @@ export const CyberRadarSidebar: React.FC<CyberRadarSidebarProps> = React.memo(({
       </div>
 
       {/* Scrollable Neon Opportunity Cards */}
-      <div className="flex-1 overflow-y-auto p-2.5 space-y-1.5 max-h-[540px] xl:max-h-none">
+      <div className="relative z-0 min-h-0 flex-1 overflow-y-auto overscroll-contain p-2.5 space-y-1.5 max-h-[540px] xl:max-h-none">
         {scanLoading ? (
           Array.from({ length: 8 }).map((_, idx) => (
             <div

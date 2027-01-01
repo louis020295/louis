@@ -48,29 +48,72 @@ function estimateTagWidth(text: string, fontSize: number): number {
   return Math.ceil(units * fontSize) + 16;
 }
 
-/** Prevent vertical overlap of SVG label pills within the same horizontal lane */
-function placeTagY(
-  desiredY: number,
-  placedYs: number[],
+type PlacedTagBox = { x: number; y: number; w: number };
+
+function tagsOverlapX(a: PlacedTagBox, b: PlacedTagBox): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x;
+}
+
+function tagsCollide(a: PlacedTagBox, b: PlacedTagBox, minGap: number): boolean {
+  return tagsOverlapX(a, b) && Math.abs(a.y - b.y) < minGap;
+}
+
+/** Place labels in price order, then sweep again so every overlapping pill is at least one line apart. */
+function resolveTagYs(
+  tags: Array<{ x: number; w: number; anchorY: number }>,
   minY: number,
   maxY: number,
   minGap: number
-): number {
-  let y = Math.max(minY, Math.min(maxY, desiredY));
-  for (let iter = 0; iter < 12; iter++) {
-    const conflict = placedYs.find((py) => Math.abs(py - y) < minGap);
-    if (conflict === undefined) break;
-    // Try nudging down first, then up if near bottom edge
-    if (conflict + minGap <= maxY) {
-      y = conflict + minGap;
-    } else if (conflict - minGap >= minY) {
-      y = conflict - minGap;
-    } else {
-      break;
+): number[] {
+  const gap = Math.max(18, minGap);
+  const order = tags
+    .map((tag, index) => ({ tag, index }))
+    .sort((a, b) => a.tag.anchorY - b.tag.anchorY || a.index - b.index);
+  const placed: Array<PlacedTagBox & { index: number }> = [];
+  const ys = new Array<number>(tags.length);
+
+  for (const item of order) {
+    let y = Math.max(minY, Math.min(maxY, item.tag.anchorY));
+    for (let iter = 0; iter < 64; iter++) {
+      const conflict = placed.find((box) =>
+        tagsCollide(box, { x: item.tag.x, y, w: item.tag.w }, gap)
+      );
+      if (!conflict) break;
+      const down = conflict.y + gap;
+      const up = conflict.y - gap;
+      if (down <= maxY) y = down;
+      else if (up >= minY) y = up;
+      else break;
     }
+    ys[item.index] = y;
+    placed.push({ x: item.tag.x, y, w: item.tag.w, index: item.index });
   }
-  placedYs.push(y);
-  return y;
+
+  for (let pass = 0; pass < 8; pass++) {
+    let moved = false;
+    for (let i = 0; i < tags.length; i++) {
+      for (let j = i + 1; j < tags.length; j++) {
+        const a = { x: tags[i].x, y: ys[i], w: tags[i].w };
+        const b = { x: tags[j].x, y: ys[j], w: tags[j].w };
+        if (!tagsCollide(a, b, gap)) continue;
+        if (ys[j] >= ys[i]) {
+          const next = Math.min(maxY, ys[i] + gap);
+          if (next !== ys[j]) {
+            ys[j] = next;
+            moved = true;
+          }
+        } else {
+          const next = Math.max(minY, ys[j] + gap);
+          if (next !== ys[i]) {
+            ys[i] = next;
+            moved = true;
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+  return ys;
 }
 
 export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
@@ -355,12 +398,22 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
   const isDefaultView =
     clampedPan === 0 && clampedVisibleCount === defaultVisible;
 
-  // Anti-overlap label lanes (left, center, right)
-  const leftLaneYs: number[] = [];
-  const centerLaneYs: number[] = [];
-  const rightLaneYs: number[] = [];
+  // Anti-overlap: collect every pill first, then nudge any pair closer than one text line.
   const minTagY = padTop + tagHeight / 2 + 2;
   const maxTagY = padTop + plotHeight - tagHeight / 2 - 2;
+  const minTagGapPx = Math.max(18, minTagGap);
+  type PendingTag = {
+    key: string;
+    text: string;
+    anchorY: number;
+    lane: 'left' | 'center' | 'right';
+    color: string;
+    borderColor?: string;
+    bgColor?: string;
+    x: number;
+    w: number;
+  };
+  const pendingTags: PendingTag[] = [];
 
   const renderPillTag = (opts: {
     key: string;
@@ -372,44 +425,14 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
     bgColor?: string;
   }) => {
     const w = estimateTagWidth(opts.text, tagFontSize);
-    const laneArr =
-      opts.lane === 'left'
-        ? leftLaneYs
-        : opts.lane === 'center'
-          ? centerLaneYs
-          : rightLaneYs;
-    const cy = placeTagY(opts.anchorY, laneArr, minTagY, maxTagY, minTagGap);
     const x =
       opts.lane === 'left'
         ? padLeft + 8
         : opts.lane === 'center'
           ? Math.max(padLeft + 10, padLeft + plotWidth * 0.32)
           : Math.max(padLeft + 10, width - padRight - w - 8);
-    return (
-      <g key={opts.key} pointerEvents="none">
-        <rect
-          x={x}
-          y={cy - tagHeight / 2}
-          width={w}
-          height={tagHeight}
-          rx={5}
-          fill={opts.bgColor ?? 'rgba(6, 11, 20, 0.90)'}
-          stroke={opts.borderColor ?? opts.color}
-          strokeOpacity={0.65}
-          strokeWidth={1}
-        />
-        <text
-          x={x + 8}
-          y={cy + tagFontSize * 0.35}
-          fill={opts.color}
-          fontSize={tagFontSize}
-          fontWeight={600}
-          fontFamily="SF Mono, JetBrains Mono, monospace"
-        >
-          {opts.text}
-        </text>
-      </g>
-    );
+    pendingTags.push({ ...opts, x, w });
+    return null;
   };
 
   // Collect all overlay tag descriptors so they render crisply ABOVE candles and lines
@@ -573,6 +596,36 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
       );
     });
   }
+
+  const resolvedTagYs = resolveTagYs(pendingTags, minTagY, maxTagY, minTagGapPx);
+  pendingTags.forEach((tag, index) => {
+    const cy = resolvedTagYs[index];
+    overlayTags.push(
+      <g key={tag.key} pointerEvents="none">
+        <rect
+          x={tag.x}
+          y={cy - tagHeight / 2}
+          width={tag.w}
+          height={tagHeight}
+          rx={5}
+          fill={tag.bgColor ?? 'rgba(6, 11, 20, 0.90)'}
+          stroke={tag.borderColor ?? tag.color}
+          strokeOpacity={0.65}
+          strokeWidth={1}
+        />
+        <text
+          x={tag.x + 8}
+          y={cy + tagFontSize * 0.35}
+          fill={tag.color}
+          fontSize={tagFontSize}
+          fontWeight={600}
+          fontFamily="SF Mono, JetBrains Mono, monospace"
+        >
+          {tag.text}
+        </text>
+      </g>
+    );
+  });
 
   return (
     <div className="hud-glass p-3.5 sm:p-4 space-y-2.5 w-full min-w-0">

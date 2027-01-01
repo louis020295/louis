@@ -4,6 +4,7 @@ import {
   Activity,
   AlertTriangle,
   Bell,
+  Bot,
   BookOpen,
   Bookmark,
   ChevronDown,
@@ -3430,6 +3431,22 @@ export default function App() {
             </button>
             <button
               type="button"
+              onClick={() => setCopilotDrawerOpen(true)}
+              className="hud-btn-primary group flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_18px_rgba(0,240,255,0.28)]"
+              title="開啟單幣種 AI 戰術參謀（手動觸發，平常零消耗）"
+            >
+              <span className="relative flex h-2 w-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-cyan-300 opacity-75" />
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-cyan-300" />
+              </span>
+              <Bot className="h-3.5 w-3.5 text-cyan-100" />
+              <span>AI 戰術參謀</span>
+              <span className="hidden lg:inline rounded-full bg-slate-950/60 border border-cyan-300/35 px-1.5 py-0.5 font-mono text-[10px] text-cyan-100">
+                {symbolDetail?.symbol ?? selectedSymbol} · {symbolDetail?.primaryTimeframe ?? selectedTimeframe}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={() => executeMarketScan()}
               disabled={scanLoading}
               className="hud-btn-primary flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
@@ -5120,22 +5137,22 @@ export default function App() {
                                 24h {ign.change24hPct >= 0 ? '+' : ''}
                                 {ign.change24hPct.toFixed(2)}%
                               </span>
-                              <span className="text-amber-300 truncate">
+                              <span className="text-amber-300 whitespace-normal break-words">
                                 {ign.rvol15m !== null
                                   ? `15m ${ign.rvol15m}x`
                                   : `${ign.triggerTimeframe ?? '15m'} 轉折`}
                               </span>
                               {ign.invalidationPrice !== null && (
-                                <span className="text-slate-400 truncate">
+                                <span className="text-slate-400 whitespace-normal break-words">
                                   止損 {formatPriceDynamic(ign.invalidationPrice)}
                                 </span>
                               )}
                             </div>
-                            <div className="mt-0.5 text-[10px] text-slate-400 truncate">
+                            <div className="mt-0.5 text-[10px] leading-relaxed text-slate-300 whitespace-normal break-words">
                               {ign.headlineZh}
                             </div>
                             <div
-                              className={`mt-0.5 text-[10px] font-mono tabular-nums truncate ${getTradeHorizonToneClass(
+                              className={`mt-0.5 text-[10px] font-mono tabular-nums leading-relaxed whitespace-normal break-words ${getTradeHorizonToneClass(
                                 ec.tradeHorizon?.category ?? 'SCALP_FAST'
                               )}`}
                             >
@@ -5332,12 +5349,11 @@ export default function App() {
                     目前外部即時 API 無法連線，系統不會自動載入任何模擬幣種詳情。若需驗證系統功能，請手動點擊上方「切換 Demo 驗證模式」。
                   </p>
                 </div>
-              ) : detailLoading &&
-                (!symbolDetail || symbolDetail.symbol !== selectedSymbol) ? (
+              ) : !symbolDetail && detailLoading ? (
                 <div className="apple-bento-card p-8 text-center text-sm text-slate-400">
                   正在載入 {selectedSymbol} 之 Open Interest、K 線、歷史成交量基線與 Decision Trace...
                 </div>
-              ) : detailError ? (
+              ) : detailError && !symbolDetail ? (
                 <div className="apple-bento-card border-rose-500/40 bg-rose-950/30 p-6 text-xs text-rose-200">
                   {detailError}
                 </div>

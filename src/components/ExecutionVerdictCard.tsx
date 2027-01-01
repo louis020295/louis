@@ -151,7 +151,7 @@ export const ExecutionVerdictCard: React.FC<ExecutionVerdictCardProps> = ({
               type="button"
               onClick={onOpenCopilotBriefing}
               className="hud-btn-primary inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs cursor-pointer active:scale-95"
-              title="展開右下角 AI 戰術參謀抽屜並自動生成首輪綜合戰術簡報"
+              title="展開 AI 戰術參謀抽屜並自動生成首輪綜合戰術簡報"
             >
               <Sparkles className="w-3.5 h-3.5" />
               ⚡ AI 戰術簡報
