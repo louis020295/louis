@@ -43,11 +43,22 @@ import {
   PositionSentinelPanel,
   UpdatePositionSentinelPatch,
 } from './components/PositionSentinelPanel.tsx';
+import { GreenLightAlertToast } from './components/GreenLightAlertToast.tsx';
 import { PriceAlertDrawer } from './components/PriceAlertDrawer.tsx';
 import {
   TACTICAL_WAR_ROOM_ID,
   TacticalWarRoomSection,
 } from './components/TacticalWarRoomSection.tsx';
+import {
+  GREEN_LIGHT_ALERT_STORAGE_KEY,
+  GREEN_LIGHT_COOLDOWN_MS,
+  collectGreenLightTransitions,
+  playGreenLightChime,
+  requestGreenLightNotifyPermission,
+  showGreenLightDesktopNotification,
+  unlockGreenLightAudio,
+  type GreenLightAlertEvent,
+} from './utils/greenLightAlert.ts';
 import { ProvenanceLine } from './components/ProvenanceLine.tsx';
 import { SignalConfidenceCard } from './components/SignalConfidenceCard.tsx';
 import {
@@ -99,6 +110,7 @@ import {
   SmcScanStatusResponse,
   SymbolDetailResponse,
   SymbolModelFitnessReport,
+  TrafficLightStatus,
   SystemDatabaseHealthResponse,
   SystemWatchdogStatusResponse,
   Timeframe,
@@ -508,6 +520,20 @@ export default function App() {
     useState<boolean>(false);
   const [latestAlertToast, setLatestAlertToast] =
     useState<TriggeredAlertEvent | null>(null);
+  const [greenLightAlertEnabled, setGreenLightAlertEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(GREEN_LIGHT_ALERT_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [greenLightToast, setGreenLightToast] = useState<GreenLightAlertEvent | null>(null);
+  const [greenLightToastExtraCount, setGreenLightToastExtraCount] = useState<number>(0);
+  const prevGreenLightsRef = useRef<Map<string, TrafficLightStatus | null>>(new Map());
+  const greenLightCooldownUntilRef = useRef<Map<string, number>>(new Map());
+  const greenLightsSeededRef = useRef<boolean>(false);
+  const greenLightAlertEnabledRef = useRef<boolean>(greenLightAlertEnabled);
+  greenLightAlertEnabledRef.current = greenLightAlertEnabled;
   const [priceAlerts, setPriceAlerts] = useState<PriceAlertRule[]>(() => {
     try {
       const raw = localStorage.getItem(ALERTS_STORAGE_KEY);
@@ -543,6 +569,26 @@ export default function App() {
       // ignore storage errors
     }
   }, [alertEvents]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        GREEN_LIGHT_ALERT_STORAGE_KEY,
+        greenLightAlertEnabled ? '1' : '0'
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [greenLightAlertEnabled]);
+
+  useEffect(() => {
+    if (!greenLightToast) return;
+    const timer = window.setTimeout(() => {
+      setGreenLightToast(null);
+      setGreenLightToastExtraCount(0);
+    }, 8000);
+    return () => window.clearTimeout(timer);
+  }, [greenLightToast]);
 
   const addPriceAlertRule = useCallback(
     (
@@ -3275,6 +3321,92 @@ export default function App() {
       });
   };
 
+  const jumpToGreenLightSymbol = useCallback(
+    (symbol: string) => {
+      setActiveSection('radar');
+      setGreenLightToast(null);
+      setGreenLightToastExtraCount(0);
+      void loadSymbolDetail(symbol, selectedTimeframe);
+      window.setTimeout(() => {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }, 40);
+    },
+    [loadSymbolDetail, selectedTimeframe]
+  );
+
+  const fireGreenLightAlerts = useCallback(
+    (alerts: GreenLightAlertEvent[]) => {
+      if (alerts.length === 0) return;
+      const now = Date.now();
+      for (const alert of alerts) {
+        greenLightCooldownUntilRef.current.set(
+          alert.symbol,
+          now + GREEN_LIGHT_COOLDOWN_MS
+        );
+        showGreenLightDesktopNotification(alert, jumpToGreenLightSymbol);
+      }
+      playGreenLightChime();
+      setGreenLightToast(alerts[0]);
+      setGreenLightToastExtraCount(Math.max(0, alerts.length - 1));
+    },
+    [jumpToGreenLightSymbol]
+  );
+
+  const handleToggleGreenLightAlert = useCallback(async () => {
+    if (greenLightAlertEnabled) {
+      setGreenLightAlertEnabled(false);
+      return;
+    }
+    await unlockGreenLightAudio();
+    await requestGreenLightNotifyPermission();
+    setGreenLightAlertEnabled(true);
+  }, [greenLightAlertEnabled]);
+
+  const handleTestGreenLightAlert = useCallback(async () => {
+    await unlockGreenLightAudio();
+    await requestGreenLightNotifyPermission();
+    const testEvent: GreenLightAlertEvent = {
+      symbol: selectedSymbol || 'BTCUSDT',
+      grade: 'A+',
+      detectedAt: Date.now(),
+    };
+    playGreenLightChime();
+    showGreenLightDesktopNotification(testEvent, jumpToGreenLightSymbol);
+    setGreenLightToast(testEvent);
+    setGreenLightToastExtraCount(0);
+  }, [jumpToGreenLightSymbol, selectedSymbol]);
+
+  useEffect(() => {
+    greenLightsSeededRef.current = false;
+    prevGreenLightsRef.current = new Map();
+  }, [dataMode, selectedExchange]);
+
+  useEffect(() => {
+    const candidates = scanData?.candidates ?? [];
+    if (!scanData || scanData.apiError || candidates.length === 0) return;
+
+    const snapshots = candidates.map((candidate) => ({
+      symbol: candidate.symbol,
+      trafficLight: candidate.playbookDecision?.trafficLight ?? null,
+      grade: candidate.playbookDecision?.grade ?? null,
+    }));
+    const { nextLights, alerts } = collectGreenLightTransitions({
+      previousLights: prevGreenLightsRef.current,
+      snapshots,
+      seeded: greenLightsSeededRef.current,
+      now: Date.now(),
+      cooldownUntil: greenLightCooldownUntilRef.current,
+    });
+    prevGreenLightsRef.current = nextLights;
+
+    if (!greenLightsSeededRef.current) {
+      greenLightsSeededRef.current = true;
+      return;
+    }
+    if (!greenLightAlertEnabledRef.current || alerts.length === 0) return;
+    fireGreenLightAlerts(alerts);
+  }, [scanData, fireGreenLightAlerts]);
+
   const isDemoActive =
     dataMode === 'demo' || Boolean(scanData?.provenance.isDemo);
 
@@ -3286,6 +3418,17 @@ export default function App() {
           : 'bg-[#000000] text-[#f5f5f7]'
       }`}
     >
+      <GreenLightAlertToast
+        event={greenLightToast}
+        extraCount={greenLightToastExtraCount}
+        onView={(symbol) => {
+          jumpToGreenLightSymbol(symbol);
+        }}
+        onDismiss={() => {
+          setGreenLightToast(null);
+          setGreenLightToastExtraCount(0);
+        }}
+      />
       {/* Sticky Demo Mode Warning Banner (Required when Demo Mode is active) */}
       {isDemoActive && (
         <div className="sticky top-0 z-40 border-b border-rose-500/40 bg-rose-950/90 px-4 sm:px-6 py-2.5 text-amber-200 backdrop-blur-xl">
@@ -3442,6 +3585,31 @@ export default function App() {
             >
               <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
               <span className="hidden sm:inline">設定</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleToggleGreenLightAlert();
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                greenLightAlertEnabled
+                  ? 'border-emerald-300/55 bg-emerald-400/15 text-emerald-100 shadow-[0_0_16px_rgba(52,211,153,0.35)]'
+                  : 'border-slate-600/70 bg-slate-900/80 text-slate-300'
+              }`}
+              title="只有幣種從非綠燈轉成綠燈時才提醒，同一幣種 15 分鐘內不重複"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              <span>🔔 綠燈提醒 {greenLightAlertEnabled ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void handleTestGreenLightAlert();
+              }}
+              className="hud-btn-secondary inline-flex items-center rounded-full px-2.5 py-1.5 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+              title="解鎖瀏覽器音效並測試綠燈提示音、桌面通知與頁內提示條"
+            >
+              測試提醒
             </button>
             <button
               type="button"
