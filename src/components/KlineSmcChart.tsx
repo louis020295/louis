@@ -39,13 +39,69 @@ function formatShortTime(tsMs: number): string {
   return shortTaipeiFmt.format(d);
 }
 
-/** Estimate pill width in px for monospace/CJK mixed SVG labels */
-function estimateTagWidth(text: string, fontSize: number): number {
+/** Estimate label width in px for monospace/CJK mixed SVG labels */
+function estimateTagWidth(text: string, fontSize: number, pad = 16): number {
   let units = 0;
   for (let i = 0; i < text.length; i++) {
     units += text.charCodeAt(i) > 255 ? 1.05 : 0.62;
   }
-  return Math.ceil(units * fontSize) + 16;
+  return Math.ceil(units * fontSize) + pad;
+}
+
+type RightPriceMarker = {
+  id: string;
+  name: string;
+  price: number;
+  color: string;
+  priority: number;
+};
+
+type MergedRightLabel = {
+  id: string;
+  text: string;
+  price: number;
+  color: string;
+  anchorY: number;
+};
+
+/** Merge key levels that share a price or sit on nearly the same pixel row. */
+function mergeRightPriceMarkers(
+  markers: RightPriceMarker[],
+  priceToY: (price: number) => number,
+  formatPrice: (price: number) => string
+): MergedRightLabel[] {
+  const sorted = [...markers].sort(
+    (a, b) => a.price - b.price || a.priority - b.priority
+  );
+  const groups: RightPriceMarker[][] = [];
+  for (const marker of sorted) {
+    const last = groups[groups.length - 1];
+    if (last) {
+      const ref = last[0];
+      const samePrice = formatPrice(ref.price) === formatPrice(marker.price);
+      const priceGap = Math.abs(ref.price - marker.price);
+      const nearPrice =
+        priceGap / Math.max(Math.abs(ref.price), Math.abs(marker.price), 1e-9) < 0.00025;
+      if (samePrice || nearPrice) {
+        last.push(marker);
+        continue;
+      }
+    }
+    groups.push([marker]);
+  }
+  return groups.map((group) => {
+    const ordered = [...group].sort((a, b) => a.priority - b.priority);
+    const prices = [...new Set(ordered.map((item) => formatPrice(item.price)))];
+    const avgPrice =
+      ordered.reduce((sum, item) => sum + item.price, 0) / ordered.length;
+    return {
+      id: ordered.map((item) => item.id).join('+'),
+      text: `${ordered.map((item) => item.name).join(' / ')} ${prices.join(' / ')}`,
+      price: avgPrice,
+      color: ordered[0].color,
+      anchorY: priceToY(avgPrice),
+    };
+  });
 }
 
 type PlacedTagBox = { x: number; y: number; w: number };
@@ -65,7 +121,7 @@ function resolveTagYs(
   maxY: number,
   minGap: number
 ): number[] {
-  const gap = Math.max(18, minGap);
+  const gap = Math.max(16, minGap);
   const order = tags
     .map((tag, index) => ({ tag, index }))
     .sort((a, b) => a.tag.anchorY - b.tag.anchorY || a.index - b.index);
@@ -246,7 +302,6 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
   const axisFontSize = compact ? 11 : 12.5;
   const tagFontSize = compact ? 10.5 : 12;
   const tagHeight = compact ? 18 : 21;
-  const minTagGap = tagHeight + 4;
 
   const poolPrices =
     showLiquidityPools && liquidityPools.length > 0
@@ -398,180 +453,9 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
   const isDefaultView =
     clampedPan === 0 && clampedVisibleCount === defaultVisible;
 
-  // Anti-overlap: collect every pill first, then nudge any pair closer than one text line.
-  const minTagY = padTop + tagHeight / 2 + 2;
-  const maxTagY = padTop + plotHeight - tagHeight / 2 - 2;
-  const minTagGapPx = Math.max(18, minTagGap);
-  type PendingTag = {
-    key: string;
-    text: string;
-    anchorY: number;
-    lane: 'left' | 'center' | 'right';
-    color: string;
-    borderColor?: string;
-    bgColor?: string;
-    x: number;
-    w: number;
-  };
-  const pendingTags: PendingTag[] = [];
-
-  const renderPillTag = (opts: {
-    key: string;
-    text: string;
-    anchorY: number;
-    lane: 'left' | 'center' | 'right';
-    color: string;
-    borderColor?: string;
-    bgColor?: string;
-  }) => {
-    const w = estimateTagWidth(opts.text, tagFontSize);
-    const x =
-      opts.lane === 'left'
-        ? padLeft + 8
-        : opts.lane === 'center'
-          ? Math.max(padLeft + 10, padLeft + plotWidth * 0.32)
-          : Math.max(padLeft + 10, width - padRight - w - 8);
-    pendingTags.push({ ...opts, x, w });
-    return null;
-  };
-
-  // Collect all overlay tag descriptors so they render crisply ABOVE candles and lines
-  const overlayTags: React.ReactNode[] = [];
-
-  if (orderBlock?.detected && orderBlock.high !== null && orderBlock.low !== null) {
-    const obTopY = Math.min(priceToY(orderBlock.high), priceToY(orderBlock.low));
-    overlayTags.push(
-      renderPillTag({
-        key: 'tag-ob',
-        text: `${orderBlock.direction} OB [${formatPrice(orderBlock.low)}–${formatPrice(orderBlock.high)}]`,
-        anchorY: obTopY + tagHeight / 2 + 2,
-        lane: 'left',
-        color: orderBlock.direction === 'BULL' ? '#6ee7b7' : '#fda4af',
-      })
-    );
-  }
-
-  if (fvg?.detected && fvg.top !== null && fvg.bottom !== null) {
-    const fvgTopY = Math.min(priceToY(fvg.top), priceToY(fvg.bottom));
-    overlayTags.push(
-      renderPillTag({
-        key: 'tag-fvg',
-        text: `${fvg.direction} FVG ${fvg.mitigated ? '(已回補)' : '(未回補)'}`,
-        anchorY: fvgTopY - tagHeight / 2 - 2,
-        lane: 'center',
-        color: '#60a5fa',
-      })
-    );
-  }
-
-  (ifvgAnalysis?.activeZones ?? smcAnalysis?.ifvgAnalysis?.activeZones ?? [])
-    .slice(0, 2)
-    .forEach((iz, idx) => {
-      const topY = Math.min(priceToY(iz.high), priceToY(iz.low));
-      const isBull = iz.direction === 'BULL_IFVG';
-      overlayTags.push(
-        renderPillTag({
-          key: `tag-ifvg-${iz.originTime}-${idx}`,
-          text: `${isBull ? 'BULL IFVG' : 'BEAR IFVG'} [${formatPrice(iz.low)}–${formatPrice(iz.high)}]`,
-          anchorY: topY - tagHeight / 2 - 2,
-          lane: 'center',
-          color: isBull ? '#d8b4fe' : '#fdba74',
-        })
-      );
-    });
-
   const resolvedIct = ictAnalysis ?? smcAnalysis?.ictAnalysis ?? null;
   const inRange = (p: number | null | undefined): p is number =>
     typeof p === 'number' && Number.isFinite(p) && p >= minLow && p <= maxHigh;
-
-  if (resolvedIct?.available) {
-    resolvedIct.breakerBlocks.slice(0, 2).forEach((brk, idx) => {
-      const topY = Math.min(priceToY(brk.high), priceToY(brk.low));
-      const isBull = brk.direction === 'BULL_BREAKER';
-      overlayTags.push(
-        renderPillTag({
-          key: `tag-ict-brk-${brk.originTime}-${idx}`,
-          text: `${isBull ? 'ICT BULL BRK' : 'ICT BEAR BRK'} [${formatPrice(brk.low)}–${formatPrice(brk.high)}]`,
-          anchorY: topY - tagHeight / 2 - 2,
-          lane: 'center',
-          color: isBull ? '#5eead4' : '#fde047',
-        })
-      );
-    });
-    if (inRange(resolvedIct.midnightOpen)) {
-      overlayTags.push(
-        renderPillTag({
-          key: 'tag-ict-mo',
-          text: `ICT Midnight Open ${formatPrice(resolvedIct.midnightOpen)}`,
-          anchorY: priceToY(resolvedIct.midnightOpen) - tagHeight / 2 - 2,
-          lane: 'left',
-          color: '#7dd3fc',
-        })
-      );
-    }
-    if (resolvedIct.asianRange && inRange(resolvedIct.asianRange.high)) {
-      overlayTags.push(
-        renderPillTag({
-          key: 'tag-asia-h',
-          text: `ASIA H ${formatPrice(resolvedIct.asianRange.high)}`,
-          anchorY: priceToY(resolvedIct.asianRange.high) - tagHeight / 2 - 2,
-          lane: 'right',
-          color: '#fcd34d',
-        })
-      );
-    }
-    if (resolvedIct.asianRange && inRange(resolvedIct.asianRange.low)) {
-      overlayTags.push(
-        renderPillTag({
-          key: 'tag-asia-l',
-          text: `ASIA L ${formatPrice(resolvedIct.asianRange.low)}`,
-          anchorY: priceToY(resolvedIct.asianRange.low) + tagHeight / 2 + 2,
-          lane: 'right',
-          color: '#fcd34d',
-        })
-      );
-    }
-  }
-
-  if (bosOrMss?.detected && bosOrMss.brokenLevel !== null && inRange(bosOrMss.brokenLevel)) {
-    overlayTags.push(
-      renderPillTag({
-        key: 'tag-bos-mss',
-        text: `${bosOrMss.type} @ ${formatPrice(bosOrMss.brokenLevel)}`,
-        anchorY: priceToY(bosOrMss.brokenLevel) - tagHeight / 2 - 2,
-        lane: 'left',
-        color: '#fcd34d',
-      })
-    );
-  }
-
-  if (liquiditySweep?.detected && liquiditySweep.sweptLevel !== null && inRange(liquiditySweep.sweptLevel)) {
-    overlayTags.push(
-      renderPillTag({
-        key: 'tag-sweep',
-        text: `Sweep (${liquiditySweep.side}) @ ${formatPrice(liquiditySweep.sweptLevel)}`,
-        anchorY: priceToY(liquiditySweep.sweptLevel) - tagHeight / 2 - 2,
-        lane: 'right',
-        color: '#38bdf8',
-      })
-    );
-  }
-
-  if (showLiquidityPools) {
-    liquidityPools.forEach((pool) => {
-      if (pool.price < minLow || pool.price > maxHigh) return;
-      const isBuySide = pool.side === 'BUY_SIDE_LIQ';
-      overlayTags.push(
-        renderPillTag({
-          key: `tag-pool-${pool.id}`,
-          text: `${isBuySide ? 'BSL 清算池' : 'SSL 清算池'} @ ${formatPrice(pool.price)}`,
-          anchorY: priceToY(pool.price) - tagHeight / 2 - 2,
-          lane: 'right',
-          color: isBuySide ? '#fbbf24' : '#c084fc',
-        })
-      );
-    });
-  }
 
   const keyLevelColorMap: Record<string, string> = {
     PDH: '#fb7185',
@@ -580,52 +464,222 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
     WEEKLY_OPEN: '#a78bfa',
     VWAP: '#fbbf24',
   };
+  const keyLevelPriority: Record<string, number> = {
+    PDH: 1,
+    PDL: 2,
+    DAILY_OPEN: 3,
+    WEEKLY_OPEN: 5,
+    VWAP: 6,
+  };
 
+  const rightMarkers: RightPriceMarker[] = [];
   if (showKeyLevels && keyLevels) {
     keyLevels.anchors.forEach((anchor) => {
       if (anchor.price < minLow || anchor.price > maxHigh) return;
-      const strokeCol = keyLevelColorMap[anchor.key] ?? '#cbd5e1';
-      overlayTags.push(
-        renderPillTag({
-          key: `tag-anchor-${anchor.key}`,
-          text: `${anchor.shortLabel} ${formatPrice(anchor.price)}`,
-          anchorY: priceToY(anchor.price) - tagHeight / 2 - 2,
-          lane: 'left',
-          color: strokeCol,
-        })
+      rightMarkers.push({
+        id: `anchor-${anchor.key}`,
+        name: anchor.shortLabel,
+        price: anchor.price,
+        color: keyLevelColorMap[anchor.key] ?? '#cbd5e1',
+        priority: keyLevelPriority[anchor.key] ?? 20,
+      });
+    });
+  }
+  if (resolvedIct?.available) {
+    if (inRange(resolvedIct.midnightOpen)) {
+      rightMarkers.push({
+        id: 'ict-mo',
+        name: 'MO',
+        price: resolvedIct.midnightOpen,
+        color: '#7dd3fc',
+        priority: 4,
+      });
+    }
+    if (resolvedIct.asianRange && inRange(resolvedIct.asianRange.high)) {
+      rightMarkers.push({
+        id: 'asia-h',
+        name: 'ASIA H',
+        price: resolvedIct.asianRange.high,
+        color: '#fcd34d',
+        priority: 7,
+      });
+    }
+    if (resolvedIct.asianRange && inRange(resolvedIct.asianRange.low)) {
+      rightMarkers.push({
+        id: 'asia-l',
+        name: 'ASIA L',
+        price: resolvedIct.asianRange.low,
+        color: '#fcd34d',
+        priority: 8,
+      });
+    }
+  }
+  if (showLiquidityPools) {
+    liquidityPools.forEach((pool) => {
+      if (pool.price < minLow || pool.price > maxHigh) return;
+      const isBuySide = pool.side === 'BUY_SIDE_LIQ';
+      rightMarkers.push({
+        id: `pool-${pool.id}`,
+        name: isBuySide ? 'BSL' : 'SSL',
+        price: pool.price,
+        color: isBuySide ? '#fbbf24' : '#c084fc',
+        priority: isBuySide ? 9 : 10,
+      });
+    });
+  }
+  if (bosOrMss?.detected && bosOrMss.brokenLevel !== null && inRange(bosOrMss.brokenLevel)) {
+    rightMarkers.push({
+      id: 'bos-mss',
+      name: bosOrMss.type.startsWith('MSS') ? 'MSS' : 'BOS',
+      price: bosOrMss.brokenLevel,
+      color: '#fcd34d',
+      priority: 11,
+    });
+  }
+  if (liquiditySweep?.detected && liquiditySweep.sweptLevel !== null && inRange(liquiditySweep.sweptLevel)) {
+    rightMarkers.push({
+      id: 'sweep',
+      name: 'Sweep',
+      price: liquiditySweep.sweptLevel,
+      color: '#38bdf8',
+      priority: 12,
+    });
+  }
+
+  const mergedRightLabels = mergeRightPriceMarkers(rightMarkers, priceToY, formatPrice);
+  const rightLabelFont = compact ? 10 : 11;
+  const rightLabelRight = width - padRight - 6;
+  const rightRayLen = compact ? 28 : 40;
+  const rightLabelBoxes = mergedRightLabels.map((label) => {
+    const w = estimateTagWidth(label.text, rightLabelFont, 8);
+    return {
+      ...label,
+      w,
+      x: rightLabelRight - w,
+    };
+  });
+  const minTagY = padTop + 8;
+  const maxTagY = padTop + plotHeight - 8;
+  const closeReserve = latestKline
+    ? [{ x: rightLabelRight - 72, w: 72, anchorY: priceToY(latestKline.close) }]
+    : [];
+  const resolvedWithClose = resolveTagYs(
+    [...rightLabelBoxes, ...closeReserve],
+    minTagY,
+    maxTagY,
+    16
+  );
+  const resolvedRightYs = resolvedWithClose.slice(0, rightLabelBoxes.length);
+
+  const zoneFont = compact ? 9 : 10;
+  const zoneLabels: React.ReactNode[] = [];
+  const pushZoneLabel = (
+    key: string,
+    text: string,
+    x: number,
+    topY: number,
+    color: string
+  ) => {
+    zoneLabels.push(
+      <text
+        key={key}
+        x={x + 4}
+        y={topY + zoneFont + 2}
+        fill={color}
+        fillOpacity={0.78}
+        fontSize={zoneFont}
+        fontWeight={600}
+        fontFamily="SF Mono, JetBrains Mono, monospace"
+        pointerEvents="none"
+      >
+        {text}
+      </text>
+    );
+  };
+
+  if (orderBlock?.detected && orderBlock.high !== null && orderBlock.low !== null) {
+    pushZoneLabel(
+      'zone-ob',
+      `${orderBlock.direction} OB`,
+      padLeft,
+      Math.min(priceToY(orderBlock.high), priceToY(orderBlock.low)),
+      orderBlock.direction === 'BULL' ? '#6ee7b7' : '#fda4af'
+    );
+  }
+  if (fvg?.detected && fvg.top !== null && fvg.bottom !== null) {
+    pushZoneLabel(
+      'zone-fvg',
+      `${fvg.direction} FVG`,
+      padLeft + plotWidth * 0.25,
+      Math.min(priceToY(fvg.top), priceToY(fvg.bottom)),
+      '#60a5fa'
+    );
+  }
+  (ifvgAnalysis?.activeZones ?? smcAnalysis?.ifvgAnalysis?.activeZones ?? [])
+    .slice(0, 2)
+    .forEach((iz, idx) => {
+      const isBull = iz.direction === 'BULL_IFVG';
+      pushZoneLabel(
+        `zone-ifvg-${iz.originTime}-${idx}`,
+        isBull ? 'BULL IFVG' : 'BEAR IFVG',
+        padLeft + plotWidth * 0.35,
+        Math.min(priceToY(iz.high), priceToY(iz.low)),
+        isBull ? '#d8b4fe' : '#fdba74'
+      );
+    });
+  if (resolvedIct?.available) {
+    resolvedIct.breakerBlocks.slice(0, 2).forEach((brk, idx) => {
+      const isBull = brk.direction === 'BULL_BREAKER';
+      pushZoneLabel(
+        `zone-brk-${brk.originTime}-${idx}`,
+        isBull ? 'BULL BRK' : 'BEAR BRK',
+        padLeft + plotWidth * 0.42,
+        Math.min(priceToY(brk.high), priceToY(brk.low)),
+        isBull ? '#5eead4' : '#fde047'
       );
     });
   }
 
-  const resolvedTagYs = resolveTagYs(pendingTags, minTagY, maxTagY, minTagGapPx);
-  pendingTags.forEach((tag, index) => {
-    const cy = resolvedTagYs[index];
-    overlayTags.push(
-      <g key={tag.key} pointerEvents="none">
-        <rect
-          x={tag.x}
-          y={cy - tagHeight / 2}
-          width={tag.w}
-          height={tagHeight}
-          rx={5}
-          fill={tag.bgColor ?? 'rgba(6, 11, 20, 0.90)'}
-          stroke={tag.borderColor ?? tag.color}
-          strokeOpacity={0.65}
+  const overlayTags: React.ReactNode[] = [
+    ...zoneLabels,
+    ...mergedRightLabels.map((label) => {
+      const y = label.anchorY;
+      return (
+        <line
+          key={`ray-${label.id}`}
+          x1={width - padRight - rightRayLen}
+          y1={y}
+          x2={width - padRight}
+          y2={y}
+          stroke={label.color}
+          strokeOpacity={0.42}
           strokeWidth={1}
         />
+      );
+    }),
+    ...rightLabelBoxes.map((label, index) => {
+      const cy = resolvedRightYs[index];
+      return (
         <text
-          x={tag.x + 8}
-          y={cy + tagFontSize * 0.35}
-          fill={tag.color}
-          fontSize={tagFontSize}
+          key={`label-${label.id}`}
+          x={rightLabelRight}
+          y={cy + rightLabelFont * 0.35}
+          textAnchor="end"
+          fill={label.color}
+          fillOpacity={0.95}
+          stroke="rgba(7, 11, 20, 0.88)"
+          strokeWidth={3}
+          paintOrder="stroke"
+          fontSize={rightLabelFont}
           fontWeight={600}
           fontFamily="SF Mono, JetBrains Mono, monospace"
+          pointerEvents="none"
         >
-          {tag.text}
+          {label.text}
         </text>
-      </g>
-    );
-  });
+      );
+    }),
+  ];
 
   return (
     <div className="hud-glass p-3.5 sm:p-4 space-y-2.5 w-full min-w-0">
@@ -917,7 +971,7 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
               );
             })}
 
-          {/* ICT Breaker Blocks & Asian Range / Midnight Open Lines */}
+          {/* ICT Breaker Blocks */}
           {resolvedIct?.available && (
             <g>
               {resolvedIct.breakerBlocks.slice(0, 2).map((brk, idx) => {
@@ -938,109 +992,8 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
                   />
                 );
               })}
-              {inRange(resolvedIct.midnightOpen) && (
-                <line
-                  x1={padLeft}
-                  y1={priceToY(resolvedIct.midnightOpen)}
-                  x2={padLeft + plotWidth}
-                  y2={priceToY(resolvedIct.midnightOpen)}
-                  stroke="rgba(56, 189, 248, 0.65)"
-                  strokeWidth={1.1}
-                  strokeDasharray="3 3"
-                />
-              )}
-              {resolvedIct.asianRange && inRange(resolvedIct.asianRange.high) && (
-                <line
-                  x1={padLeft}
-                  y1={priceToY(resolvedIct.asianRange.high)}
-                  x2={padLeft + plotWidth}
-                  y2={priceToY(resolvedIct.asianRange.high)}
-                  stroke="rgba(251, 191, 36, 0.55)"
-                  strokeWidth={1.1}
-                  strokeDasharray="5 3"
-                />
-              )}
-              {resolvedIct.asianRange && inRange(resolvedIct.asianRange.low) && (
-                <line
-                  x1={padLeft}
-                  y1={priceToY(resolvedIct.asianRange.low)}
-                  x2={padLeft + plotWidth}
-                  y2={priceToY(resolvedIct.asianRange.low)}
-                  stroke="rgba(251, 191, 36, 0.55)"
-                  strokeWidth={1.1}
-                  strokeDasharray="5 3"
-                />
-              )}
             </g>
           )}
-
-          {/* BOS / MSS Structural Level Line */}
-          {bosOrMss?.detected && bosOrMss.brokenLevel !== null && inRange(bosOrMss.brokenLevel) && (
-            <line
-              x1={padLeft}
-              y1={priceToY(bosOrMss.brokenLevel)}
-              x2={width - padRight}
-              y2={priceToY(bosOrMss.brokenLevel)}
-              stroke="#f59e0b"
-              strokeDasharray="6 3"
-              strokeWidth={1.4}
-            />
-          )}
-
-          {/* Liquidity Sweep Level Line */}
-          {liquiditySweep?.detected && liquiditySweep.sweptLevel !== null && inRange(liquiditySweep.sweptLevel) && (
-            <line
-              x1={padLeft}
-              y1={priceToY(liquiditySweep.sweptLevel)}
-              x2={width - padRight}
-              y2={priceToY(liquiditySweep.sweptLevel)}
-              stroke="#38bdf8"
-              strokeDasharray="3 2"
-              strokeWidth={1.2}
-            />
-          )}
-
-          {/* Optional Estimated Liquidation Pool Lines */}
-          {showLiquidityPools &&
-            liquidityPools.map((pool) => {
-              if (pool.price < minLow || pool.price > maxHigh) return null;
-              const py = priceToY(pool.price);
-              const isBuySide = pool.side === 'BUY_SIDE_LIQ';
-              return (
-                <line
-                  key={pool.id}
-                  x1={padLeft}
-                  y1={py}
-                  x2={width - padRight}
-                  y2={py}
-                  stroke={isBuySide ? 'rgba(251, 191, 36, 0.78)' : 'rgba(192, 132, 252, 0.78)'}
-                  strokeDasharray="5 4"
-                  strokeWidth={1.2}
-                />
-              );
-            })}
-
-          {/* Optional Key Level Anchors (PDH / PDL / DO / WO / VWAP) Lines */}
-          {showKeyLevels &&
-            keyLevels &&
-            keyLevels.anchors.map((anchor) => {
-              if (anchor.price < minLow || anchor.price > maxHigh) return null;
-              const ay = priceToY(anchor.price);
-              const strokeCol = keyLevelColorMap[anchor.key] ?? '#cbd5e1';
-              return (
-                <line
-                  key={anchor.key}
-                  x1={padLeft}
-                  y1={ay}
-                  x2={width - padRight}
-                  y2={ay}
-                  stroke={strokeCol}
-                  strokeOpacity={anchor.key === 'VWAP' ? 0.9 : 0.7}
-                  strokeDasharray={anchor.key === 'VWAP' ? undefined : '6 4'}
-                  strokeWidth={anchor.key === 'VWAP' ? 1.5 : 1.1}
-                />
-              );
-            })}
 
           {/* Candlesticks */}
           {visibleKlines.map((k, index) => {
@@ -1119,7 +1072,7 @@ export const KlineSmcChart: React.FC<KlineSmcChartProps> = ({
             );
           })()}
 
-          {/* Crisp Anti-Overlap Pill Labels (rendered above candles & lines) */}
+          {/* Zone corner labels, right-side rays, and collision-safe price tags */}
           {overlayTags}
 
           {/* Ruler Measurement Overlay */}
