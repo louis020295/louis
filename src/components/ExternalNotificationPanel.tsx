@@ -1,6 +1,6 @@
 import React from 'react';
+import { Bell, CheckCircle2, ChevronDown, Send, ShieldAlert } from 'lucide-react';
 import { formatTaipeiTime } from '../utils/taipeiTime.ts';
-import { Bell, CheckCircle2, Send, ShieldAlert } from 'lucide-react';
 import {
   ExternalNotificationChannel,
   ExternalNotificationStatusResponse,
@@ -54,141 +54,147 @@ export const ExternalNotificationPanel: React.FC<
   return (
     <div
       id="external-notifications-panel"
-      className="border border-slate-800 bg-slate-950 p-4 space-y-4"
+      className="@container hud-glass p-4 space-y-3.5 overflow-hidden"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-3">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
-            <Bell className="h-4 w-4 text-sky-400 shrink-0" />
-            <span>外部通知串接控制台 (Telegram Bot · Discord Webhook)</span>
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
+
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <Bell className="h-4 w-4 text-cyan-400 shrink-0" />
+          <h3 className="text-sm font-bold text-slate-100 tracking-wide">
+            外部通知控制台 (Telegram · Discord)
           </h3>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span>敏感金鑰僅存於後端環境變數</span>
-            <span aria-hidden="true">·</span>
-            <span>僅限 Live 訊號觸發</span>
-            <span aria-hidden="true">·</span>
-            <span>PAPER ONLY · 絕不自動下單</span>
+          <span className="hud-skill-pill !py-0.5 !text-[10px] font-mono">
+            僅限 Live 訊號 · PAPER ONLY
+          </span>
+        </div>
+        <span className="text-[11px] text-slate-400">
+          敏感金鑰僅存後端環境變數
+        </span>
+      </div>
+
+      {/* Template 3: Frameless 2-Column Channel Controls */}
+      <div className="hud-metric-strip">
+        <div className="grid grid-cols-1 md:grid-cols-2 hud-metric-divider">
+          {/* Telegram */}
+          <div className="hud-metric-cell !p-3.5 space-y-2.5 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-100">
+                  Telegram Bot 推播
+                </div>
+                <div className="mt-0.5 text-[11px] font-mono truncate">
+                  {env.telegramConfigured ? (
+                    <span className="text-emerald-400">
+                      環境變數已就緒 (TOKEN / CHAT_ID)
+                    </span>
+                  ) : (
+                    <span
+                      className="text-amber-300"
+                      title={`尚未設定: ${env.telegramMissingVars.join(', ')}`}
+                    >
+                      尚未設定: {env.telegramMissingVars.join(', ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  onUpdateConfig({ telegramEnabled: !cfg.telegramEnabled })
+                }
+                className={`hud-skill-pill !px-3 !py-1 !text-[11px] font-semibold cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                  cfg.telegramEnabled ? 'hud-skill-pill-green' : ''
+                }`}
+              >
+                {cfg.telegramEnabled ? '已啟用外發' : '已停用'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] text-slate-400">
+                官方 API 直連 · 10 分鐘同軌冷卻
+              </span>
+              <button
+                type="button"
+                disabled={loading || testingChannel !== null}
+                onClick={() => onSendTest('TELEGRAM')}
+                className="hud-skill-pill hud-skill-pill-on !px-3 !py-1 !text-[11px] font-semibold cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <Send className="h-3 w-3 shrink-0" />
+                <span>
+                  {testingChannel === 'TELEGRAM'
+                    ? '發送測試中...'
+                    : `測試通知 (${selectedSymbol})`}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Discord */}
+          <div className="hud-metric-cell !p-3.5 space-y-2.5 min-w-0">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-100">
+                  Discord Webhook 推播
+                </div>
+                <div className="mt-0.5 text-[11px] font-mono truncate">
+                  {env.discordConfigured ? (
+                    <span className="text-emerald-400">
+                      環境變數已就緒 (DISCORD_WEBHOOK_URL)
+                    </span>
+                  ) : (
+                    <span
+                      className="text-amber-300"
+                      title={`尚未設定: ${env.discordMissingVars.join(', ')}`}
+                    >
+                      尚未設定: {env.discordMissingVars.join(', ')}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  onUpdateConfig({ discordEnabled: !cfg.discordEnabled })
+                }
+                className={`hud-skill-pill !px-3 !py-1 !text-[11px] font-semibold cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                  cfg.discordEnabled ? 'hud-skill-pill-green' : ''
+                }`}
+              >
+                {cfg.discordEnabled ? '已啟用外發' : '已停用'}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] text-slate-400">
+                限官方 discord.com Webhook · 卡片推播
+              </span>
+              <button
+                type="button"
+                disabled={loading || testingChannel !== null}
+                onClick={() => onSendTest('DISCORD')}
+                className="hud-skill-pill hud-skill-pill-on !px-3 !py-1 !text-[11px] font-semibold cursor-pointer active:scale-95 whitespace-nowrap shrink-0 disabled:opacity-50"
+              >
+                <Send className="h-3 w-3 shrink-0" />
+                <span>
+                  {testingChannel === 'DISCORD'
+                    ? '發送測試中...'
+                    : `測試通知 (${selectedSymbol})`}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Channel Controls (2 flat peer cards) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* Telegram */}
-        <div className="border border-slate-800 bg-slate-900/40 p-3.5 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-slate-100">
-                Telegram Bot 推播
-              </div>
-              <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                {env.telegramConfigured ? (
-                  <span className="text-emerald-400">
-                    後端環境變數已就緒 (TOKEN / CHAT_ID)
-                  </span>
-                ) : (
-                  <span className="text-amber-300">
-                    尚未設定: {env.telegramMissingVars.join(', ')}
-                  </span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() =>
-                onUpdateConfig({ telegramEnabled: !cfg.telegramEnabled })
-              }
-              className={`rounded px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 ${
-                cfg.telegramEnabled
-                  ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300'
-                  : 'bg-slate-950 border border-slate-700 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {cfg.telegramEnabled ? '已啟用外發' : '已停用'}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500">
-              官方 API 端點直連 · 10 分鐘同軌冷卻
-            </span>
-            <button
-              type="button"
-              disabled={loading || testingChannel !== null}
-              onClick={() => onSendTest('TELEGRAM')}
-              className="flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-950/30 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-900/40 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <Send className="h-3 w-3 shrink-0" />
-              <span>
-                {testingChannel === 'TELEGRAM'
-                  ? '發送測試中...'
-                  : `發送測試通知 (${selectedSymbol})`}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        {/* Discord */}
-        <div className="border border-slate-800 bg-slate-900/40 p-3.5 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-slate-100">
-                Discord Webhook 推播
-              </div>
-              <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                {env.discordConfigured ? (
-                  <span className="text-emerald-400">
-                    後端環境變數已就緒 (DISCORD_WEBHOOK_URL)
-                  </span>
-                ) : (
-                  <span className="text-amber-300">
-                    尚未設定: {env.discordMissingVars.join(', ')}
-                  </span>
-                )}
-              </div>
-            </div>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() =>
-                onUpdateConfig({ discordEnabled: !cfg.discordEnabled })
-              }
-              className={`rounded px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 ${
-                cfg.discordEnabled
-                  ? 'bg-emerald-500/20 border border-emerald-500/50 text-emerald-300'
-                  : 'bg-slate-950 border border-slate-700 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {cfg.discordEnabled ? '已啟用外發' : '已停用'}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500">
-              限官方 discord.com Webhook · 卡片式推播
-            </span>
-            <button
-              type="button"
-              disabled={loading || testingChannel !== null}
-              onClick={() => onSendTest('DISCORD')}
-              className="flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-950/30 px-2.5 py-1 text-xs font-medium text-sky-200 hover:bg-sky-900/40 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
-            >
-              <Send className="h-3 w-3 shrink-0" />
-              <span>
-                {testingChannel === 'DISCORD'
-                  ? '發送測試中...'
-                  : `發送測試通知 (${selectedSymbol})`}
-              </span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Trigger Event Subscriptions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border border-slate-800 bg-slate-900/30 px-3.5 py-2.5 text-xs">
+      {/* Template 1 + Template 2: Tactical Event Subscriptions Bar */}
+      <div className="hud-status-bar px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
         <span className="text-slate-300 font-medium">
-          觸發外推事件訂閱（兩軌獨立冷卻與去重，互不覆蓋）：
+          觸發外推事件訂閱（兩軌獨立冷卻與去重）：
         </span>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -197,10 +203,8 @@ export const ExternalNotificationPanel: React.FC<
             onClick={() =>
               onUpdateConfig({ notifyFormalSmc: !cfg.notifyFormalSmc })
             }
-            className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
-              cfg.notifyFormalSmc
-                ? 'border border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
-                : 'border border-slate-700 bg-slate-950 text-slate-400'
+            className={`hud-skill-pill !px-3 !py-1 !text-[11px] font-semibold cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
+              cfg.notifyFormalSmc ? 'hud-skill-pill-green' : ''
             }`}
           >
             {cfg.notifyFormalSmc ? '✓ 正式 SMC 候選' : '正式 SMC 候選 (關)'}
@@ -212,85 +216,82 @@ export const ExternalNotificationPanel: React.FC<
             onClick={() =>
               onUpdateConfig({ notifyEarlyIgnition: !cfg.notifyEarlyIgnition })
             }
-            className={`rounded px-2.5 py-1 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
-              cfg.notifyEarlyIgnition
-                ? 'border border-sky-500/50 bg-sky-500/15 text-sky-200'
-                : 'border border-slate-700 bg-slate-950 text-slate-400'
+            className={`hud-skill-pill !px-3 !py-1 !text-[11px] font-semibold cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
+              cfg.notifyEarlyIgnition ? 'hud-skill-pill-on' : ''
             }`}
           >
-            {cfg.notifyEarlyIgnition
-              ? '✓ 早鳥起漲訊號'
-              : '早鳥起漲訊號 (關)'}
+            {cfg.notifyEarlyIgnition ? '✓ 早鳥起漲訊號' : '早鳥起漲訊號 (關)'}
           </button>
         </div>
       </div>
 
       {testFeedback && (
         <div
-          className={`flex items-center gap-2 border px-3 py-2 text-xs font-mono ${
+          className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-mono ${
             testFeedback.ok
-              ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-              : 'border-amber-500/40 bg-amber-950/30 text-amber-200'
+              ? 'border-emerald-400/45 bg-emerald-950/30 text-emerald-200'
+              : 'border-amber-400/45 bg-amber-950/30 text-amber-200'
           }`}
         >
           {testFeedback.ok ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
           ) : (
-            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400" />
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
           )}
-          <span>
+          <span className="truncate">
             [{testFeedback.channel}] {testFeedback.message}
           </span>
         </div>
       )}
 
-      {/* External Dispatch Audit Log */}
-      <div className="space-y-2">
-        <div className="text-xs font-semibold text-slate-300">
-          外部推播審計紀錄 (最近 {logs.length} 筆)
-        </div>
-        <div className="border border-slate-800 bg-slate-950 overflow-x-auto max-h-[260px] overflow-y-auto">
+      {/* Template 5: Collapsible External Dispatch Audit Log Drawer */}
+      <details className="hud-intel-drawer px-3 py-1.5 text-xs">
+        <summary className="cursor-pointer select-none flex items-center justify-between gap-2 text-cyan-200/90 font-medium">
+          <span>外部推播審計紀錄（最近 {logs.length} 筆）</span>
+          <ChevronDown className="h-3.5 w-3.5 text-cyan-300/70 shrink-0" />
+        </summary>
+        <div className="mt-2.5 pt-2.5 border-t border-cyan-400/15 overflow-x-auto max-h-[260px] overflow-y-auto">
           <table className="w-full text-left text-xs font-mono tabular-nums">
-            <thead className="border-b border-slate-800 text-slate-400 bg-slate-900/40">
+            <thead className="border-b border-cyan-400/15 text-slate-400 text-[11px]">
               <tr>
-                <th className="py-2 px-2.5">時間</th>
-                <th className="py-2 px-2.5">通道</th>
-                <th className="py-2 px-2.5">標的</th>
-                <th className="py-2 px-2.5">軌道</th>
-                <th className="py-2 px-2.5">狀態</th>
-                <th className="py-2 px-2.5">說明</th>
+                <th className="py-1.5 px-2">時間</th>
+                <th className="py-1.5 px-2">通道</th>
+                <th className="py-1.5 px-2">標的</th>
+                <th className="py-1.5 px-2">軌道</th>
+                <th className="py-1.5 px-2">狀態</th>
+                <th className="py-1.5 px-2">說明</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/70">
+            <tbody className="divide-y divide-cyan-400/10">
               {logs.length === 0 ? (
                 <tr>
                   <td
                     colSpan={6}
-                    className="py-5 text-center font-sans text-slate-500"
+                    className="py-4 text-center font-sans text-slate-500"
                   >
-                    尚無外部推播紀錄；可設定後端環境變數並點擊「發送測試通知」驗證連線。
+                    尚無外部推播紀錄；可設定後端環境變數並點擊「測試通知」驗證連線。
                   </td>
                 </tr>
               ) : (
                 logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-900/40">
-                    <td className="py-1.5 px-2.5 text-slate-400 whitespace-nowrap">
+                  <tr key={log.id} className="hover:bg-cyan-500/[0.04]">
+                    <td className="py-1.5 px-2 text-slate-400 whitespace-nowrap">
                       {formatTaipeiTime(log.createdAt)}
                     </td>
-                    <td className="py-1.5 px-2.5 text-slate-200 whitespace-nowrap">
+                    <td className="py-1.5 px-2 text-slate-200 whitespace-nowrap">
                       {log.channel}
                     </td>
-                    <td className="py-1.5 px-2.5 font-semibold text-amber-300 whitespace-nowrap">
+                    <td className="py-1.5 px-2 font-semibold text-amber-300 whitespace-nowrap">
                       {log.symbol}
                     </td>
-                    <td className="py-1.5 px-2.5 text-slate-300 whitespace-nowrap">
+                    <td className="py-1.5 px-2 text-slate-300 whitespace-nowrap">
                       {log.track === 'FORMAL_SMC'
                         ? '正式 SMC'
                         : log.track === 'EARLY_IGNITION'
                           ? '早鳥起漲'
                           : '手動測試'}
                     </td>
-                    <td className="py-1.5 px-2.5 whitespace-nowrap">
+                    <td className="py-1.5 px-2 whitespace-nowrap">
                       <span
                         className={
                           log.status === 'DELIVERED'
@@ -304,7 +305,7 @@ export const ExternalNotificationPanel: React.FC<
                         {log.status}
                       </span>
                     </td>
-                    <td className="py-1.5 px-2.5 font-sans text-slate-300 max-w-[280px] truncate">
+                    <td className="py-1.5 px-2 font-sans text-slate-300 max-w-[280px] truncate">
                       {log.reason}
                     </td>
                   </tr>
@@ -313,7 +314,7 @@ export const ExternalNotificationPanel: React.FC<
             </tbody>
           </table>
         </div>
-      </div>
+      </details>
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ChevronDown, Flame } from 'lucide-react';
 import { DerivativesStructureAnalysis } from '../types/market.ts';
 
 interface DerivativesStructureCardProps {
@@ -39,7 +40,7 @@ export const DerivativesStructureCard: React.FC<
     return (
       <div
         id="derivatives-structure-panel"
-        className="apple-subcard p-4 text-xs text-[var(--apple-text-secondary)]"
+        className="hud-glass p-4 text-xs text-slate-400"
       >
         衍生品資金結構與清算流動性指標尚未載入。
       </div>
@@ -48,15 +49,15 @@ export const DerivativesStructureCard: React.FC<
 
   const { oiRegime, cvd, funding, liquidityClusters, series } = analysis;
 
-  const regimeBadgeClass =
+  const regimePillClass =
     oiRegime.regime === 'LONG_BUILDUP'
-      ? 'border-emerald-500/40 bg-emerald-950/80 text-emerald-200'
+      ? 'hud-skill-pill-green'
       : oiRegime.regime === 'SHORT_BUILDUP'
-        ? 'border-rose-500/40 bg-rose-950/80 text-rose-200'
+        ? 'hud-skill-pill-rose'
         : oiRegime.regime === 'SHORT_COVERING' ||
             oiRegime.regime === 'LONG_LIQUIDATION'
-          ? 'border-amber-500/40 bg-amber-950/80 text-amber-200'
-          : 'border-slate-700 bg-slate-900 text-slate-300';
+          ? 'hud-skill-pill-amber'
+          : '';
 
   const cvdPoints = series.filter((pt) => pt.cumulativeCvdUsd !== null);
   const width = 820;
@@ -100,19 +101,23 @@ export const DerivativesStructureCard: React.FC<
       id="derivatives-structure-panel"
       className="@container hud-glass p-4 space-y-3.5 overflow-hidden"
     >
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
+
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-          <h4 className="font-bold text-slate-100 truncate">
-            衍生品資金結構與清算流動性 ({symbol} · {analysis.timeframe})
+          <Flame className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+          <h4 className="font-bold text-slate-100 tracking-wide truncate">
+            衍生品資金結構 &amp; 清算流動性 ({symbol} · {analysis.timeframe})
           </h4>
           <span
-            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold shrink-0 ${regimeBadgeClass}`}
+            className={`hud-skill-pill !py-0.5 !text-[10px] shrink-0 ${regimePillClass}`}
+            title={oiRegime.interpretationZh}
           >
             {oiRegime.regimeLabelZh}
           </span>
         </div>
-        <span className="text-[11px] text-slate-400">
+        <span className="text-[10px] font-mono text-slate-400">
           純結構輔助參考
         </span>
       </div>
@@ -120,48 +125,57 @@ export const DerivativesStructureCard: React.FC<
       {/* Template 3: Frameless 3-Column Derivatives KPI Strip */}
       <div className="hud-metric-strip">
         <div className="grid grid-cols-1 @xl:grid-cols-3 hud-metric-divider text-xs font-mono tabular-nums">
-          <div className="hud-metric-cell space-y-1 min-w-0">
-            <div className="font-sans text-[11px] text-slate-400 truncate">
+          <div
+            className="hud-metric-cell !py-2.5 !px-3 space-y-1 min-w-0"
+            title={oiRegime.interpretationZh}
+          >
+            <div className="font-sans text-[10px] text-slate-400/80 truncate">
               OI × 價格四象限 ({oiRegime.sampleCount} 筆)
             </div>
-            <div className="text-sm font-bold text-slate-100 break-words">
+            <div className="text-sm font-extrabold text-slate-100 truncate">
               {oiRegime.status === 'READY'
                 ? `價 ${oiRegime.priceChangePct !== null && oiRegime.priceChangePct >= 0 ? '+' : ''}${oiRegime.priceChangePct}% · OI ${oiRegime.oiChangePct !== null && oiRegime.oiChangePct >= 0 ? '+' : ''}${oiRegime.oiChangePct}%`
-                : '歷史 OI 資料缺失'}
+                : '歷史 OI 缺失'}
             </div>
-            <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
-              {oiRegime.interpretationZh}
+            <div className="font-sans text-[10px] text-slate-400 truncate">
+              {oiRegime.regimeLabelZh}
             </div>
           </div>
 
-          <div className="hud-metric-cell space-y-1 min-w-0">
-            <div className="font-sans text-[11px] text-slate-400 truncate">
-              主動成交累積 Delta (CVD · {cvd.barCount} 根)
+          <div
+            className="hud-metric-cell !py-2.5 !px-3 space-y-1 min-w-0"
+            title={cvd.divergenceLabelZh}
+          >
+            <div className="font-sans text-[10px] text-slate-400/80 truncate">
+              累積主動 Delta (CVD · {cvd.barCount} 根)
             </div>
             <div
-              className={`text-sm font-bold break-words ${
+              className={`text-sm font-extrabold truncate ${
                 cvd.status !== 'READY'
-                  ? 'text-slate-300'
+                  ? 'text-slate-400'
                   : (cvd.netDeltaUsd ?? 0) >= 0
                     ? 'text-emerald-400'
                     : 'text-rose-400'
               }`}
             >
               {cvd.status === 'READY' && cvd.netDeltaUsd !== null
-                ? `${formatCompactUsdSigned(cvd.netDeltaUsd)} · 買盤 ${cvd.takerBuyRatioPct}%`
-                : 'Taker Buy 資料缺失'}
+                ? `${formatCompactUsdSigned(cvd.netDeltaUsd)} · 買 ${cvd.takerBuyRatioPct}%`
+                : 'Taker Buy 缺失'}
             </div>
-            <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
+            <div className="font-sans text-[10px] text-slate-400 truncate">
               {cvd.divergenceLabelZh}
             </div>
           </div>
 
-          <div className="hud-metric-cell space-y-1 min-w-0">
-            <div className="font-sans text-[11px] text-slate-400 truncate">
-              資金費率趨勢與擠壓傾向
+          <div
+            className="hud-metric-cell !py-2.5 !px-3 space-y-1 min-w-0"
+            title={`${funding.squeezeLabelZh}${funding.deltaBps !== null ? ` · 較均值 ${funding.deltaBps >= 0 ? '+' : ''}${funding.deltaBps} bps` : ''}`}
+          >
+            <div className="font-sans text-[10px] text-slate-400/80 truncate">
+              資金費率 &amp; 擠壓傾向
             </div>
             <div
-              className={`text-sm font-bold break-words ${
+              className={`text-sm font-extrabold truncate ${
                 funding.squeezeBias === 'SHORT_SQUEEZE_RISK'
                   ? 'text-amber-300'
                   : funding.squeezeBias === 'LONG_SQUEEZE_RISK'
@@ -172,31 +186,31 @@ export const DerivativesStructureCard: React.FC<
               {funding.status === 'READY' && funding.currentRate !== null
                 ? `${(funding.currentRate * 100).toFixed(4)}% (年化 ${funding.annualizedPct}%${
                     funding.fundingIntervalHours
-                      ? ` · ${funding.fundingIntervalHours}h`
+                      ? `·${funding.fundingIntervalHours}h`
                       : ''
                   })`
-                : 'Funding 資料缺失'}
+                : 'Funding 缺失'}
             </div>
-            <div className="font-sans text-[11px] text-slate-400 leading-snug break-words">
+            <div className="font-sans text-[10px] text-slate-400 truncate">
               {funding.squeezeLabelZh}
               {funding.deltaBps !== null
-                ? ` · 較均值 ${funding.deltaBps >= 0 ? '+' : ''}${funding.deltaBps} bps`
+                ? ` · ${funding.deltaBps >= 0 ? '+' : ''}${funding.deltaBps} bps`
                 : ''}
             </div>
           </div>
         </div>
       </div>
 
-      {/* CVD Mini Curve */}
+      {/* Seamless CVD Mini Curve */}
       {cvd.status === 'READY' && cvdPoints.length >= 4 && (
         <div className="pt-2.5 border-t border-cyan-400/15 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-300">
             <span className="font-sans text-slate-400">
-              累積主動買賣差 (CVD) 走勢 ({cvdPoints.length} 根已確認 K 線)
+              累積主動買賣差 (CVD) 走勢 ({cvdPoints.length} 根收盤)
             </span>
             {activePoint && activePoint.cumulativeCvdUsd !== null && (
-              <span>
-                {activePoint.label} · 單根Delta{' '}
+              <span className="text-cyan-200">
+                {activePoint.label} · Delta{' '}
                 {formatCompactUsdSigned(activePoint.barDeltaUsd ?? 0)} · 累積{' '}
                 {formatCompactUsdSigned(activePoint.cumulativeCvdUsd)}
               </span>
@@ -219,14 +233,14 @@ export const DerivativesStructureCard: React.FC<
               y1={cvdToY(0)}
               x2={width - padRight}
               y2={cvdToY(0)}
-              stroke="rgba(148, 163, 184, 0.25)"
+              stroke="rgba(0, 240, 255, 0.22)"
               strokeDasharray="3 3"
             />
             <text
               x={width - padRight + 6}
               y={cvdToY(0) + 3}
               fill="#94a3b8"
-              fontSize="9.5"
+              fontSize="10"
               fontFamily="SF Mono, JetBrains Mono, monospace"
             >
               $0
@@ -235,7 +249,7 @@ export const DerivativesStructureCard: React.FC<
               x={width - padRight + 6}
               y={padTop + 6}
               fill="#94a3b8"
-              fontSize="9.5"
+              fontSize="10"
               fontFamily="SF Mono, JetBrains Mono, monospace"
             >
               {formatCompactUsdSigned(maxCvd)}
@@ -244,60 +258,85 @@ export const DerivativesStructureCard: React.FC<
               d={cvdPath}
               fill="none"
               stroke={(cvd.netDeltaUsd ?? 0) >= 0 ? '#10b981' : '#f43f5e'}
-              strokeWidth={1.8}
+              strokeWidth={2}
             />
           </svg>
         </div>
       )}
 
-      {/* Swing-Derived Liquidation / Liquidity Pools */}
-      <div className="space-y-1.5">
-        <div className="text-[11px] font-medium text-slate-300">
-          關鍵止損 / 潛在清算流動性區間（依已確認 Wave High / Low 與當前 OI 推估）
+      {/* Template 2: Glowing Status Pill Grid for Swing-Derived BSL / SSL Liquidation Pools */}
+      <div className="pt-2.5 border-t border-cyan-400/15 space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-semibold text-slate-200">
+            BSL / SSL 潛在清算流動性區間
+          </span>
+          <span className="font-mono text-[10px] text-slate-400">
+            {liquidityClusters.length} 個推估區間 · 懸停看明細
+          </span>
         </div>
+
         {liquidityClusters.length === 0 ? (
-          <div className="rounded-lg border border-slate-800/80 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-400">
+          <div className="text-[11px] text-slate-500 py-1">
             近端 K 線未形成足夠明顯之波段止損高低點流動性池。
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-2 @lg:grid-cols-2 font-mono tabular-nums text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
             {liquidityClusters.map((pool) => {
               const isBuy = pool.side === 'BUY_SIDE_LIQ';
+              const estStr =
+                pool.estimatedClusterUsd !== null
+                  ? `估 ${formatCompactUsd(pool.estimatedClusterUsd)}`
+                  : `強度 ${pool.strengthScore}`;
               return (
-                <div
+                <span
                   key={pool.id}
-                  className="min-w-0 overflow-hidden flex items-center justify-between gap-2 rounded-lg border border-slate-800/90 bg-slate-950/85 px-3 py-2"
+                  className={`hud-skill-pill !px-3 !py-1 !text-[11px] ${
+                    isBuy ? 'hud-skill-pill-amber' : 'hud-skill-pill-on'
+                  }`}
+                  title={`${isBuy ? 'BSL 上方空單清算區' : 'SSL 下方多單清算區'} @ $${formatPrice(pool.price)} (${pool.distancePercent >= 0 ? '+' : ''}${pool.distancePercent}%)\n依據：${pool.basisLabel}\n推估規模：${estStr}`}
                 >
-                  <div className="min-w-0">
-                    <div
-                      className={`font-semibold truncate ${
-                        isBuy ? 'text-amber-300' : 'text-purple-300'
-                      }`}
-                    >
-                      {isBuy ? 'BSL 上方空單清算區' : 'SSL 下方多單清算區'} · $
-                      {formatPrice(pool.price)}
-                    </div>
-                    <div className="font-sans text-[10px] text-slate-400 truncate">
-                      {pool.basisLabel}
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-slate-200">
-                      {pool.distancePercent >= 0 ? '+' : ''}
-                      {pool.distancePercent}%
-                    </div>
-                    <div className="text-[10px] text-slate-400">
-                      {pool.estimatedClusterUsd !== null
-                        ? `估 ${formatCompactUsd(pool.estimatedClusterUsd)}`
-                        : `強度 ${pool.strengthScore}`}
-                    </div>
-                  </div>
-                </div>
+                  <span className={isBuy ? 'text-amber-300 font-bold' : 'text-purple-300 font-bold'}>
+                    {isBuy ? 'BSL' : 'SSL'}
+                  </span>
+                  <span className="text-slate-100 font-bold">
+                    ${formatPrice(pool.price)}
+                  </span>
+                  <span className="text-slate-300/85">
+                    ({pool.distancePercent >= 0 ? '+' : ''}
+                    {pool.distancePercent}%)
+                  </span>
+                  <span className="text-[10px] text-slate-400">
+                    · {estStr}
+                  </span>
+                </span>
               );
             })}
           </div>
         )}
       </div>
+
+      {/* Template 5: Slim Collapsible Intel Drawer for OI Interpretation & Pool Basis */}
+      <details className="hud-intel-drawer px-3 py-1.5 text-[11px]">
+        <summary className="cursor-pointer select-none flex items-center justify-between text-cyan-200/85 font-medium">
+          <span>OI 結構判讀與清算池推估依據</span>
+          <ChevronDown className="w-3.5 h-3.5 text-cyan-300/70" />
+        </summary>
+        <div className="mt-2 pt-2 border-t border-cyan-400/15 space-y-1.5 text-slate-300 leading-relaxed">
+          <div>
+            <span className="text-cyan-300 font-semibold mr-1.5">OI 判讀：</span>
+            {oiRegime.interpretationZh}
+          </div>
+          {liquidityClusters.length > 0 && (
+            <div className="text-[10px] text-slate-400 space-y-0.5 pt-1 border-t border-cyan-400/10">
+              {liquidityClusters.map((pool) => (
+                <div key={`note-${pool.id}`}>
+                  • {pool.side === 'BUY_SIDE_LIQ' ? 'BSL' : 'SSL'} ${formatPrice(pool.price)}：{pool.basisLabel}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </details>
     </div>
   );
 };

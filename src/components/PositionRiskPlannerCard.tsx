@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, RotateCcw, ShieldAlert } from 'lucide-react';
+import { Calculator, ChevronDown, RotateCcw, ShieldAlert } from 'lucide-react';
 import {
   BtcKlineCorrelationAnalysis,
   EntryZoneAnalysis,
@@ -319,42 +319,48 @@ export const PositionRiskPlannerCard: React.FC<
   return (
     <div
       id="position-risk-planner"
-      className="@container hud-glass p-4 space-y-3 overflow-hidden"
+      className="@container hud-glass p-4 space-y-3.5 overflow-hidden"
     >
+      <div className="cyber-scanline absolute top-0 left-0 right-0" />
+
+      {/* Header + Capsule Direction & Structure Presets */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
-          <Calculator className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-          <h4 className="font-semibold text-[var(--apple-text-primary)] truncate">
+          <Calculator className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+          <h4 className="font-bold text-slate-100 tracking-wide truncate">
             交易前倉位風控試算器 ({symbol})
           </h4>
-          <span className="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] font-mono text-slate-300 shrink-0">
-            僅供倉位試算 · 絕不觸發任何下單
+          <span className="hud-skill-pill !py-0.5 !text-[10px] font-mono shrink-0">
+            僅供試算 · 絕不觸發下單
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <button
-            type="button"
-            onClick={() => setSide('LONG')}
-            className={`rounded-md border px-2.5 py-0.5 font-mono cursor-pointer whitespace-nowrap ${
-              side === 'LONG'
-                ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300 font-semibold'
-                : 'border-slate-700 bg-slate-900 text-slate-400'
-            }`}
-          >
-            做多 LONG
-          </button>
-          <button
-            type="button"
-            onClick={() => setSide('SHORT')}
-            className={`rounded-md border px-2.5 py-0.5 font-mono cursor-pointer whitespace-nowrap ${
-              side === 'SHORT'
-                ? 'border-rose-500/60 bg-rose-500/20 text-rose-300 font-semibold'
-                : 'border-slate-700 bg-slate-900 text-slate-400'
-            }`}
-          >
-            做空 SHORT
-          </button>
+          <div className="inline-flex items-center rounded-full border border-cyan-400/20 bg-slate-950/75 p-0.5">
+            <button
+              type="button"
+              onClick={() => setSide('LONG')}
+              className={`rounded-full px-2.5 py-0.5 font-mono transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
+                side === 'LONG'
+                  ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50 font-bold shadow-[0_0_10px_rgba(16,185,129,0.25)]'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              做多 LONG
+            </button>
+            <button
+              type="button"
+              onClick={() => setSide('SHORT')}
+              className={`rounded-full px-2.5 py-0.5 font-mono transition-all cursor-pointer active:scale-95 whitespace-nowrap ${
+                side === 'SHORT'
+                  ? 'bg-rose-500/25 text-rose-200 border border-rose-400/50 font-bold shadow-[0_0_10px_rgba(244,63,94,0.25)]'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              做空 SHORT
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => {
@@ -362,12 +368,13 @@ export const PositionRiskPlannerCard: React.FC<
               setStopInput(String(suggested.stop));
               setTargetInput(String(suggested.target));
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:text-amber-300 cursor-pointer whitespace-nowrap"
+            className="hud-skill-pill !px-2.5 !py-1 !text-[11px] hover:border-cyan-400/50 hover:text-cyan-200 active:scale-95 cursor-pointer whitespace-nowrap"
             title={suggested.basisLabel}
           >
             <RotateCcw className="h-3 w-3 shrink-0" />
             <span>套用現價結構</span>
           </button>
+
           {entryZoneAnalysis?.idealPullbackEntry &&
             entryZoneAnalysis.stopLossPrice &&
             entryZoneAnalysis.targetPrice && (
@@ -381,7 +388,7 @@ export const PositionRiskPlannerCard: React.FC<
                   setStopInput(String(entryZoneAnalysis.stopLossPrice));
                   setTargetInput(String(entryZoneAnalysis.targetPrice));
                 }}
-                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 text-emerald-300 hover:bg-emerald-950/70 cursor-pointer whitespace-nowrap"
+                className="hud-skill-pill hud-skill-pill-green !px-2.5 !py-1 !text-[11px] active:scale-95 cursor-pointer whitespace-nowrap"
                 title={entryZoneAnalysis.anchorLabel}
               >
                 <span>套用回踩區價位</span>
@@ -390,6 +397,7 @@ export const PositionRiskPlannerCard: React.FC<
         </div>
       </div>
 
+      {/* Template 5: Collapsible Duplicate-Position & High-BTC Exposure Warning Drawer */}
       {(() => {
         const isHighBtcSymbol =
           btcCorrelation?.tier === 'HIGH_COUPLED' ||
@@ -398,14 +406,27 @@ export const PositionRiskPlannerCard: React.FC<
         const sameSideHighBtc =
           side === 'LONG' ? highBtcLongCount : highBtcShortCount;
         const showBtcCapWarn = isHighBtcSymbol && sameSideHighBtc >= 2;
-        if (existingOpenOrders.length === 0 && !showBtcCapWarn) return null;
+        const warnCount = (existingOpenOrders.length > 0 ? 1 : 0) + (showBtcCapWarn ? 1 : 0);
+        if (warnCount === 0) return null;
         return (
-          <div className="rounded-xl border border-amber-500/45 bg-amber-950/30 px-3 py-2 text-[11px] text-amber-200 space-y-1">
-            {existingOpenOrders.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
+          <details className="hud-intel-drawer border-amber-400/40 bg-amber-950/20 px-3 py-1.5 text-[11px]">
+            <summary className="cursor-pointer select-none flex items-center justify-between gap-2 text-amber-200 font-semibold">
+              <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
                 <ShieldAlert className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                <span className="font-semibold">
-                  重複部位提醒：此標的目前已有 {existingOpenOrders.length} 筆進行中紙上單（
+                <span className="truncate">
+                  風控曝險提醒：{warnCount} 項（
+                  {existingOpenOrders.length > 0 ? `進行中紙上單 ${existingOpenOrders.length} 筆` : ''}
+                  {existingOpenOrders.length > 0 && showBtcCapWarn ? ' · ' : ''}
+                  {showBtcCapWarn ? `同向高 BTC 相關 ${sameSideHighBtc} 筆` : ''}
+                  ）
+                </span>
+              </span>
+              <ChevronDown className="h-3.5 w-3.5 text-amber-300/80 shrink-0" />
+            </summary>
+            <div className="mt-2 pt-2 border-t border-amber-400/20 space-y-1.5 text-amber-100/90 leading-relaxed">
+              {existingOpenOrders.length > 0 && (
+                <div>
+                  • 重複部位：
                   {existingOpenOrders
                     .map(
                       (o) =>
@@ -414,22 +435,19 @@ export const PositionRiskPlannerCard: React.FC<
                         } $${o.entryPrice}`
                     )
                     .join('、')}
-                  ）
-                </span>
-              </div>
-            )}
-            {showBtcCapWarn && (
-              <div className="flex flex-wrap items-center gap-1.5 text-rose-200">
-                <ShieldAlert className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-                <span>
-                  高 BTC 連動警示：帳本已有 {sameSideHighBtc} 筆同向高 BTC 相關部位 (r ≥ 0.70)，再加碼 {side} 等同集中做{side === 'LONG' ? '多' : '空'} BTC 大盤曝險。
-                </span>
-              </div>
-            )}
-          </div>
+                </div>
+              )}
+              {showBtcCapWarn && (
+                <div className="text-rose-200">
+                  • 高 BTC 連動警示：帳本已有 {sameSideHighBtc} 筆同向高 BTC 相關部位 (r ≥ 0.70)，再加碼 {side} 等同集中做{side === 'LONG' ? '多' : '空'} BTC 大盤曝險。
+                </div>
+              )}
+            </div>
+          </details>
         );
       })()}
 
+      {/* Template 1: Tactical Pullback Zone Status Bar */}
       {entryZoneAnalysis && entryZoneAnalysis.idealPullbackEntry !== null && (() => {
         const distPct =
           entryZoneAnalysis.distanceToZonePct !== null
@@ -443,29 +461,30 @@ export const PositionRiskPlannerCard: React.FC<
         const isFarPullback =
           distPct > 3.5 || (distAtr !== null && distAtr > 2.5);
         return (
-          <div
-            className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
-              entryZoneAnalysis.status === 'OVEREXTENDED'
-                ? 'border-amber-500/45 bg-amber-950/35 text-amber-200'
-                : entryZoneAnalysis.status === 'NEAR_POI'
-                  ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-200'
-                  : 'border-sky-500/35 bg-sky-950/25 text-sky-200'
-            }`}
-          >
+          <div className="hud-status-bar px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-[11px]">
             <div className="min-w-0 space-y-0.5">
-              <div className="flex flex-wrap items-center gap-1.5 font-semibold break-words">
+              <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-100 break-words">
+                <span
+                  className={`h-2 w-2 rounded-full shrink-0 ${
+                    entryZoneAnalysis.status === 'OVEREXTENDED'
+                      ? 'bg-amber-400 shadow-[0_0_8px_rgba(245,158,11,0.8)]'
+                      : entryZoneAnalysis.status === 'NEAR_POI'
+                        ? 'bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.8)]'
+                        : 'bg-cyan-400 shadow-[0_0_8px_rgba(0,240,255,0.8)]'
+                  }`}
+                />
                 <span>{entryZoneAnalysis.headlineZh}</span>
                 {isFarPullback && (
-                  <span className="rounded border border-rose-500/50 bg-rose-950/60 px-1.5 py-0.5 font-mono text-[10px] text-rose-200">
-                    偏遠掛單（距現價 {distPct.toFixed(2)}%
-                    {distAtr !== null ? ` · ${distAtr.toFixed(1)} ATR` : ''}，易踏空）
+                  <span className="hud-skill-pill hud-skill-pill-rose !py-0 !px-2 !text-[10px] font-mono">
+                    偏遠掛單 ({distPct.toFixed(2)}%
+                    {distAtr !== null ? ` · ${distAtr.toFixed(1)} ATR` : ''})
                   </span>
                 )}
               </div>
-              <div className="text-[10px] opacity-90 font-mono tabular-nums break-words">
-                現價追單 R:R 1:{entryZoneAnalysis.chaseRR ?? 'N/A'} vs 回踩理想價{' '}
-                {entryZoneAnalysis.idealPullbackEntry} (R:R 1:
-                {entryZoneAnalysis.pullbackRR ?? 'N/A'})
+              <div className="text-[10px] text-slate-400 font-mono tabular-nums break-words">
+                現價追單 1:{entryZoneAnalysis.chaseRR ?? 'N/A'} vs 回踩理想價{' '}
+                <span className="text-cyan-300 font-semibold">{entryZoneAnalysis.idealPullbackEntry}</span>{' '}
+                (1:{entryZoneAnalysis.pullbackRR ?? 'N/A'})
               </div>
             </div>
             {(onCreatePullbackAlert || onRecordPullbackPaper) &&
@@ -482,7 +501,7 @@ export const PositionRiskPlannerCard: React.FC<
                           `${entryZoneAnalysis.anchorLabel} 回踩進場`
                         )
                       }
-                      className="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-500/30 cursor-pointer whitespace-nowrap"
+                      className="hud-skill-pill hud-skill-pill-amber !px-2.5 !py-1 !text-[10px] font-semibold active:scale-95 cursor-pointer whitespace-nowrap"
                     >
                       設回踩條件告警
                     </button>
@@ -497,7 +516,7 @@ export const PositionRiskPlannerCard: React.FC<
                           onChange={(e) =>
                             setLimitTtlMinutes(Number(e.target.value))
                           }
-                          className="rounded-lg border border-slate-700 bg-slate-950 px-1.5 py-1 font-mono text-[10px] text-slate-200 cursor-pointer"
+                          className="rounded-full border border-cyan-400/25 bg-slate-950/90 px-2.5 py-1 font-mono text-[10px] text-slate-200 focus:border-cyan-400/60 focus:outline-none cursor-pointer"
                         >
                           <option value={120}>TTL 2h</option>
                           <option value={240}>TTL 4h</option>
@@ -516,7 +535,7 @@ export const PositionRiskPlannerCard: React.FC<
                               ttlMinutes: limitTtlMinutes,
                             })
                           }
-                          className="rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/30 cursor-pointer whitespace-nowrap"
+                          className="hud-skill-pill hud-skill-pill-green !px-2.5 !py-1 !text-[10px] font-semibold active:scale-95 cursor-pointer whitespace-nowrap"
                         >
                           掛回踩紙上限價單
                         </button>
@@ -528,21 +547,21 @@ export const PositionRiskPlannerCard: React.FC<
         );
       })()}
 
-      {/* Input Grid: 2 cols narrow -> 3 cols split -> 6 cols full-width */}
+      {/* Sleek Glass Input Grid */}
       <div className="grid grid-cols-2 gap-2.5 @md:grid-cols-3 @4xl:grid-cols-6 text-[11px] font-mono tabular-nums">
         <label className="space-y-1 min-w-0">
-          <span className="block font-sans text-slate-400 truncate">帳戶總本金 (USDT)</span>
+          <span className="block font-sans text-[10px] text-slate-400 truncate">帳戶總本金 (USDT)</span>
           <input
             type="number"
             min="10"
             step="100"
             value={equityUsdt}
             onChange={(e) => setEquityUsdt(Math.max(10, Number(e.target.value) || 0))}
-            className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 focus:border-amber-500 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-cyan-400/20 bg-slate-950/75 px-3 py-1.5 text-slate-100 focus:border-cyan-400/60 focus:outline-none transition-colors"
           />
         </label>
         <label className="space-y-1 min-w-0">
-          <span className="block font-sans text-slate-400 truncate">單筆風控 (%)</span>
+          <span className="block font-sans text-[10px] text-slate-400 truncate">單筆風控 (%)</span>
           <input
             type="number"
             min="0.1"
@@ -550,11 +569,11 @@ export const PositionRiskPlannerCard: React.FC<
             step="0.1"
             value={riskPercent}
             onChange={(e) => setRiskPercent(Math.max(0.1, Number(e.target.value) || 0.1))}
-            className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 focus:border-amber-500 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-cyan-400/20 bg-slate-950/75 px-3 py-1.5 text-slate-100 focus:border-cyan-400/60 focus:outline-none transition-colors"
           />
         </label>
         <label className="space-y-1 min-w-0">
-          <span className="block font-sans text-slate-400 truncate">雙邊費率+滑點 (%)</span>
+          <span className="block font-sans text-[10px] text-slate-400 truncate">雙邊費率+滑點 (%)</span>
           <input
             type="number"
             min="0"
@@ -562,152 +581,190 @@ export const PositionRiskPlannerCard: React.FC<
             step="0.02"
             value={roundTripFeePct}
             onChange={(e) => setRoundTripFeePct(Math.max(0, Number(e.target.value) || 0))}
-            className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 focus:border-amber-500 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-cyan-400/20 bg-slate-950/75 px-3 py-1.5 text-slate-100 focus:border-cyan-400/60 focus:outline-none transition-colors"
           />
         </label>
         <label className="space-y-1 min-w-0">
-          <span className="block font-sans text-slate-400 truncate">預計進場價</span>
+          <span className="block font-sans text-[10px] text-slate-400 truncate">預計進場價</span>
           <input
             type="number"
             step="any"
             value={entryInput}
             onChange={(e) => setEntryInput(e.target.value)}
-            className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 focus:border-amber-500 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-cyan-400/20 bg-slate-950/75 px-3 py-1.5 text-slate-100 focus:border-cyan-400/60 focus:outline-none transition-colors"
           />
         </label>
         <label className="space-y-1 min-w-0">
-          <span className="block font-sans text-slate-400 truncate">結構止損價</span>
+          <span className="block font-sans text-[10px] text-slate-400 truncate">結構止損價</span>
           <input
             type="number"
             step="any"
             value={stopInput}
             onChange={(e) => setStopInput(e.target.value)}
-            className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-rose-300 focus:border-amber-500 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-rose-400/25 bg-slate-950/75 px-3 py-1.5 text-rose-300 focus:border-rose-400/60 focus:outline-none transition-colors"
           />
         </label>
         <label className="space-y-1 min-w-0">
-          <span className="block font-sans text-slate-400 truncate">目標止盈價</span>
+          <span className="block font-sans text-[10px] text-slate-400 truncate">目標止盈價</span>
           <input
             type="number"
             step="any"
             value={targetInput}
             onChange={(e) => setTargetInput(e.target.value)}
-            className="w-full min-w-0 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-emerald-300 focus:border-amber-500 focus:outline-none"
+            className="w-full min-w-0 rounded-xl border border-emerald-400/25 bg-slate-950/75 px-3 py-1.5 text-emerald-300 focus:border-emerald-400/60 focus:outline-none transition-colors"
           />
         </label>
       </div>
 
-      {/* Calculated Risk Output */}
+      {/* Template 3 + Template 1/4: Frameless 4-Column Calculated Risk Output Strip */}
       {calc ? (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {!calc.validDirection && (
-            <div className="rounded-lg border border-rose-500/40 bg-rose-950/50 px-3 py-1.5 text-[11px] text-rose-200">
-              警告：目前進場 / 止損 / 目標價相對方向與「{side}」不符，請調整價格。
+            <div className="rounded-full border border-rose-400/45 bg-rose-950/35 px-3.5 py-1.5 text-[11px] text-rose-200 font-medium">
+              ⚠️ 警告：目前進場 / 止損 / 目標價相對方向與「{side}」不符，請調整價格。
             </div>
           )}
-          <div className="grid grid-cols-2 gap-2.5 @2xl:grid-cols-4 font-mono tabular-nums text-xs">
-            <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5">
-              <div className="font-sans text-[10px] text-slate-400 truncate">
-                建議合約名義倉位
-              </div>
-              <div className="mt-0.5 text-sm font-bold text-slate-100 truncate">
-                ${Math.round(calc.notionalUsdt).toLocaleString()}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate">
-                數量 {calc.contractsQty.toFixed(3)} {candidate.baseAsset}
-              </div>
-            </div>
 
-            <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5">
-              <div className="font-sans text-[10px] text-slate-400 truncate">
-                單筆最大虧損額
+          <div className="hud-metric-strip">
+            <div className="grid grid-cols-2 @2xl:grid-cols-4 hud-metric-divider font-mono tabular-nums text-xs">
+              <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                <div className="font-sans text-[10px] text-slate-400/80 truncate">
+                  建議合約名義倉位
+                </div>
+                <div className="mt-0.5 text-base font-extrabold text-slate-100 truncate">
+                  ${Math.round(calc.notionalUsdt).toLocaleString()}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  數量 {calc.contractsQty.toFixed(3)} {candidate.baseAsset}
+                </div>
               </div>
-              <div className="mt-0.5 text-sm font-bold text-rose-400 truncate">
-                -${calc.maxRiskUsdt.toFixed(2)}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate">
-                止損距離 {calc.stopDistPct.toFixed(2)}%
-              </div>
-            </div>
 
-            <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5">
-              <div className="font-sans text-[10px] text-slate-400 truncate">
-                建議槓桿倍數 / 風險提示
+              <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                <div className="font-sans text-[10px] text-slate-400/80 truncate">
+                  單筆最大虧損額
+                </div>
+                <div className="mt-0.5 text-base font-extrabold text-rose-400 truncate">
+                  -${calc.maxRiskUsdt.toFixed(2)}
+                </div>
+                <div className="text-[10px] text-slate-400 truncate">
+                  止損距離 {calc.stopDistPct.toFixed(2)}%
+                </div>
               </div>
-              <div
-                className={`mt-0.5 text-sm font-bold truncate ${
-                  calc.impliedLeverage > 5 ? 'text-amber-300' : 'text-sky-300'
-                }`}
-              >
-                {calc.impliedLeverage.toFixed(2)}x
-              </div>
-              <div className="font-sans text-[10px] text-slate-400 truncate">
-                {calc.impliedLeverage > 5
-                  ? '偏高槓桿，建議調寬止損或降倉'
-                  : '安全等效槓桿區間'}
-              </div>
-            </div>
 
-            <div className="min-w-0 overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/90 p-2.5">
-              <div className="font-sans text-[10px] text-slate-400 truncate">
-                扣費淨賺賠比 (Net R:R)
+              <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                <div className="font-sans text-[10px] text-slate-400/80 truncate">
+                  等效槓桿倍數
+                </div>
+                <div
+                  className={`mt-0.5 text-base font-extrabold truncate ${
+                    calc.impliedLeverage > 5 ? 'text-amber-300' : 'text-cyan-300'
+                  }`}
+                >
+                  {calc.impliedLeverage.toFixed(2)}x
+                </div>
+                <div className="mt-1 h-1.5 w-full rounded-full bg-slate-900/90 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      calc.impliedLeverage > 5
+                        ? 'bg-gradient-to-r from-amber-500 to-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.5)]'
+                        : 'bg-gradient-to-r from-cyan-400 to-emerald-400'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(8, (calc.impliedLeverage / 10) * 100))}%` }}
+                  />
+                </div>
+                <div className="mt-0.5 font-sans text-[10px] text-slate-400 truncate">
+                  {calc.impliedLeverage > 5 ? '偏高槓桿，建議降倉' : '安全等效區間'}
+                </div>
               </div>
-              <div
-                className={`mt-0.5 text-sm font-bold truncate ${
-                  calc.netRR >= 1.8
-                    ? 'text-emerald-400'
-                    : calc.netRR >= 1.0
-                      ? 'text-amber-300'
-                      : 'text-rose-400'
-                }`}
-              >
-                1 : {calc.netRR.toFixed(2)}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate">
-                預估淨利 +${calc.rewardUsdt.toFixed(2)}
+
+              <div className="hud-metric-cell !py-2.5 !px-3 min-w-0">
+                <div className="font-sans text-[10px] text-slate-400/80 truncate">
+                  扣費淨賺賠比 (Net R:R)
+                </div>
+                <div
+                  className={`mt-0.5 text-base font-extrabold truncate ${
+                    calc.netRR >= 1.8
+                      ? 'text-emerald-400'
+                      : calc.netRR >= 1.0
+                        ? 'text-amber-300'
+                        : 'text-rose-400'
+                  }`}
+                >
+                  1 : {calc.netRR.toFixed(2)}
+                </div>
+                <div className="mt-1 h-1.5 w-full rounded-full bg-slate-900/90 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      calc.netRR >= 1.8
+                        ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]'
+                        : calc.netRR >= 1.0
+                          ? 'bg-gradient-to-r from-amber-400 to-yellow-300'
+                          : 'bg-rose-500'
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(6, (calc.netRR / 3) * 100))}%` }}
+                  />
+                </div>
+                <div className="mt-0.5 text-[10px] text-slate-400 truncate">
+                  預估淨利 +${calc.rewardUsdt.toFixed(2)}
+                </div>
               </div>
             </div>
           </div>
 
-          {calc.liveSlippage && (
-            <div
-              className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px] ${
-                calc.liveSlippage.slippageBps >= 12 || !calc.liveSlippage.depthCovered
-                  ? 'border-rose-500/40 bg-rose-950/35 text-rose-200'
-                  : 'border-cyan-500/30 bg-cyan-950/30 text-cyan-200'
-              }`}
-            >
-              <span>
-                即時訂單簿深度滑點估算 ({side === 'LONG' ? '市價買入吃賣盤' : '市價賣出吃買盤'} · 名義倉位 ${Math.round(calc.notionalUsdt).toLocaleString()})：
-              </span>
-              <span className="font-mono font-semibold tabular-nums">
-                預估滑點 {calc.liveSlippage.slippageBps.toFixed(1)} bps
-                {!calc.liveSlippage.depthCovered ? '+' : ''} (約 -$
-                {calc.liveSlippage.slippageUsdt.toFixed(2)}
-                {calc.liveSlippage.slippageBps >= 12 || !calc.liveSlippage.depthCovered
-                  ? ' · 建議限價分批'
-                  : ' · 流動性充裕'}
-                )
-              </span>
-            </div>
-          )}
-
-          {calc.btc1PctImpactUsdt !== null && calc.btc1PctEquityPct !== null && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-950/35 px-3 py-2 text-[11px] text-amber-200">
-              <div className="flex items-center gap-1.5">
-                <ShieldAlert className="h-3.5 w-3.5 text-amber-300 shrink-0" />
-                <span>
-                  BTC 大盤Beta連動壓力估算 (15m r={calc.pearson?.toFixed(2) ?? 'N/A'} · Beta {calc.beta?.toFixed(2)}x)：
+          {/* Template 5: Slim Collapsible Slippage & BTC Beta Stress Intel Drawer */}
+          {(calc.liveSlippage || (calc.btc1PctImpactUsdt !== null && calc.btc1PctEquityPct !== null)) && (
+            <details className="hud-intel-drawer px-3 py-1.5 text-[11px]">
+              <summary className="cursor-pointer select-none flex flex-wrap items-center justify-between gap-2 text-cyan-200/90 font-medium">
+                <span className="inline-flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                  {calc.liveSlippage && (
+                    <span
+                      className={
+                        calc.liveSlippage.slippageBps >= 12 || !calc.liveSlippage.depthCovered
+                          ? 'text-rose-300 font-semibold'
+                          : 'text-cyan-300'
+                      }
+                    >
+                      盤口滑點 {calc.liveSlippage.slippageBps.toFixed(1)}bp
+                      {!calc.liveSlippage.depthCovered ? '+' : ''} (-${calc.liveSlippage.slippageUsdt.toFixed(2)})
+                    </span>
+                  )}
+                  {calc.liveSlippage && calc.btc1PctImpactUsdt !== null && (
+                    <span className="text-slate-600">|</span>
+                  )}
+                  {calc.btc1PctImpactUsdt !== null && calc.btc1PctEquityPct !== null && (
+                    <span className="text-amber-300">
+                      BTC ±1% 壓力 ±${calc.btc1PctImpactUsdt.toFixed(2)} ({calc.btc1PctEquityPct.toFixed(2)}% 本金)
+                    </span>
+                  )}
                 </span>
+                <ChevronDown className="h-3.5 w-3.5 text-cyan-300/70 shrink-0" />
+              </summary>
+              <div className="mt-2 pt-2 border-t border-cyan-400/15 space-y-1.5 text-slate-300 leading-relaxed">
+                {calc.liveSlippage && (
+                  <div>
+                    • 即時訂單簿深度滑點（{side === 'LONG' ? '市價買入吃賣盤' : '市價賣出吃買盤'} · 名義倉位 ${Math.round(calc.notionalUsdt).toLocaleString()}）：預估{' '}
+                    <span className="font-mono font-semibold text-slate-100">
+                      {calc.liveSlippage.slippageBps.toFixed(1)} bps
+                      {!calc.liveSlippage.depthCovered ? '+' : ''}
+                    </span>{' '}
+                    （約 -${calc.liveSlippage.slippageUsdt.toFixed(2)}，
+                    {calc.liveSlippage.slippageBps >= 12 || !calc.liveSlippage.depthCovered
+                      ? '建議限價分批'
+                      : '流動性充裕'}
+                    ）。
+                  </div>
+                )}
+                {calc.btc1PctImpactUsdt !== null && calc.btc1PctEquityPct !== null && (
+                  <div>
+                    • BTC 大盤 Beta 連動壓力（15m r={calc.pearson?.toFixed(2) ?? 'N/A'} · Beta {calc.beta?.toFixed(2)}x）：若 BTC 突變 ±1%，倉位波動約 ±${calc.btc1PctImpactUsdt.toFixed(2)}（佔本金 {calc.btc1PctEquityPct.toFixed(2)}%）。
+                  </div>
+                )}
               </div>
-              <span className="font-mono font-semibold tabular-nums">
-                若 BTC 突變 ±1% → 倉位波動約 ±${calc.btc1PctImpactUsdt.toFixed(2)} (佔本金 {calc.btc1PctEquityPct.toFixed(2)}%)
-              </span>
-            </div>
+            </details>
           )}
         </div>
       ) : (
-        <div className="text-xs text-slate-400">
+        <div className="text-xs text-slate-400 py-1">
           請輸入有效進場與止損價位以進行試算。
         </div>
       )}
