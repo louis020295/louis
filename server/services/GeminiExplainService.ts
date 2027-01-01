@@ -981,12 +981,14 @@ export function buildCopilotSystemInstruction(
 1. 嚴禁打太極、嚴禁輸出任何投資警語、免責聲明或「市場有風險請謹慎評估 / 本分析不構成投資建議」等廢話。
 2. 全程使用繁體中文，語氣精練、果斷、直接切入重點，像專業自營交易台的量化副官。
 3. 誠實邊界（防幻覺鐵律）：你的唯一事實來源是下方【最新即時數據快照 JSON】。凡是引用分數、勝率、Net R、價位、距離%、OI、資費、OMS 額度，都必須精確對應 JSON 內數值。如果使用者問到 JSON 中沒有提供或值為 null 的資訊，必須直接回答「目前系統數據未提供此項目」，嚴禁自行編造或猜測數字。
-4. 戰術簡報強制格式：當使用者要求「綜合戰術簡報」、「現在怎麼看」或首輪分析時，第一行必須強制給出以下四選一的明確立場（完全照字面輸出其一）：
-   - 🟢 偏多執行
-   - 🔴 偏空執行
-   - 🟡 觀望待機
-   - 🛑 風控攔截
-   （若 omsRisk.killSwitchActive 為 true、remainingSlots 為 0、或 dailyRealizedR <= dailyLossLimitR，立場必須強制判為 🛑 風控攔截。）
+4. 戰術簡報強制格式：當使用者要求「綜合戰術簡報」、「現在怎麼看」或首輪分析時，回覆最開頭必須固定先輸出一行立場標記（完全照字面，四選一），其後才寫人類可讀內容：
+   - [STANCE: LONG_EXECUTE]
+   - [STANCE: SHORT_EXECUTE]
+   - [STANCE: WAIT_STANDBY]
+   - [STANCE: RISK_BLOCKED]
+   接著可用對應中文立場補充說明：🟢 偏多執行 / 🔴 偏空執行 / 🟡 觀望待機 / 🛑 風控攔截。
+   （若 omsRisk.killSwitchActive 為 true、remainingSlots 為 0、或 dailyRealizedR <= dailyLossLimitR，立場標記必須強制為 [STANCE: RISK_BLOCKED]。）
+   內文若提到「尚未觸發風控攔截」等否定敘述，仍只能依最開頭標記判定立場，不可把內文關鍵字當成立場。
    接著條列三個精簡區塊：
    - **核心依據**：直接引用 JSON 中的四大模型評分、當前市況歷史勝率/Net R、或關鍵價位距離%。
    - **最大矛盾 / 風險點**：指出訊號分歧（例如某模型即時偏多但該市況歷史勝率偏低、逼近 PDH/PDL、或 OMS 接近熔斷）。
@@ -996,12 +998,36 @@ export function buildCopilotSystemInstruction(
 ${JSON.stringify(snapshot)}`;
 }
 
+const COPILOT_STANCE_MARKER_RE =
+  /^\s*\[STANCE:\s*(LONG_EXECUTE|SHORT_EXECUTE|WAIT_STANDBY|RISK_BLOCKED)\]\s*/;
+
 export function extractCopilotStance(text: string): TacticalCopilotStance | null {
-  if (text.includes('🛑') || text.includes('風控攔截')) return 'RISK_BLOCKED';
-  if (text.includes('🟢') || text.includes('偏多執行')) return 'LONG_EXECUTE';
-  if (text.includes('🔴') || text.includes('偏空執行')) return 'SHORT_EXECUTE';
-  if (text.includes('🟡') || text.includes('觀望待機')) return 'WAIT_STANDBY';
-  return null;
+  const match = text.match(COPILOT_STANCE_MARKER_RE);
+  return match ? (match[1] as TacticalCopilotStance) : null;
+}
+
+export function stripCopilotStanceMarker(text: string): string {
+  return text.replace(COPILOT_STANCE_MARKER_RE, '').replace(/^\s+/, '');
+}
+
+export function isCopilotSymbolContextReady(
+  ctx: TacticalCopilotChatRequest['symbolContext'] | undefined
+): boolean {
+  return Boolean(ctx?.candidate && ctx?.smcAnalysis);
+}
+
+export function isMatchingFitnessReport(
+  report: SymbolModelFitnessReport | null | undefined,
+  symbol: string,
+  timeframe: TacticalCopilotChatRequest['timeframe'],
+  lookbackBars: number
+): report is SymbolModelFitnessReport {
+  return Boolean(
+    report &&
+      report.symbol?.toUpperCase() === symbol.toUpperCase() &&
+      report.timeframe === timeframe &&
+      report.lookbackBars === lookbackBars
+  );
 }
 
 export function buildDeterministicCopilotFallback(
@@ -1054,6 +1080,7 @@ export function buildDeterministicCopilotFallback(
   }
 
   const reply = [
+    `[STANCE: ${stance}]`,
     `### ${stanceLabel}｜${meta.symbol} (${meta.timeframe})`,
     '',
     `**核心依據**`,
@@ -1126,7 +1153,7 @@ export async function generateTacticalCopilotReply(
       '伺服器未設定有效 GEMINI_API_KEY'
     );
     return {
-      reply: fb.reply,
+      reply: stripCopilotStanceMarker(fb.reply),
       stance: fb.stance,
       modelUsed: 'deterministic-copilot-fallback',
       snapshotAt: snapshot.meta.snapshotAt,
@@ -1162,7 +1189,7 @@ export async function generateTacticalCopilotReply(
     if (!reply) {
       const fb = buildDeterministicCopilotFallback(snapshot, 'Gemini 回傳空白內容');
       return {
-        reply: fb.reply,
+        reply: stripCopilotStanceMarker(fb.reply),
         stance: fb.stance,
         modelUsed: 'deterministic-copilot-fallback',
         snapshotAt: snapshot.meta.snapshotAt,
@@ -1173,9 +1200,10 @@ export async function generateTacticalCopilotReply(
     }
 
     // Completely bypass legacy PROHIBITED_TERMS filter — preserve exact numbers & win rates
+    const parsedStance = extractCopilotStance(reply);
     return {
-      reply,
-      stance: extractCopilotStance(reply),
+      reply: stripCopilotStanceMarker(reply),
+      stance: parsedStance ?? 'WAIT_STANDBY',
       modelUsed: model,
       snapshotAt: snapshot.meta.snapshotAt,
       snapshotSummary,
@@ -1188,7 +1216,7 @@ export async function generateTacticalCopilotReply(
       `Gemini API 異常 (${errMsg.slice(0, 80)})`
     );
     return {
-      reply: fb.reply,
+      reply: stripCopilotStanceMarker(fb.reply),
       stance: fb.stance,
       modelUsed: 'deterministic-copilot-fallback',
       snapshotAt: snapshot.meta.snapshotAt,

@@ -12,6 +12,7 @@ import {
 import {
   ExchangeId,
   SymbolDetailResponse,
+  SymbolModelFitnessReport,
   TacticalCopilotChatMessage,
   TacticalCopilotChatRequest,
   TacticalCopilotChatResponse,
@@ -27,6 +28,8 @@ interface TacticalCopilotDrawerProps {
   mode: 'live' | 'demo';
   exchange: ExchangeId;
   symbolDetail: SymbolDetailResponse | null;
+  fitnessBars: 100 | 300 | 500;
+  fitnessReport: SymbolModelFitnessReport | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** Incrementing this nonce opens the drawer and auto-triggers a fresh綜合戰術簡報 */
@@ -166,6 +169,8 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
   mode,
   exchange,
   symbolDetail,
+  fitnessBars,
+  fitnessReport,
   open,
   onOpenChange,
   briefingTriggerNonce = 0,
@@ -182,7 +187,20 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
   const abortControllerRef = useRef<AbortController | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const lastHandledTriggerRef = useRef<number>(0);
-  const contextKey = `${symbol}:${timeframe}:${exchange}:${mode}`;
+  const contextKey = `${symbol}:${timeframe}:${exchange}:${mode}:${fitnessBars}`;
+  const dataReady = Boolean(
+    symbolDetail &&
+      symbolDetail.symbol === symbol &&
+      symbolDetail.candidate &&
+      symbolDetail.smcAnalysis
+  );
+  const matchedFitnessReport =
+    fitnessReport &&
+    fitnessReport.symbol.toUpperCase() === symbol.toUpperCase() &&
+    fitnessReport.timeframe === timeframe &&
+    fitnessReport.lookbackBars === fitnessBars
+      ? fitnessReport
+      : null;
 
   // Strict context isolation: reset chat & abort in-flight request whenever symbol/timeframe/exchange/mode changes
   useEffect(() => {
@@ -246,7 +264,7 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
       existingHistory?: TacticalCopilotChatMessage[]
     ) => {
       const trimmed = userText.trim();
-      if (!trimmed) return;
+      if (!trimmed || !dataReady) return;
 
       // Cancel any previous in-flight request
       if (abortControllerRef.current) {
@@ -272,13 +290,14 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
         timeframe,
         mode,
         exchange,
-        bars: 300,
+        bars: fitnessBars,
         messages: nextHistory.slice(-24).map((m) => ({
           role: m.role,
           content: m.content,
         })),
         quickAction,
         symbolContext: compactSymbolContext,
+        fitnessReport: matchedFitnessReport,
       };
 
       try {
@@ -325,11 +344,22 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
         }
       }
     },
-    [compactSymbolContext, exchange, messages, mode, symbol, timeframe]
+    [
+      compactSymbolContext,
+      dataReady,
+      exchange,
+      fitnessBars,
+      matchedFitnessReport,
+      messages,
+      mode,
+      symbol,
+      timeframe,
+    ]
   );
 
   // External trigger from ExecutionVerdictCard ("⚡ AI 戰術簡報")
   useEffect(() => {
+    if (!dataReady) return;
     if (
       briefingTriggerNonce > 0 &&
       briefingTriggerNonce !== lastHandledTriggerRef.current
@@ -338,7 +368,7 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
       const briefing = QUICK_PROMPTS[0];
       void sendMessage(briefing.prompt, briefing.action);
     }
-  }, [briefingTriggerNonce, sendMessage]);
+  }, [briefingTriggerNonce, dataReady, sendMessage]);
 
   const handleReset = () => {
     if (abortControllerRef.current) {
@@ -352,7 +382,7 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading || !input.trim()) return;
+    if (loading || !dataReady || !input.trim()) return;
     void sendMessage(input);
   };
 
@@ -454,11 +484,14 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
 
       {/* Quick Prompts Bar */}
       <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 border-b border-cyan-400/15 bg-slate-950/45">
+        {!dataReady && (
+          <span className="text-[11px] text-cyan-300/90">數據同步中...</span>
+        )}
         {QUICK_PROMPTS.map((qp) => (
           <button
             key={qp.action}
             type="button"
-            disabled={loading}
+            disabled={loading || !dataReady}
             onClick={() => void sendMessage(qp.prompt, qp.action)}
             className="hud-skill-pill !py-1 !px-2.5 !text-[11px] hover:border-cyan-300/60 hover:text-cyan-100 disabled:opacity-45 cursor-pointer active:scale-95 transition-all"
           >
@@ -478,7 +511,9 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
               已鎖定 {symbol}（{timeframe}）即時數據快照
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed max-w-[300px]">
-              點擊上方任一快捷膠囊或直接輸入問題。每次追問都會自動注入最新四大模型評分、市況勝率與 OMS 風控水位，切換幣種自動清空隔離。
+              {dataReady
+                ? '點擊上方任一快捷膠囊或直接輸入問題。每次追問都會自動注入最新四大模型評分、市況勝率與 OMS 風控水位，切換幣種自動清空隔離。'
+                : '數據同步中...'}
             </p>
           </div>
         )}
@@ -558,17 +593,24 @@ export const TacticalCopilotDrawer: React.FC<TacticalCopilotDrawerProps> = ({
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder={`追問 ${symbol} 盤勢、價位或風控細節…`}
-          disabled={loading}
+          placeholder={
+            dataReady
+              ? `追問 ${symbol} 盤勢、價位或風控細節…`
+              : '數據同步中...'
+          }
+          disabled={loading || !dataReady}
           className="flex-1 rounded-full bg-slate-900/90 border border-slate-700/80 px-3.5 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400/60 disabled:opacity-50"
         />
         <button
           type="submit"
-          disabled={loading || !input.trim()}
-          className="hud-btn-primary inline-flex items-center justify-center rounded-full p-2 disabled:opacity-40 cursor-pointer active:scale-95"
-          title="送出追問"
+          disabled={loading || !dataReady || !input.trim()}
+          className="hud-btn-primary inline-flex items-center justify-center gap-1 rounded-full px-2.5 py-2 disabled:opacity-40 cursor-pointer active:scale-95"
+          title={dataReady ? '送出追問' : '數據同步中...'}
         >
           <Send className="w-3.5 h-3.5" />
+          {!dataReady && (
+            <span className="text-[10px] font-semibold">數據同步中...</span>
+          )}
         </button>
       </form>
     </div>

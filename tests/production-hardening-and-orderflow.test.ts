@@ -648,8 +648,9 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
     const prevKey = process.env.RADAR_ADMIN_API_KEY;
     process.env.RADAR_ADMIN_API_KEY = 'test-secret-admin-key';
     let server: http.Server | null = null;
+    let app: Awaited<ReturnType<typeof createApp>> | null = null;
     try {
-      const app = await createApp({
+      app = await createApp({
         skipViteMiddleware: true,
         customDbPath: path.join(tmpDir, 'api.sqlite'),
       });
@@ -756,6 +757,12 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
       }
       if (server) {
         await new Promise<void>((resolve) => server!.close(() => resolve()));
+      }
+      const radarDb = app?.locals?.radarDb as { close?: () => void } | undefined;
+      try {
+        radarDb?.close?.();
+      } catch {
+        // Windows may keep SQLite handles until the DB is closed.
       }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -1396,6 +1403,12 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
       if (prevKey === undefined) delete process.env.RADAR_ADMIN_API_KEY;
       else process.env.RADAR_ADMIN_API_KEY = prevKey;
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      const radarDb = app?.locals?.radarDb as { close?: () => void } | undefined;
+      try {
+        radarDb?.close?.();
+      } catch {
+        // Windows may keep SQLite handles until the DB is closed.
+      }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
@@ -1403,8 +1416,9 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
   it('19. paper-monitor status/report honor exchange query and reject demo without faking data', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-pm-exchange-'));
     let server: http.Server | null = null;
+    let app: Awaited<ReturnType<typeof createApp>> | null = null;
     try {
-      const app = await createApp({
+      app = await createApp({
         skipViteMiddleware: true,
         customDbPath: path.join(tmpDir, 'api.sqlite'),
       });
@@ -1447,6 +1461,12 @@ describe('Production Hardening, Honesty, IFVG, Order Flow & Playbook Regression 
     } finally {
       if (server) {
         await new Promise<void>((resolve) => server!.close(() => resolve()));
+      }
+      const radarDb = app?.locals?.radarDb as { close?: () => void } | undefined;
+      try {
+        radarDb?.close?.();
+      } catch {
+        // Windows may keep SQLite handles until the DB is closed.
       }
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

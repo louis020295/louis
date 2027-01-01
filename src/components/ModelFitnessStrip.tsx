@@ -23,6 +23,9 @@ interface ModelFitnessStripProps {
   timeframe: Timeframe;
   mode: 'live' | 'demo';
   exchange: ExchangeId;
+  lookbackBars?: 100 | 300 | 500;
+  onLookbackBarsChange?: (bars: 100 | 300 | 500) => void;
+  onReportChange?: (report: SymbolModelFitnessReport | null) => void;
 }
 
 const LOOKBACK_OPTIONS: Array<100 | 300 | 500> = [100, 300, 500];
@@ -84,8 +87,23 @@ function buildModelTooltip(
 }
 
 export const ModelFitnessStrip: React.FC<ModelFitnessStripProps> = React.memo(
-  ({ symbol, timeframe, mode, exchange }) => {
-    const [lookbackBars, setLookbackBars] = useState<100 | 300 | 500>(300);
+  ({
+    symbol,
+    timeframe,
+    mode,
+    exchange,
+    lookbackBars: lookbackBarsProp,
+    onLookbackBarsChange,
+    onReportChange,
+  }) => {
+    const [internalLookbackBars, setInternalLookbackBars] = useState<
+      100 | 300 | 500
+    >(300);
+    const lookbackBars = lookbackBarsProp ?? internalLookbackBars;
+    const setLookbackBars = (bars: 100 | 300 | 500) => {
+      if (onLookbackBarsChange) onLookbackBarsChange(bars);
+      else setInternalLookbackBars(bars);
+    };
     const [report, setReport] = useState<SymbolModelFitnessReport | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
@@ -102,6 +120,8 @@ export const ModelFitnessStrip: React.FC<ModelFitnessStripProps> = React.memo(
 
       setLoading(true);
       setError(null);
+      setReport(null);
+      onReportChange?.(null);
 
       const forceRefresh = refreshNonce > 0;
       const url = `/api/symbol/${encodeURIComponent(symbol)}/model-fitness?timeframe=${encodeURIComponent(
@@ -117,20 +137,32 @@ export const ModelFitnessStrip: React.FC<ModelFitnessStripProps> = React.memo(
             throw new Error(data?.error || `HTTP ${res.status}`);
           }
           if (!ctrl.signal.aborted) {
-            setReport(data as SymbolModelFitnessReport);
+            const nextReport = data as SymbolModelFitnessReport;
+            setReport(nextReport);
+            onReportChange?.(nextReport);
             setLoading(false);
           }
         })
         .catch((err) => {
           if (ctrl.signal.aborted) return;
           setError(err instanceof Error ? err.message : String(err));
+          setReport(null);
+          onReportChange?.(null);
           setLoading(false);
         });
 
       return () => {
         ctrl.abort();
       };
-    }, [symbol, timeframe, mode, exchange, lookbackBars, refreshNonce]);
+    }, [
+      symbol,
+      timeframe,
+      mode,
+      exchange,
+      lookbackBars,
+      refreshNonce,
+      onReportChange,
+    ]);
 
     const curRegime = report?.currentRegime;
     const rStyle = curRegime ? regimeStyle(curRegime.regime) : null;

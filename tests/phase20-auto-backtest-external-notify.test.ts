@@ -428,6 +428,14 @@ describe('Phase 20: 自動回測排程紀錄與 Telegram / Discord 外部通知�
       if (server) {
         await new Promise<void>((resolve) => server.close(() => resolve()));
       }
+      const radarDb = appInstance?.locals?.radarDb as
+        | { close?: () => void }
+        | undefined;
+      try {
+        radarDb?.close?.();
+      } catch {
+        // Windows may keep SQLite handles until the DB is closed.
+      }
       if (tmpDir) {
         fs.rmSync(tmpDir, { recursive: true, force: true });
       }

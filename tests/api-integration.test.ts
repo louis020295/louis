@@ -45,6 +45,14 @@ describe('API 整合測試 (Phase 2 Full API Integration Tests)', () => {
     if (server) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+    const radarDb = appInstance?.locals?.radarDb as
+      | { close?: () => void }
+      | undefined;
+    try {
+      radarDb?.close?.();
+    } catch {
+      // Windows may keep SQLite handles until the DB is closed.
+    }
     if (tmpDir) {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -413,6 +421,12 @@ describe('API 整合測試 (Phase 2 Full API Integration Tests)', () => {
       assert.ok(!JSON.stringify(explainBody).includes('建議做多'));
     } finally {
       await new Promise<void>((resolve) => failServer.close(() => resolve()));
+      const failDb = failApp?.locals?.radarDb as { close?: () => void } | undefined;
+      try {
+        failDb?.close?.();
+      } catch {
+        // Windows may keep SQLite handles until the DB is closed.
+      }
     }
   });
 

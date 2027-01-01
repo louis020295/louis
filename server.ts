@@ -82,6 +82,8 @@ import {
   buildTacticalCopilotSnapshot,
   generateGeminiExplanation,
   generateTacticalCopilotReply,
+  isCopilotSymbolContextReady,
+  isMatchingFitnessReport,
   TacticalCopilotServiceOptions,
 } from './server/services/GeminiExplainService.ts';
 import { PaperShadowMonitor } from './server/services/PaperShadowMonitor.ts';
@@ -3121,19 +3123,39 @@ export async function createApp(options: CreateAppOptions = {}) {
     const timeframe: Timeframe = validTfs.includes(body.timeframe)
       ? body.timeframe
       : '15m';
-    const resolvedMode: 'live' | 'demo' = body.mode === 'demo' ? 'demo' : 'live';
-    const exchangeId: ExchangeId = body.exchange ?? 'binance_usdm';
+    const requestedMode: 'live' | 'demo' = body.mode === 'demo' ? 'demo' : 'live';
+    const requestedExchange: ExchangeId = body.exchange ?? 'binance_usdm';
+    const { resolvedMode, exchangeId } = resolveAdapter(
+      requestedMode,
+      requestedExchange
+    );
     const lookbackBars =
       body.bars === 100 || body.bars === 300 || body.bars === 500 ? body.bars : 300;
 
-    // Resolve Model Fitness report: prefer fresh client report, fallback to server fitnessReportCache
-    let fitnessReport: SymbolModelFitnessReport | null = body.fitnessReport ?? null;
+    if (!isCopilotSymbolContextReady(body.symbolContext)) {
+      res.status(400).json({
+        error: '單幣詳情尚未就緒，請等待數據同步完成後再提問',
+      });
+      return;
+    }
+
+    // Prefer a client fitnessReport only when it matches the requested bars;
+    // otherwise use the newest server cache entry for that exact lookback.
+    let fitnessReport: SymbolModelFitnessReport | null = isMatchingFitnessReport(
+      body.fitnessReport,
+      symbol,
+      timeframe,
+      lookbackBars
+    )
+      ? body.fitnessReport
+      : null;
     if (!fitnessReport) {
       const prefix = `${resolvedMode}:${exchangeId}:${symbol}:${timeframe}:${lookbackBars}:`;
+      let newestCachedAt = -1;
       for (const [k, v] of fitnessReportCache.entries()) {
-        if (k.startsWith(prefix)) {
+        if (k.startsWith(prefix) && v.computedAtMs >= newestCachedAt) {
+          newestCachedAt = v.computedAtMs;
           fitnessReport = v.report;
-          break;
         }
       }
     }

@@ -94,6 +94,7 @@ import {
   SmcRuleProfile,
   SmcScanStatusResponse,
   SymbolDetailResponse,
+  SymbolModelFitnessReport,
   SystemDatabaseHealthResponse,
   SystemWatchdogStatusResponse,
   Timeframe,
@@ -261,6 +262,17 @@ export default function App() {
   // Single-Symbol Tactical AI Copilot Floating HUD Drawer State
   const [copilotDrawerOpen, setCopilotDrawerOpen] = useState<boolean>(false);
   const [copilotBriefingNonce, setCopilotBriefingNonce] = useState<number>(0);
+  const [fitnessLookbackBars, setFitnessLookbackBars] = useState<
+    100 | 300 | 500
+  >(300);
+  const [copilotFitnessReport, setCopilotFitnessReport] =
+    useState<SymbolModelFitnessReport | null>(null);
+  const handleCopilotFitnessReportChange = useCallback(
+    (report: SymbolModelFitnessReport | null) => {
+      setCopilotFitnessReport(report);
+    },
+    []
+  );
 
   // Cross-Exchange Divergence State
   const [divergenceData, setDivergenceData] =
@@ -5419,6 +5431,9 @@ export default function App() {
                     timeframe={symbolDetail.primaryTimeframe}
                     mode={dataMode}
                     exchange={selectedExchange}
+                    lookbackBars={fitnessLookbackBars}
+                    onLookbackBarsChange={setFitnessLookbackBars}
+                    onReportChange={handleCopilotFitnessReportChange}
                   />
 
                   {/* Workstation 4-Tab Segmented Navigation */}
@@ -9683,6 +9698,8 @@ export default function App() {
         mode={dataMode}
         exchange={selectedExchange}
         symbolDetail={symbolDetail}
+        fitnessBars={fitnessLookbackBars}
+        fitnessReport={copilotFitnessReport}
         open={copilotDrawerOpen}
         onOpenChange={setCopilotDrawerOpen}
         briefingTriggerNonce={copilotBriefingNonce}
